@@ -1,0 +1,4 @@
+[env]
+# `cargo test` writes the TypeScript types of everything marked `#[ts(export)]` here,
+# so the page and the Rust side cannot drift apart silently.
+TS_RS_EXPORT_DIR = { value = "src/lib/bindings", relative = true }

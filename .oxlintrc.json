@@ -1,0 +1,111 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "import", "jsx-a11y", "oxc", "react", "typescript", "unicorn", "vitest"],
+  "options": {
+    "typeAware": true,
+    "denyWarnings": true,
+    "reportUnusedDisableDirectives": "warn"
+  },
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "ignorePatterns": [
+    "src/lib/bindings/**",
+    "src/routeTree.gen.ts",
+    "src-tauri/**",
+    "crates/**",
+    "target/**",
+    "dist/**"
+  ],
+  "rules": {
+    "object-shorthand": "warn",
+    "arrow-body-style": ["warn", "as-needed"],
+    "default-param-last": "error",
+    "no-console": "warn",
+    "no-fallthrough": "error",
+    "no-param-reassign": "error",
+    "no-unused-vars": "warn",
+    "prefer-template": "warn",
+    "oxc/no-barrel-file": [
+      "warn",
+      {
+        "threshold": 0
+      }
+    ],
+    "react/button-has-type": "error",
+    "react/exhaustive-deps": "error",
+    "react/jsx-boolean-value": "warn",
+    "react/jsx-key": "error",
+    "react/jsx-no-useless-fragment": "warn",
+    "react/no-array-index-key": "warn",
+    "react/no-danger": "error",
+    "react/rules-of-hooks": "error",
+    "react/self-closing-comp": "warn",
+    "typescript/array-type": [
+      "warn",
+      {
+        "default": "generic"
+      }
+    ],
+    "typescript/await-thenable": "error",
+    "typescript/ban-ts-comment": "warn",
+    "typescript/consistent-type-imports": [
+      "warn",
+      {
+        "fixStyle": "inline-type-imports"
+      }
+    ],
+    "typescript/no-explicit-any": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/no-misused-spread": "error",
+    "typescript/no-non-null-assertion": "warn",
+    "typescript/no-unnecessary-condition": "warn",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/restrict-template-expressions": [
+      "warn",
+      {
+        "allowAny": false,
+        "allowNullish": false
+      }
+    ],
+    "typescript/return-await": ["error", "error-handling-correctness-only"],
+    "typescript/unbound-method": "error",
+    "unicorn/prefer-number-properties": "error",
+    "react/react-in-jsx-scope": "off",
+    "import/no-unassigned-import": [
+      "warn",
+      {
+        "allow": ["**/*.css"]
+      }
+    ],
+    "react/incompatible-library": "off"
+  },
+  "overrides": [
+    {
+      "files": ["src/components/ui/**"],
+      "rules": {
+        "react/only-export-components": "off",
+        "oxc/no-barrel-file": "off"
+      }
+    },
+    {
+      "files": ["bench/**/*.mjs"],
+      "rules": {
+        "no-console": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/restrict-template-expressions": "off",
+        "typescript/no-unnecessary-condition": "off"
+      }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "semi": false,
+  "printWidth": 100,
+  "trailingComma": "es5",
+  "sortImports": true,
+  "sortTailwindcss": {
+    "stylesheet": "src/index.css",
+    "functions": ["cn", "cva"]
+  },
+  "ignorePatterns": [
+    "src/lib/bindings/**",
+    "src/routeTree.gen.ts",
+    "src-tauri/gen/**",
+    "target/**",
+    "dist/**",
+    "pnpm-lock.yaml"
+  ]
+}

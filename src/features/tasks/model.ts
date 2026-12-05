@@ -1,0 +1,157 @@
+import type { BaseComparison } from "@/lib/bindings/BaseComparison"
+import type { Branch } from "@/lib/bindings/Branch"
+import type { Location } from "@/lib/bindings/Location"
+import type { LocationOverview } from "@/lib/bindings/LocationOverview"
+import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
+import type { StatusCounts } from "@/lib/bindings/StatusCounts"
+import type { TaskNote } from "@/lib/bindings/TaskNote"
+import type { TaskStatus } from "@/lib/bindings/TaskStatus"
+import type { Upstream } from "@/lib/bindings/Upstream"
+
+/** One row of the task list: a branch, where it is checked out, and its note. */
+export type TaskRow = {
+  branch: Branch
+  /** The base branch's local copy (`main` when the base is `origin/main`). */
+  isBase: boolean
+  /** The location that has this branch checked out. */
+  location: LocationOverview | undefined
+  note: TaskNote | undefined
+}
+
+export type TaskList = {
+  /** The base's local copy first, then the others most recently committed first. */
+  rows: Array<TaskRow>
+  /**
+   * Locations no row owns: detached HEADs, a bare repository, a branch with no commits
+   * yet. Shown on their own, so uncommitted changes there never disappear from view.
+   */
+  otherLocations: Array<LocationOverview>
+}
+
+export function buildTaskList(
+  overview: RepositoryOverview,
+  notes: ReadonlyArray<TaskNote>
+): TaskList {
+  const byPath = new Map(overview.locations.map((entry) => [entry.location.path, entry]))
+  const noteByBranch = new Map(notes.map((note) => [note.branch, note]))
+  const baseName = overview.base?.branchName
+  const owned = new Set<string>()
+  const rows = overview.branches.map((branch): TaskRow => {
+    const location = branch.location === null ? undefined : byPath.get(branch.location)
+    if (location !== undefined) owned.add(location.location.path)
+    return {
+      branch,
+      isBase: branch.name === baseName,
+      location,
+      note: noteByBranch.get(branch.name),
+    }
+  })
+  // Stable: the rest keep git's order (most recent tip first).
+  rows.sort((a, b) => Number(b.isBase) - Number(a.isBase))
+  const otherLocations = overview.locations.filter((entry) => !owned.has(entry.location.path))
+  return { rows, otherLocations }
+}
+
+/** The row for `branch`, or the location at `path`, as the detail view needs them. */
+export function findTask(
+  list: TaskList,
+  branch: string | undefined,
+  path: string | undefined
+): { row: TaskRow | undefined; location: LocationOverview | undefined } {
+  if (branch !== undefined) {
+    const row = list.rows.find((candidate) => candidate.branch.name === branch)
+    return { row, location: row?.location }
+  }
+  const location =
+    list.otherLocations.find((entry) => entry.location.path === path) ??
+    list.rows.find((row) => row.location?.location.path === path)?.location
+  return { row: undefined, location }
+}
+
+/** How a location is named in the list: relative to the main checkout when inside it. */
+export function locationLabel(location: Location, mainPath: string | undefined): string {
+  if (location.isMain) return location.bare ? "bare repository" : "main checkout"
+  if (mainPath !== undefined && location.path.startsWith(`${mainPath}/`))
+    return location.path.slice(mainPath.length + 1)
+  return location.path.slice(location.path.lastIndexOf("/") + 1)
+}
+
+export type CountPart = { kind: keyof StatusCounts; count: number; label: string }
+
+const COUNT_WORDS: Record<keyof StatusCounts, string> = {
+  staged: "staged",
+  unstaged: "unstaged",
+  untracked: "untracked",
+  conflicted: "conflicted",
+}
+
+/** The non-zero parts of a location's counts, in a fixed order. */
+export function countParts(counts: StatusCounts): Array<CountPart> {
+  return (["conflicted", "staged", "unstaged", "untracked"] as const)
+    .filter((kind) => counts[kind] > 0)
+    .map((kind) => ({ kind, count: counts[kind], label: `${counts[kind]} ${COUNT_WORDS[kind]}` }))
+}
+
+export function hasChanges(counts: StatusCounts | null): boolean {
+  return (
+    counts !== null && counts.staged + counts.unstaged + counts.untracked + counts.conflicted > 0
+  )
+}
+
+/**
+ * How a branch stands against the base. "merged" means every commit of the branch is
+ * in the base; a branch with no commits of its own and behind the base reads the
+ * same, because git cannot tell the two apart.
+ */
+export function describeAgainstBase(comparison: BaseComparison | null): string {
+  if (comparison === null) return ""
+  const { ahead, behind } = comparison
+  if (ahead === 0 && behind === 0) return "even with base"
+  if (comparison.merged) return `merged · ${behind} behind`
+  return behind === 0 ? `${ahead} ahead` : `${ahead} ahead, ${behind} behind`
+}
+
+export function describeUpstream(upstream: Upstream | null): string {
+  if (upstream === null) return "no upstream"
+  if (upstream.gone) return "upstream gone"
+  const { ahead, behind } = upstream
+  if (ahead === 0 && behind === 0) return "up to date"
+  const parts: Array<string> = []
+  if (ahead > 0) parts.push(`${ahead} to push`)
+  if (behind > 0) parts.push(`${behind} to pull`)
+  return parts.join(", ")
+}
+
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" })
+const UNITS: ReadonlyArray<[Intl.RelativeTimeFormatUnit, number]> = [
+  ["year", 365 * 24 * 3600],
+  ["month", 30 * 24 * 3600],
+  ["week", 7 * 24 * 3600],
+  ["day", 24 * 3600],
+  ["hour", 3600],
+  ["minute", 60],
+]
+
+/** "3 days ago" for a time in seconds since 1970, measured from `nowMs`. */
+export function relativeTime(seconds: number, nowMs: number): string {
+  const elapsed = nowMs / 1000 - seconds
+  for (const [unit, size] of UNITS) {
+    if (Math.abs(elapsed) >= size) return relative.format(-Math.trunc(elapsed / size), unit)
+  }
+  return "just now"
+}
+
+export const TASK_STATUSES: ReadonlyArray<{ value: TaskStatus; label: string }> = [
+  { value: "todo", label: "To do" },
+  { value: "inProgress", label: "In progress" },
+  { value: "inReview", label: "In review" },
+  { value: "blocked", label: "Blocked" },
+  { value: "done", label: "Done" },
+]
+
+export function statusLabel(status: TaskStatus | null): string {
+  return TASK_STATUSES.find((entry) => entry.value === status)?.label ?? "No status"
+}
+
+/** A short form of a commit id. */
+export const shortId = (id: string | null) => (id === null ? "no commit" : id.slice(0, 7))

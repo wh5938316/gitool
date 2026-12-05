@@ -1,0 +1,313 @@
+import type { CodeView as CodeViewInstance } from "@pierre/diffs"
+import type { CodeViewHandle } from "@pierre/diffs/react"
+import { createRef } from "react"
+
+import { type Load, type LoadTimings, messageOf, startLoad } from "@/features/diff/load"
+import { type PatchFile, parsePatch, toDiffItem } from "@/features/diff/patch"
+import { type ShownItem, planReload } from "@/features/diff/reload"
+import type { DiffLoader } from "@/features/diff/source"
+import {
+  type DiffState,
+  entryFor,
+  entryKept,
+  filesListed,
+  fullLoadFailed,
+  fullLoadFinished,
+  fullLoadStarted,
+  initialDiffState,
+  loadFailed,
+  patchArrived,
+  sizesKnown,
+  streamFinished,
+} from "@/features/diff/state"
+import { createStore } from "@/features/diff/store"
+
+const noop = () => {}
+
+/** A file whose header starts this close below the top of the view counts as shown. */
+const CURRENT_FILE_SLACK_PX = 8
+
+/** How often, at most, scrolling updates which file the list marks as current. */
+const CURRENT_FILE_INTERVAL_MS = 120
+
+/** For the benchmark and the self-test: what the view is doing, and a way to drive it. */
+export type DiffViewProbe = {
+  /** The diff's scroll container. */
+  scroller: () => HTMLElement | null
+  /** Marks of the first load; see `LoadTimings`. */
+  timings: () => LoadTimings | undefined
+  /** Settles once the first load has finished or failed. */
+  loaded: () => Promise<void>
+  state: () => DiffState
+  /** The files in the diff, in its order. */
+  items: () => Array<{ id: string; path: string; lines: number }>
+  /** Scrolls the diff so that its `index`-th file is at the top. */
+  jumpTo: (index: number) => void
+  /** Items currently in the DOM, with their host elements. */
+  renderedItems: () => Array<{ id: string; element: HTMLElement }>
+  /** What a file's "Load diff" button does, for when the item is not drawn. */
+  loadFull: (path: string) => Promise<void>
+}
+
+export type DiffViewHandle = {
+  /**
+   * Fetches everything again and swaps it in at the end, so the old diff stays on
+   * screen meanwhile; unchanged files keep their item, highlighting and scroll position.
+   */
+  reload: () => Promise<void>
+  /** Scrolls the diff to a file, as clicking it in the list does. */
+  revealFile: (path: string) => void
+  probe: DiffViewProbe
+}
+
+/**
+ * Everything one diff view of one source does that is not drawing: loading, keeping
+ * the file list's state, owning the CodeView's items, reloading. A view for another
+ * source is a new session; nothing carries over.
+ *
+ * CodeView items are owned imperatively (added and updated through its handle), not
+ * through React state, so a batch of 50 files never re-renders the diff.
+ */
+export class DiffSession {
+  readonly state = createStore<DiffState>(initialDiffState)
+  /** The file whose part of the diff is at the top of the view. */
+  readonly currentPath = createStore<string | undefined>(undefined)
+  readonly codeView = createRef<CodeViewHandle<undefined, undefined>>()
+  readonly scroller = createRef<HTMLDivElement>()
+  readonly handle: DiffViewHandle
+
+  private load: Load | undefined
+  private alive = false
+  /** Moves whenever the items are replaced wholesale; older answers are then stale. */
+  private generation = 0
+  private shown = new Map<string, ShownItem>()
+  /** Item ids in the order the diff shows them. */
+  private order: Array<string> = []
+  /** A file clicked before its patch arrived; revealed when it does. */
+  private pendingReveal: string | undefined
+  private resolveFirstLoad: () => void = noop
+  private readonly firstLoad = new Promise<void>((resolve) => {
+    this.resolveFirstLoad = resolve
+  })
+  private firstTimings: LoadTimings | undefined
+  private scrollTimer: ReturnType<typeof setTimeout> | undefined
+  private latestScroll: { scrollTop: number; viewer: CodeViewInstance } | undefined
+
+  private readonly loader: DiffLoader
+  /** Files over this many bytes arrive cut to their header; undefined means no limit. */
+  readonly maxFileBytes: number | undefined
+
+  constructor(loader: DiffLoader, maxFileBytes: number | undefined) {
+    this.loader = loader
+    this.maxFileBytes = maxFileBytes
+    this.handle = {
+      reload: () => this.reload(),
+      revealFile: (path) => {
+        this.revealFile(path)
+      },
+      probe: {
+        scroller: () => this.scroller.current,
+        timings: () => this.firstTimings,
+        loaded: () => this.firstLoad,
+        state: () => this.state.get(),
+        items: () =>
+          this.order.flatMap((id) => {
+            const shown = this.shown.get(id)
+            return shown === undefined
+              ? []
+              : [{ id, path: shown.path, lines: shown.item.fileDiff.unifiedLineCount }]
+          }),
+        jumpTo: (index) => {
+          const id = this.order[index]
+          if (id !== undefined) this.scrollToItem(id)
+        },
+        renderedItems: () =>
+          (this.codeView.current?.getInstance()?.getRenderedItems() ?? []).map(
+            ({ id, element }) => ({ id, element })
+          ),
+        loadFull: (path) => this.loadFull(path),
+      },
+    }
+  }
+
+  /** Starts the first load. Called again after `dispose` (React's StrictMode does that). */
+  start(): void {
+    this.alive = true
+    this.load?.cancel()
+    const load = startLoad(this.loader, this.maxFileBytes, {
+      listed: (files) => {
+        this.state.update((state) => filesListed(state, files))
+      },
+      batch: (files) => {
+        this.showBatch(files)
+      },
+      finished: (_summary, sizes) => {
+        this.state.update((state) => sizesKnown(streamFinished(state), sizes))
+      },
+      failed: (message) => {
+        this.state.update((state) => loadFailed(state, message))
+      },
+    })
+    this.load = load
+    this.firstTimings = load.timings
+    void load.done.then(() => {
+      if (this.load === load) this.resolveFirstLoad()
+    })
+  }
+
+  dispose(): void {
+    this.alive = false
+    this.generation += 1
+    this.load?.cancel()
+    clearTimeout(this.scrollTimer)
+  }
+
+  private showBatch(files: Array<PatchFile>): void {
+    const view = this.codeView.current
+    if (view === null) throw new Error("the diff received files before its viewer was mounted")
+    const items = files.map((file) => {
+      const item = toDiffItem(file)
+      this.shown.set(file.id, { item, path: file.path, header: file.header, loadedInFull: false })
+      this.order.push(file.id)
+      return item
+    })
+    view.addItems(items)
+    this.state.update((state) => patchArrived(state, files))
+    if (this.pendingReveal !== undefined) {
+      const itemId = entryFor(this.state.get(), this.pendingReveal)?.itemId
+      if (itemId !== undefined) {
+        this.pendingReveal = undefined
+        this.scrollToItem(itemId)
+      }
+    }
+  }
+
+  private scrollToItem(id: string): void {
+    this.codeView.current?.scrollTo({ type: "item", id, align: "start", behavior: "instant" })
+  }
+
+  revealFile(path: string): void {
+    const entry = entryFor(this.state.get(), path)
+    if (entry === undefined) return
+    this.currentPath.set(path)
+    if (entry.itemId !== undefined && this.shown.has(entry.itemId)) {
+      this.pendingReveal = undefined
+      this.scrollToItem(entry.itemId)
+    } else if (entry.kind === "pending") {
+      this.pendingReveal = path
+    }
+  }
+
+  /** Path of the file an item shows. */
+  pathOf(itemId: string): string | undefined {
+    return this.shown.get(itemId)?.path
+  }
+
+  /**
+   * Fetches the whole patch of a file that arrived cut to its header by the size
+   * limit, and puts it in place of the header.
+   */
+  async loadFull(path: string): Promise<void> {
+    const entry = entryFor(this.state.get(), path)
+    const itemId = entry?.itemId
+    if (!this.alive || entry === undefined || itemId === undefined) return
+    if (entry.fullLoad.state === "loading") return
+    const generation = this.generation
+    // Whether nothing replaced the items since the request: a reload that did decides
+    // afresh what this file shows.
+    const stillCurrent = () => this.alive && generation === this.generation
+    this.state.update((state) => fullLoadStarted(state, path))
+    try {
+      // A renamed file is asked for with where it came from, so that git describes the
+      // rename rather than an added file; the answer can then hold a section for each
+      // path, and the one for this path is the one to show.
+      const bytes = await this.loader.filePatch(path, entry.previousPath)
+      if (!stillCurrent()) return
+      const sections = parsePatch(bytes)
+      const file = sections.find((section) => section.path === path) ?? sections[0]
+      if (file === undefined) throw new Error("git no longer reports changes in this file")
+      const shown = this.shown.get(itemId)
+      if (shown === undefined) return
+      const item = { ...toDiffItem(file), id: itemId, version: (shown.item.version ?? 0) + 1 }
+      this.shown.set(itemId, { item, path, header: file.header, loadedInFull: true })
+      this.codeView.current?.updateItem(item)
+      this.state.update((state) => fullLoadFinished(state, path, file))
+    } catch (error) {
+      if (stillCurrent())
+        this.state.update((state) => fullLoadFailed(state, path, messageOf(error)))
+    }
+  }
+
+  reload(): Promise<void> {
+    if (!this.alive) return Promise.resolve()
+    this.load?.cancel()
+    let next = initialDiffState
+    const files: Array<PatchFile> = []
+    const load = startLoad(this.loader, this.maxFileBytes, {
+      listed: (listed) => {
+        next = filesListed(next, listed)
+      },
+      batch: (batch) => {
+        files.push(...batch)
+        next = patchArrived(next, batch)
+      },
+      finished: (_summary, sizes) => {
+        this.applyReload(sizesKnown(streamFinished(next), sizes), files)
+      },
+      failed: (message) => {
+        // Keep showing what was there and say that it could not be refreshed. A first
+        // load this reload cut short has nothing to show, so that one counts as failed.
+        this.state.update((state) =>
+          state.phase === "loading" ? loadFailed(state, message) : { ...state, error: message }
+        )
+      },
+    })
+    this.load = load
+    // A reload can supersede the first load; whoever waits for that waits for this.
+    void load.done.then(this.resolveFirstLoad)
+    return load.done
+  }
+
+  private applyReload(next: DiffState, files: Array<PatchFile>): void {
+    const plan = planReload(this.shown, files)
+    this.generation += 1
+    this.codeView.current?.getInstance()?.setItems(plan.items)
+    this.shown = plan.shown
+    this.order = plan.items.map((item) => item.id)
+    const before = this.state.get()
+    let state = next
+    for (const path of plan.keptInFull) {
+      const previous = entryFor(before, path)
+      if (previous !== undefined) state = entryKept(state, previous)
+    }
+    this.state.set(state)
+    for (const path of plan.refetch) void this.loadFull(path)
+  }
+
+  /** Given to CodeView's `onScroll`. Cheap: the work happens at most every 120 ms. */
+  readonly onScroll = (scrollTop: number, viewer: CodeViewInstance) => {
+    this.latestScroll = { scrollTop, viewer }
+    if (this.scrollTimer !== undefined) return
+    this.scrollTimer = setTimeout(() => {
+      this.scrollTimer = undefined
+      this.trackCurrentFile()
+    }, CURRENT_FILE_INTERVAL_MS)
+  }
+
+  /** Finds the last item that starts at or above the top of the view (binary search). */
+  private trackCurrentFile(): void {
+    const latest = this.latestScroll
+    if (latest === undefined || this.order.length === 0) return
+    const { scrollTop, viewer } = latest
+    let low = 0
+    let high = this.order.length - 1
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2)
+      const top = viewer.getTopForItem(this.order[middle] ?? "")
+      if (top !== undefined && top <= scrollTop + CURRENT_FILE_SLACK_PX) low = middle
+      else high = middle - 1
+    }
+    const path = this.shown.get(this.order[low] ?? "")?.path
+    if (path !== undefined) this.currentPath.set(path)
+  }
+}

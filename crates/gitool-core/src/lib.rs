@@ -1,0 +1,32 @@
+//! Core logic for gitool. This crate must not depend on Tauri: the app shell in
+//! `src-tauri` only forwards calls here, so everything can be tested without a window.
+
+pub mod branch;
+pub mod diff;
+mod git;
+pub mod repository;
+pub mod status;
+pub mod store;
+mod untracked;
+pub mod worktree;
+
+#[cfg(test)]
+mod testing;
+
+pub use git::GitError;
+
+/// Round-trip check used by the app's self-test to prove the shell reaches the core.
+#[must_use]
+pub fn ping(message: &str) -> String {
+    format!("pong: {message}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ping;
+
+    #[test]
+    fn ping_echoes_the_message() {
+        assert_eq!(ping("hi"), "pong: hi");
+    }
+}

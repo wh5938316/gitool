@@ -1,0 +1,102 @@
+import type { QueryClient } from "@tanstack/react-query"
+import type { AnyRouter } from "@tanstack/react-router"
+
+import { parseDiffBenchArgs } from "@/bench/diff-bench"
+import { diffRouteProbe, probeDiffRoute } from "@/bench/diff-view-check"
+import { type TasksArgs, runTasksCheck } from "@/bench/tasks-check"
+import { backend } from "@/lib/backend"
+
+const PING_ROUNDS = 6
+
+async function pingCheck(): Promise<Record<string, unknown>> {
+  const pingMs: Array<number> = []
+  for (let round = 0; round < PING_ROUNDS; round += 1) {
+    const started = performance.now()
+    await backend.ping(`round ${round}`)
+    pingMs.push(Number((performance.now() - started).toFixed(2)))
+  }
+  return { check: "ping", pingMs, visibility: document.visibilityState }
+}
+
+/** Counts animation frames over two seconds: shows whether the window is being drawn. */
+async function framesCheck(): Promise<Record<string, unknown>> {
+  let frames = 0
+  let running = true
+  const tick = () => {
+    if (!running) return
+    frames += 1
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+  await new Promise((resolve) => {
+    setTimeout(resolve, 2000)
+  })
+  running = false
+  return {
+    check: "frames",
+    framesIn2s: frames,
+    visibility: document.visibilityState,
+    hasFocus: document.hasFocus(),
+    viewport: `${window.innerWidth}x${window.innerHeight}`,
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? { ...value } : {}
+}
+
+/**
+ * When the app is launched with GITOOL_SELFTEST set, runs the named check and hands the
+ * result to the Rust side, which prints it and quits. Does nothing in a normal launch.
+ */
+export async function runSelftest(router: AnyRouter, queryClient: QueryClient): Promise<void> {
+  const config = await backend.selftestConfig()
+  if (config === null) return
+  // Nobody can see this window's console, so errors go to the process's stderr.
+  window.addEventListener("error", (event) => {
+    void backend.selftestLog(`error: ${event.message} (${event.filename}:${event.lineno})`)
+  })
+  window.addEventListener("unhandledrejection", (event) => {
+    void backend.selftestLog(`unhandled rejection: ${String(event.reason)}`)
+  })
+  for (const level of ["error", "warn"] as const) {
+    const original = console[level].bind(console)
+    console[level] = (...parts: Array<unknown>) => {
+      original(...parts)
+      void backend.selftestLog(`console.${level}: ${parts.map(String).join(" ").slice(0, 500)}`)
+    }
+  }
+  try {
+    if (config.mode === "ping") {
+      await backend.selftestReport(await pingCheck())
+    } else if (config.mode === "frames") {
+      await backend.selftestReport(await framesCheck())
+    } else if (config.mode === "diff-bench" || config.mode === "diff-view") {
+      // The benchmark page reports for itself once it has finished. `diff-view` is the
+      // production view's functional check (src/bench/diff-view-check.ts).
+      const parsed = parseDiffBenchArgs(asRecord(config.args))
+      const task = config.mode === "diff-view" ? "check" : parsed.task
+      if (config.mode === "diff-view") {
+        // First the route a person opens by hand, then the check's own page.
+        await router.navigate({ to: "/diff", search: { repo: parsed.repo } })
+        diffRouteProbe.result = await probeDiffRoute()
+      }
+      await router.navigate({ to: "/bench/diff", search: { ...parsed, task, exit: true } })
+    } else if (config.mode === "tasks") {
+      // Repositories, tasks and locations against a throwaway database; the arguments
+      // are bench/make-tasks-sample.mjs's manifest (src/bench/tasks-check.ts).
+      const args = asRecord(config.args)
+      const phase = args["phase"] === "missing" ? "missing" : "main"
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the manifest is the generator's own output
+      const manifest = { ...args, phase } as TasksArgs
+      await backend.selftestReport(await runTasksCheck(router, queryClient, manifest))
+    } else {
+      await backend.selftestReport({
+        check: config.mode,
+        error: `unknown self-test: ${config.mode}`,
+      })
+    }
+  } catch (error) {
+    await backend.selftestReport({ check: config.mode, error: String(error) })
+  }
+}

@@ -1,0 +1,968 @@
+//! Changes as patches: which files changed, and their patch, for one of three targets
+//! (see [`DiffTarget`]): the unstaged changes of a checkout (untracked files included),
+//! its staged changes, or a branch against the base branch.
+//!
+//! A diff can be enormous, so nothing here assumes it fits comfortably in one message:
+//! the list of changed files is a separate, cheap call, and the patch can be streamed
+//! in batches of whole files with an optional per-file size limit.
+
+use std::io::Read;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::git::{self, GitError};
+use crate::untracked::{self, UntrackedPatch};
+
+/// Arguments every patch-producing `git diff` shares: plain text, no user-configured
+/// external diff program, and the `a/` and `b/` prefixes whatever `diff.noprefix` or
+/// `diff.mnemonicPrefix` say, because the page reads paths from the headers.
+const PATCH_ARGS: [&str; 5] = [
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+];
+
+/// Which changes a diff shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum DiffTarget {
+    /// The working tree against the index, in the checkout the diff is asked about.
+    /// Untracked files that are not ignored are included, as added files.
+    #[default]
+    Unstaged,
+    /// The index against HEAD, in the checkout the diff is asked about.
+    Staged,
+    /// What `branch` changed since it left `base`: `git diff base...branch`, from their
+    /// merge base. Both are revisions, best given as full ref names
+    /// (`refs/remotes/origin/main`, `refs/heads/feat/x`).
+    Branch { base: String, branch: String },
+}
+
+impl DiffTarget {
+    /// What follows `git diff` to select this target.
+    fn revision_args(&self) -> Result<Vec<String>, GitError> {
+        Ok(match self {
+            Self::Unstaged => Vec::new(),
+            Self::Staged => vec!["--cached".to_owned()],
+            Self::Branch { base, branch } => vec![format!(
+                "{}...{}",
+                git::checked_revision(base)?,
+                git::checked_revision(branch)?
+            )],
+        })
+    }
+
+    fn includes_untracked(&self) -> bool {
+        matches!(self, Self::Unstaged)
+    }
+}
+
+/// How a file differs from the index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ChangeStatus {
+    /// Newly added.
+    Added,
+    /// Removed.
+    Deleted,
+    /// Content changed.
+    Modified,
+    /// Moved; `previous_path` says from where.
+    Renamed,
+    /// Copied; `previous_path` says from where.
+    Copied,
+    /// Changed kind (file, symlink, submodule).
+    TypeChanged,
+    /// Has merge conflicts.
+    Unmerged,
+    /// A status letter this version does not know.
+    Unknown,
+}
+
+impl ChangeStatus {
+    pub(crate) fn from_letter(letter: u8) -> Self {
+        match letter {
+            b'A' => Self::Added,
+            b'D' => Self::Deleted,
+            b'M' => Self::Modified,
+            b'R' => Self::Renamed,
+            b'C' => Self::Copied,
+            b'T' => Self::TypeChanged,
+            b'U' => Self::Unmerged,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// Renames and copies are followed by two paths in git's output.
+    pub(crate) fn has_previous_path(self) -> bool {
+        matches!(self, Self::Renamed | Self::Copied)
+    }
+}
+
+/// One changed file, without its content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ChangedFile {
+    /// Path relative to the checkout root, with `/` separators.
+    pub path: String,
+    /// Where the file was before a rename or copy.
+    pub previous_path: Option<String>,
+    /// What happened to it.
+    pub status: ChangeStatus,
+}
+
+/// Lists the files with unstaged changes, untracked files included. See [`list_changes`].
+///
+/// # Errors
+/// Fails when git cannot be run, reports an error, or prints a list this code cannot read.
+pub fn changed_files(repo: &Path) -> Result<Vec<ChangedFile>, GitError> {
+    list_changes(repo, &DiffTarget::Unstaged)
+}
+
+/// Lists the files `target` changes, in the order the patch has them. Cheap: git
+/// compares file metadata and does not diff contents, so this returns in milliseconds
+/// even when the patch is huge. Untracked files come last, as added files.
+///
+/// # Errors
+/// Fails when git cannot be run, reports an error, or prints a list this code cannot read.
+pub fn list_changes(repo: &Path, target: &DiffTarget) -> Result<Vec<ChangedFile>, GitError> {
+    let revisions = target.revision_args()?;
+    let mut args = vec!["diff", "--name-status", "-z"];
+    args.extend(revisions.iter().map(String::as_str));
+    let mut files = parse_name_status(&git::output(repo, &args)?)?;
+    if target.includes_untracked() {
+        let root = untracked::checkout_root(repo)?;
+        files.extend(
+            untracked::untracked_paths(&root, None)?
+                .into_iter()
+                .map(|path| ChangedFile {
+                    path,
+                    previous_path: None,
+                    status: ChangeStatus::Added,
+                }),
+        );
+    }
+    Ok(files)
+}
+
+fn parse_name_status(raw: &[u8]) -> Result<Vec<ChangedFile>, GitError> {
+    let mut fields = raw
+        .split(|byte| *byte == 0)
+        .filter(|field| !field.is_empty());
+    let mut files = Vec::new();
+    while let Some(status_field) = fields.next() {
+        let status = ChangeStatus::from_letter(status_field[0]);
+        let mut next_path = || {
+            fields
+                .next()
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+                .ok_or_else(|| {
+                    GitError::Unparsed(format!(
+                        "status {:?} with no path after it",
+                        String::from_utf8_lossy(status_field)
+                    ))
+                })
+        };
+        let (previous_path, path) = if status.has_previous_path() {
+            (Some(next_path()?), next_path()?)
+        } else {
+            (None, next_path()?)
+        };
+        files.push(ChangedFile {
+            path,
+            previous_path,
+            status,
+        });
+    }
+    Ok(files)
+}
+
+/// The patch of the unstaged changes, for the whole checkout or for one path. See [`patch`].
+///
+/// # Errors
+/// Fails when git cannot be run or reports an error.
+pub fn worktree_patch(repo: &Path, path: Option<&str>) -> Result<Vec<u8>, GitError> {
+    patch(repo, &DiffTarget::Unstaged, path, None)
+}
+
+/// The patch of `target`, for everything or for one path, whatever its size. Bytes
+/// rather than text because file contents need not be valid UTF-8.
+///
+/// For a renamed or copied file, pass where it came from as `previous_path`: git can
+/// only pair the two sides of a rename when both paths are asked for, and asked for the
+/// new path alone it describes an added file. The result then holds the rename, or
+/// (when git no longer sees one) a section for each path.
+///
+/// # Errors
+/// Fails when git cannot be run or reports an error.
+pub fn patch(
+    repo: &Path,
+    target: &DiffTarget,
+    path: Option<&str>,
+    previous_path: Option<&str>,
+) -> Result<Vec<u8>, GitError> {
+    let revisions = target.revision_args()?;
+    let mut args: Vec<&str> = PATCH_ARGS.to_vec();
+    args.extend(revisions.iter().map(String::as_str));
+    if let Some(path) = path {
+        args.push("--");
+        args.extend(previous_path);
+        args.push(path);
+    }
+    let mut bytes = git::output(repo, &args)?;
+    if !target.includes_untracked() || (path.is_some() && !bytes.is_empty()) {
+        return Ok(bytes);
+    }
+    let root = untracked::checkout_root(repo)?;
+    let paths = untracked::untracked_paths(&root, path)?;
+    untracked::untracked_patches(&root, &paths, None, |file| {
+        bytes.extend_from_slice(&file.bytes);
+        true
+    })?;
+    Ok(bytes)
+}
+
+/// Limits for [`stream_worktree_patch`].
+#[derive(Debug, Clone, Copy)]
+pub struct PatchStreamOptions {
+    /// A batch is handed over once it holds at least this many bytes. Batches always
+    /// end on a file boundary, so a single large file can exceed it.
+    pub batch_bytes: usize,
+    /// A file whose patch is larger than this is replaced by its header alone, to be
+    /// fetched on its own when someone actually opens it. `None` sends every file whole.
+    pub max_file_bytes: Option<usize>,
+}
+
+impl Default for PatchStreamOptions {
+    fn default() -> Self {
+        Self {
+            batch_bytes: 256 * 1024,
+            max_file_bytes: None,
+        }
+    }
+}
+
+/// A file that was sent as its header only because it was over the size limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TruncatedFile {
+    /// Its position among the files of the patch, counting from 0: the n-th section
+    /// that starts with `diff --git` (or `diff --cc`) in the bytes handed over.
+    pub index: u32,
+    /// How large its patch is, in bytes. For an untracked file, the size of the file,
+    /// which its patch exceeds by about one byte per line.
+    #[ts(type = "number")]
+    pub bytes: u64,
+}
+
+/// What a finished patch stream amounted to.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PatchStreamSummary {
+    /// Files in the patch.
+    pub files: u32,
+    /// Files sent as a header only because they were over the size limit.
+    pub truncated_files: u32,
+    /// Which files those are, and how large each one's patch is.
+    pub truncated: Vec<TruncatedFile>,
+    /// Bytes handed over, after truncation.
+    #[ts(type = "number")]
+    pub bytes: u64,
+    /// Batches handed over.
+    pub batches: u32,
+    /// Wall-clock time from starting git to its last byte, in milliseconds.
+    pub git_ms: f64,
+    /// False when the receiver asked to stop before the patch ended.
+    pub complete: bool,
+}
+
+/// Streams the patch of the unstaged changes, untracked files included. See [`stream_patch`].
+///
+/// # Errors
+/// Fails when git cannot be run, its output cannot be read, or it reports an error.
+pub fn stream_worktree_patch(
+    repo: &Path,
+    options: PatchStreamOptions,
+    on_batch: impl FnMut(&[u8]) -> bool,
+) -> Result<PatchStreamSummary, GitError> {
+    stream_patch(repo, &DiffTarget::Unstaged, options, on_batch)
+}
+
+/// Streams the patch of `target` in batches of whole files, in git's order; for the
+/// unstaged target, untracked files follow.
+///
+/// One git process produces the whole patch, which is far cheaper than one process per
+/// file, while the receiver can start showing the first files before the last are read.
+/// `on_batch` returns `false` to stop early (the view was closed).
+///
+/// # Errors
+/// Fails when git cannot be run, its output cannot be read, or it reports an error.
+pub fn stream_patch(
+    repo: &Path,
+    target: &DiffTarget,
+    options: PatchStreamOptions,
+    mut on_batch: impl FnMut(&[u8]) -> bool,
+) -> Result<PatchStreamSummary, GitError> {
+    let started = Instant::now();
+    let revisions = target.revision_args()?;
+    let mut child = git::command(repo)
+        .args(PATCH_ARGS)
+        .args(&revisions)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(GitError::Spawn)?;
+    let mut stdout = child.stdout.take().expect("stdout was requested as a pipe");
+    let mut stderr = child.stderr.take().expect("stderr was requested as a pipe");
+    // Drained on its own thread: a git that fills the stderr pipe would otherwise block
+    // while this thread is blocked reading stdout.
+    let stderr_reader = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = stderr.read_to_end(&mut text);
+        text
+    });
+
+    let mut batcher = Batcher::new(options);
+    let mut splitter = FileSplitter::default();
+    let mut chunk = vec![0_u8; 64 * 1024];
+    let mut complete = true;
+    'read: loop {
+        let read = stdout.read(&mut chunk).map_err(GitError::Read)?;
+        if read == 0 {
+            break;
+        }
+        splitter.push(&chunk[..read]);
+        while let Some(file) = splitter.next_file() {
+            if !batcher.add(&file, &mut on_batch) {
+                complete = false;
+                break 'read;
+            }
+        }
+    }
+    if complete && let Some(file) = splitter.finish() {
+        complete = batcher.add(&file, &mut on_batch);
+    }
+
+    if !complete {
+        // Nobody is listening: stop git instead of letting it finish a diff no one reads.
+        let _ = child.kill();
+    }
+    drop(stdout);
+    let status = child.wait().map_err(GitError::Read)?;
+    let stderr_text = stderr_reader.join().unwrap_or_default();
+    if complete && !status.success() {
+        let mut args: Vec<&str> = PATCH_ARGS.to_vec();
+        args.extend(revisions.iter().map(String::as_str));
+        return Err(git::failed(&args, &status, &stderr_text));
+    }
+
+    // git's part goes out before untracked files are read and hashed, so a small diff
+    // shows as soon as git is done.
+    if complete {
+        complete = batcher.flush(&mut on_batch);
+    }
+    if complete && target.includes_untracked() {
+        let root = untracked::checkout_root(repo)?;
+        let paths = untracked::untracked_paths(&root, None)?;
+        complete = untracked::untracked_patches(&root, &paths, options.max_file_bytes, |file| {
+            batcher.add_untracked(file, &mut on_batch)
+        })?;
+    }
+    if complete {
+        complete = batcher.flush(&mut on_batch);
+    }
+
+    Ok(PatchStreamSummary {
+        files: batcher.files,
+        truncated_files: u32::try_from(batcher.truncated.len()).unwrap_or(u32::MAX),
+        truncated: batcher.truncated,
+        bytes: batcher.bytes,
+        batches: batcher.batches,
+        git_ms: started.elapsed().as_secs_f64() * 1000.0,
+        complete,
+    })
+}
+
+/// The lines that start a file's section in a patch: `diff --git` for an ordinary file,
+/// `diff --cc` (or `--combined`) for a file with merge conflicts. Content lines begin
+/// with a space, `+`, `-` or a backslash, so this text at the start of a line can only be a
+/// section header.
+const SECTION_STARTS: [&[u8]; 3] = [b"diff --git ", b"diff --cc ", b"diff --combined "];
+const SECTION_PREFIX: &[u8] = b"diff --";
+/// The longest of `SECTION_STARTS`.
+const LONGEST_SECTION_START: usize = 16;
+
+/// Cuts git's byte stream into one piece per file, whatever the chunk boundaries are.
+#[derive(Default)]
+struct FileSplitter {
+    pending: Vec<u8>,
+    /// Bytes of `pending` already searched for the next file header.
+    scanned: usize,
+}
+
+impl FileSplitter {
+    fn push(&mut self, bytes: &[u8]) {
+        self.pending.extend_from_slice(bytes);
+    }
+
+    /// The next complete file, if the bytes so far contain the start of the one after it.
+    fn next_file(&mut self) -> Option<Vec<u8>> {
+        // A header split across two chunks is found by starting a little before the
+        // end of what was already searched. Offset 0 is the current file's own header.
+        let from = self.scanned.saturating_sub(LONGEST_SECTION_START).max(1);
+        let boundary = find_section_start(&self.pending, from);
+        match boundary {
+            Some(at) => {
+                let rest = self.pending.split_off(at);
+                let file = std::mem::replace(&mut self.pending, rest);
+                self.scanned = 0;
+                Some(file)
+            }
+            None => {
+                self.scanned = self.pending.len();
+                None
+            }
+        }
+    }
+
+    /// The last file, once git has finished.
+    fn finish(&mut self) -> Option<Vec<u8>> {
+        if self.pending.is_empty() {
+            None
+        } else {
+            self.scanned = 0;
+            Some(std::mem::take(&mut self.pending))
+        }
+    }
+}
+
+/// Index of the first section header at the start of a line, at or after `from`. `None`
+/// also when the bytes end in what may be the start of a header: more bytes decide.
+fn find_section_start(haystack: &[u8], from: usize) -> Option<usize> {
+    let mut at = from;
+    loop {
+        let found = find_line_start(haystack, SECTION_PREFIX, at)?;
+        let rest = &haystack[found..];
+        if SECTION_STARTS.iter().any(|start| rest.starts_with(start)) {
+            return Some(found);
+        }
+        if SECTION_STARTS.iter().any(|start| start.starts_with(rest)) {
+            return None;
+        }
+        at = found + 1;
+    }
+}
+
+/// Index of the first occurrence of `needle` at the start of a line, at or after `from`.
+fn find_line_start(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    let mut at = from;
+    while at + needle.len() <= haystack.len() {
+        let relative = haystack[at..]
+            .windows(needle.len())
+            .position(|window| window == needle)?;
+        let found = at + relative;
+        if found == 0 || haystack[found - 1] == b'\n' {
+            return Some(found);
+        }
+        at = found + 1;
+    }
+    None
+}
+
+/// Collects whole files into batches and hands them over.
+struct Batcher {
+    options: PatchStreamOptions,
+    batch: Vec<u8>,
+    files: u32,
+    truncated: Vec<TruncatedFile>,
+    bytes: u64,
+    batches: u32,
+}
+
+impl Batcher {
+    fn new(options: PatchStreamOptions) -> Self {
+        Self {
+            options,
+            batch: Vec::new(),
+            files: 0,
+            truncated: Vec::new(),
+            bytes: 0,
+            batches: 0,
+        }
+    }
+
+    /// Adds one file. Returns false once the receiver asked to stop.
+    fn add(&mut self, file: &[u8], on_batch: &mut impl FnMut(&[u8]) -> bool) -> bool {
+        let over_limit = self
+            .options
+            .max_file_bytes
+            .is_some_and(|limit| file.len() > limit);
+        if over_limit {
+            self.truncated.push(TruncatedFile {
+                index: self.files,
+                bytes: file.len() as u64,
+            });
+            self.batch.extend_from_slice(header_of(file));
+        } else {
+            self.batch.extend_from_slice(file);
+        }
+        self.files += 1;
+        self.flush_if_full(on_batch)
+    }
+
+    /// Adds an untracked file's section, which arrives cut to its header already when
+    /// the file is over the limit. Returns false once the receiver asked to stop.
+    fn add_untracked(
+        &mut self,
+        file: UntrackedPatch,
+        on_batch: &mut impl FnMut(&[u8]) -> bool,
+    ) -> bool {
+        match file.truncated_size {
+            Some(bytes) => {
+                self.truncated.push(TruncatedFile {
+                    index: self.files,
+                    bytes,
+                });
+                self.batch.extend_from_slice(&file.bytes);
+                self.files += 1;
+                self.flush_if_full(on_batch)
+            }
+            None => self.add(&file.bytes, on_batch),
+        }
+    }
+
+    fn flush_if_full(&mut self, on_batch: &mut impl FnMut(&[u8]) -> bool) -> bool {
+        if self.batch.len() >= self.options.batch_bytes {
+            return self.flush(on_batch);
+        }
+        true
+    }
+
+    /// Hands over what has been collected. Returns false once the receiver asked to stop.
+    fn flush(&mut self, on_batch: &mut impl FnMut(&[u8]) -> bool) -> bool {
+        if self.batch.is_empty() {
+            return true;
+        }
+        self.bytes += self.batch.len() as u64;
+        self.batches += 1;
+        let keep_going = on_batch(&self.batch);
+        self.batch.clear();
+        keep_going
+    }
+}
+
+/// The lines of a file's patch before its first hunk, ending with a newline. A hunk
+/// starts with `@@ ` (`@@@ ` in a combined diff).
+fn header_of(file: &[u8]) -> &[u8] {
+    file.windows(4)
+        .position(|window| window.starts_with(b"\n@@") && matches!(window[3], b' ' | b'@'))
+        .map_or(file, |at| &file[..=at])
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::process::Command;
+
+    use super::*;
+
+    fn split_all(input: &[u8], chunk_size: usize) -> Vec<Vec<u8>> {
+        let mut splitter = FileSplitter::default();
+        let mut files = Vec::new();
+        for chunk in input.chunks(chunk_size) {
+            splitter.push(chunk);
+            while let Some(file) = splitter.next_file() {
+                files.push(file);
+            }
+        }
+        files.extend(splitter.finish());
+        files
+    }
+
+    const TWO_FILES: &[u8] = b"diff --git a/one b/one\n--- a/one\n+++ b/one\n@@ -1 +1 @@\n-old\n+new\n\
+diff --git a/two b/two\n--- a/two\n+++ b/two\n@@ -1 +1 @@\n-diff --git is only a header at line start\n+x\n";
+
+    #[test]
+    fn splitter_cuts_at_file_headers_for_any_chunk_size() {
+        for chunk_size in [1, 2, 7, 11, 12, 64, TWO_FILES.len()] {
+            let files = split_all(TWO_FILES, chunk_size);
+            assert_eq!(files.len(), 2, "chunk size {chunk_size}");
+            assert!(files[0].starts_with(b"diff --git a/one"));
+            assert!(files[1].starts_with(b"diff --git a/two"));
+            assert_eq!(files.concat(), TWO_FILES, "chunk size {chunk_size}");
+        }
+    }
+
+    #[test]
+    fn header_of_stops_before_the_first_hunk() {
+        let files = split_all(TWO_FILES, 64);
+        assert_eq!(
+            header_of(&files[0]),
+            b"diff --git a/one b/one\n--- a/one\n+++ b/one\n"
+        );
+        assert_eq!(
+            header_of(b"diff --git a/b b/b\nBinary files differ\n"),
+            b"diff --git a/b b/b\nBinary files differ\n"
+        );
+    }
+
+    #[test]
+    fn name_status_reads_plain_and_renamed_entries() {
+        let raw = b"M\0src/a.rs\0R087\0old name.txt\0new name.txt\0D\0gone\0";
+        let files = parse_name_status(raw).unwrap();
+        assert_eq!(
+            files,
+            vec![
+                ChangedFile {
+                    path: "src/a.rs".into(),
+                    previous_path: None,
+                    status: ChangeStatus::Modified
+                },
+                ChangedFile {
+                    path: "new name.txt".into(),
+                    previous_path: Some("old name.txt".into()),
+                    status: ChangeStatus::Renamed
+                },
+                ChangedFile {
+                    path: "gone".into(),
+                    previous_path: None,
+                    status: ChangeStatus::Deleted
+                },
+            ]
+        );
+        assert!(parse_name_status(b"M\0").is_err());
+    }
+
+    fn git(repo: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args([
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .status()
+            .expect("git is needed to run these tests");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// A repository with three committed files and uncommitted edits to each.
+    fn repo_with_changes() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "--quiet", "--initial-branch=main"]);
+        let big: String = (0..400).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(repo.join("big.txt"), &big).unwrap();
+        std::fs::write(repo.join("\u{6587}\u{4ef6}.txt"), "x\n").unwrap();
+        git(repo, &["add", "--all"]);
+        git(repo, &["commit", "--quiet", "--message", "base"]);
+        std::fs::write(repo.join("a.txt"), "one\nTWO\n").unwrap();
+        std::fs::write(repo.join("big.txt"), big.replace("line", "LINE")).unwrap();
+        std::fs::write(repo.join("\u{6587}\u{4ef6}.txt"), "y\n").unwrap();
+        dir
+    }
+
+    #[test]
+    fn changed_files_lists_what_git_reports() {
+        let dir = repo_with_changes();
+        let mut paths: Vec<String> = changed_files(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        paths.sort();
+        assert_eq!(paths, vec!["a.txt", "big.txt", "\u{6587}\u{4ef6}.txt"]);
+    }
+
+    #[test]
+    fn stream_hands_over_the_same_bytes_as_the_whole_patch() {
+        let dir = repo_with_changes();
+        let whole = worktree_patch(dir.path(), None).unwrap();
+        let mut streamed = Vec::new();
+        let options = PatchStreamOptions {
+            batch_bytes: 64,
+            max_file_bytes: None,
+        };
+        let summary = stream_worktree_patch(dir.path(), options, |batch| {
+            streamed.extend_from_slice(batch);
+            true
+        })
+        .unwrap();
+        assert_eq!(streamed, whole);
+        assert_eq!(summary.files, 3);
+        assert_eq!(
+            summary.batches, 3,
+            "every file is over the 64 byte batch size"
+        );
+        assert_eq!(summary.bytes, whole.len() as u64);
+        assert!(summary.complete);
+    }
+
+    #[test]
+    fn stream_sends_only_the_header_of_a_file_over_the_limit() {
+        let dir = repo_with_changes();
+        let mut streamed = Vec::new();
+        let options = PatchStreamOptions {
+            batch_bytes: 1 << 20,
+            max_file_bytes: Some(1000),
+        };
+        let summary = stream_worktree_patch(dir.path(), options, |batch| {
+            streamed.extend_from_slice(batch);
+            true
+        })
+        .unwrap();
+        let text = String::from_utf8(streamed).unwrap();
+        assert_eq!(summary.truncated_files, 1);
+        assert!(
+            text.contains("+++ b/big.txt"),
+            "the header of the big file is kept"
+        );
+        assert!(!text.contains("LINE 5"), "its hunks are not");
+        assert!(text.contains("+TWO"), "small files are whole");
+    }
+
+    #[test]
+    fn stream_stops_when_the_receiver_says_so() {
+        let dir = repo_with_changes();
+        let options = PatchStreamOptions {
+            batch_bytes: 1,
+            max_file_bytes: None,
+        };
+        let mut batches = 0;
+        let summary = stream_worktree_patch(dir.path(), options, |_| {
+            batches += 1;
+            false
+        })
+        .unwrap();
+        assert_eq!(batches, 1);
+        assert!(!summary.complete);
+    }
+
+    #[test]
+    fn splitter_also_cuts_at_combined_diffs() {
+        let input = b"diff --git a/one b/one\n--- a/one\n+++ b/one\n@@ -1 +1 @@\n-a\n+b\n\
+diff --cc conflict.txt\nindex 1,2..3\n@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n";
+        for chunk_size in [1, 3, 9, 64] {
+            let files = split_all(input, chunk_size);
+            assert_eq!(files.len(), 2, "chunk size {chunk_size}");
+            assert!(files[1].starts_with(b"diff --cc conflict.txt"));
+        }
+        assert_eq!(
+            header_of(&split_all(input, 64)[1]),
+            b"diff --cc conflict.txt\nindex 1,2..3\n"
+        );
+    }
+
+    #[test]
+    fn revisions_that_look_like_options_are_refused() {
+        let target = DiffTarget::Branch {
+            base: "--output=/tmp/x".into(),
+            branch: "refs/heads/x".into(),
+        };
+        assert!(matches!(target.revision_args(), Err(GitError::Invalid(_))));
+    }
+
+    fn texts(files: &[ChangedFile]) -> Vec<String> {
+        files
+            .iter()
+            .map(|file| match &file.previous_path {
+                Some(previous) => format!("{:?} {previous} -> {}", file.status, file.path),
+                None => format!("{:?} {}", file.status, file.path),
+            })
+            .collect()
+    }
+
+    fn stream_all(
+        repo: &Path,
+        target: &DiffTarget,
+        limit: Option<usize>,
+    ) -> (String, PatchStreamSummary) {
+        let mut bytes = Vec::new();
+        let options = PatchStreamOptions {
+            batch_bytes: 64,
+            max_file_bytes: limit,
+        };
+        let summary = stream_patch(repo, target, options, |batch| {
+            bytes.extend_from_slice(batch);
+            true
+        })
+        .unwrap();
+        (String::from_utf8(bytes).unwrap(), summary)
+    }
+
+    #[test]
+    fn unstaged_includes_untracked_files_everywhere() {
+        let dir = repo_with_changes();
+        let repo = dir.path();
+        std::fs::create_dir_all(repo.join("new dir")).unwrap();
+        std::fs::write(repo.join("new dir/\u{65b0}.txt"), "fresh\n").unwrap();
+        std::fs::write(repo.join(".gitignore"), "ignored.log\n").unwrap();
+        std::fs::write(repo.join("ignored.log"), "noise\n").unwrap();
+
+        let listed = texts(&changed_files(repo).unwrap());
+        assert_eq!(
+            &listed[3..],
+            ["Added .gitignore", "Added new dir/\u{65b0}.txt"],
+            "untracked files follow, ignored ones do not"
+        );
+        let whole = String::from_utf8(worktree_patch(repo, None).unwrap()).unwrap();
+        assert!(whole.contains("+++ b/new dir/\u{65b0}.txt\t\n@@ -0,0 +1 @@\n+fresh\n"));
+        assert!(!whole.contains("noise"));
+        let (streamed, summary) = stream_all(repo, &DiffTarget::Unstaged, None);
+        assert_eq!(streamed, whole);
+        assert_eq!(summary.files, 5);
+        let one =
+            String::from_utf8(worktree_patch(repo, Some("new dir/\u{65b0}.txt")).unwrap()).unwrap();
+        assert!(one.starts_with(
+            "diff --git a/new dir/\u{65b0}.txt b/new dir/\u{65b0}.txt\nnew file mode"
+        ));
+        assert_eq!(one.matches("diff --git").count(), 1);
+        // Nothing was added to the index.
+        assert!(git_out(repo, &["diff", "--cached", "--name-only"]).is_empty());
+    }
+
+    #[test]
+    fn the_summary_says_which_files_were_cut_and_how_large_they_are() {
+        let dir = repo_with_changes();
+        let repo = dir.path();
+        let big: String = (0..300).map(|n| format!("new line {n}\n")).collect();
+        std::fs::write(repo.join("zz-untracked.txt"), &big).unwrap();
+        let (text, summary) = stream_all(repo, &DiffTarget::Unstaged, Some(1000));
+        let sections: Vec<&str> = text.split("diff --git ").skip(1).collect();
+        assert_eq!(summary.truncated.len(), 2);
+        let full = String::from_utf8(worktree_patch(repo, Some("big.txt")).unwrap()).unwrap();
+        for cut in &summary.truncated {
+            let section = sections[cut.index as usize];
+            assert!(
+                section.ends_with("+++ b/big.txt\n")
+                    || section.ends_with("+++ b/zz-untracked.txt\n"),
+                "{section}"
+            );
+            if section.contains("big.txt") {
+                assert_eq!(cut.bytes, full.len() as u64);
+            } else {
+                assert_eq!(cut.bytes, big.len() as u64);
+            }
+        }
+    }
+
+    fn git_out(repo: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    #[test]
+    fn staged_shows_the_index_against_head() {
+        let dir = repo_with_changes();
+        let repo = dir.path();
+        git(
+            repo,
+            &["mv", "\u{6587}\u{4ef6}.txt", "renamed \u{6587}\u{4ef6}.txt"],
+        );
+        git(repo, &["add", "a.txt"]);
+        std::fs::write(repo.join("untracked.txt"), "u\n").unwrap();
+        let staged = DiffTarget::Staged;
+        assert_eq!(
+            texts(&list_changes(repo, &staged).unwrap()),
+            [
+                "Modified a.txt",
+                "Renamed \u{6587}\u{4ef6}.txt -> renamed \u{6587}\u{4ef6}.txt"
+            ]
+        );
+        let (text, summary) = stream_all(repo, &staged, None);
+        assert_eq!(summary.files, 2);
+        assert!(text.contains("rename from"));
+        assert!(
+            !text.contains("untracked.txt"),
+            "untracked files are not staged"
+        );
+        assert!(
+            !text.contains("LINE"),
+            "the unstaged edit to big.txt is not staged"
+        );
+    }
+
+    #[test]
+    fn a_renamed_file_fetched_with_its_previous_path_comes_back_as_a_rename() {
+        let dir = repo_with_changes();
+        let repo = dir.path();
+        git(repo, &["mv", "big.txt", "moved.txt"]);
+        let staged = DiffTarget::Staged;
+        let alone =
+            String::from_utf8(patch(repo, &staged, Some("moved.txt"), None).unwrap()).unwrap();
+        assert!(
+            alone.contains("new file mode"),
+            "asked alone, git sees an added file"
+        );
+        let paired =
+            String::from_utf8(patch(repo, &staged, Some("moved.txt"), Some("big.txt")).unwrap())
+                .unwrap();
+        assert!(
+            paired.contains("rename from big.txt\nrename to moved.txt"),
+            "{paired}"
+        );
+        assert_eq!(paired.matches("diff --git").count(), 1);
+    }
+
+    #[test]
+    fn a_branch_shows_what_it_changed_since_it_left_the_base() {
+        let dir = repo_with_changes();
+        let repo = dir.path();
+        git(repo, &["stash", "--quiet"]);
+        git(repo, &["switch", "--quiet", "-c", "feat/x"]);
+        std::fs::write(repo.join("feature.txt"), "feature\n").unwrap();
+        git(repo, &["add", "feature.txt"]);
+        git(repo, &["commit", "--quiet", "--message", "feature"]);
+        git(repo, &["switch", "--quiet", "main"]);
+        std::fs::write(repo.join("a.txt"), "moved on\n").unwrap();
+        git(
+            repo,
+            &["commit", "--quiet", "--all", "--message", "main moved on"],
+        );
+        let target = DiffTarget::Branch {
+            base: "refs/heads/main".into(),
+            branch: "refs/heads/feat/x".into(),
+        };
+        assert_eq!(
+            texts(&list_changes(repo, &target).unwrap()),
+            ["Added feature.txt"]
+        );
+        let (text, _) = stream_all(repo, &target, None);
+        assert!(text.contains("+feature") && !text.contains("moved on"));
+        let one =
+            String::from_utf8(patch(repo, &target, Some("feature.txt"), None).unwrap()).unwrap();
+        assert!(one.contains("+feature"));
+    }
+
+    #[test]
+    fn a_directory_that_is_not_a_repository_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            changed_files(dir.path()),
+            Err(GitError::Failed { .. })
+        ));
+    }
+}
