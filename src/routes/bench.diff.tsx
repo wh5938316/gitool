@@ -67,10 +67,17 @@ function DiffBenchPage() {
   }, [])
 
   useEffect(() => {
+    let shown: Mounted | undefined
     start(args, {
       mountView: (repo, maxFileBytes) => {
+        // The same source again would not remount the view, so its handle would never come.
+        if (shown?.repo === repo && shown.maxFileBytes === maxFileBytes)
+          return Promise.reject(
+            new Error(`the view already shows ${repo}; it is not mounted again on the same source`)
+          )
+        shown = { repo, maxFileBytes }
         handle.current = later()
-        setMounted({ repo, maxFileBytes })
+        setMounted(shown)
         return handle.current.promise
       },
       surface: () => surface.promise,

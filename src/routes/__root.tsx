@@ -1,13 +1,29 @@
+import { useQueryClient } from "@tanstack/react-query"
 import { Outlet, createRootRoute } from "@tanstack/react-router"
+import { useEffect } from "react"
+
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { startLiveRefresh } from "@/features/live/refresh"
+
+/** Hover this long before a tooltip opens; once one is open, the next opens at once. */
+const TOOLTIP_DELAY_MS = 300
 
 export const Route = createRootRoute({
   component: RootLayout,
 })
 
 function RootLayout() {
+  const queryClient = useQueryClient()
+  // Subscribes to the file watcher once per page load (it ignores later calls, so React
+  // running effects twice in development does not subscribe twice).
+  useEffect(() => {
+    startLiveRefresh(queryClient)
+  }, [queryClient])
   return (
-    <div className="flex h-svh flex-col">
-      <Outlet />
-    </div>
+    <TooltipProvider delay={TOOLTIP_DELAY_MS}>
+      <div className="flex h-svh flex-col">
+        <Outlet />
+      </div>
+    </TooltipProvider>
   )
 }

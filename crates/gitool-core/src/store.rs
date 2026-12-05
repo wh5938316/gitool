@@ -1,6 +1,7 @@
 //! The local database: only what git does not know. For now that is the list of
-//! registered repositories and, per task (repository and branch name), a free-text
-//! description and a status. Git state is never stored here; it is read live.
+//! registered repositories, per task (repository and branch name) a free-text
+//! description and a status, and a few settings. Git state is never stored here; it is
+//! read live.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -8,6 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+use crate::tools::{IMPORTED_VARIABLES, ManualPaths, Remembered, Tool};
 
 /// Overrides the directory the database lives in. Self-tests set it so that they never
 /// touch a real database.
@@ -75,6 +78,11 @@ const MIGRATIONS: &[&str] = &[
     // 2: archiving. An archived repository leaves the list and is never read from git,
     // keeps its notes, and can be restored or deleted for good.
     "ALTER TABLE repositories ADD COLUMN archived_at INTEGER;",
+    // 3: settings, as text by key. For now the paths of git and gh chosen by hand.
+    "CREATE TABLE settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    ) WITHOUT ROWID;",
 ];
 
 /// Where a person thinks a task stands. Git cannot know this, so it is stored.
@@ -185,7 +193,9 @@ impl Store {
         let path = dir.join(DATABASE_FILE);
         let connection = Connection::open(&path)?;
         // WAL lets a reader and the writer work at the same time; the busy timeout covers
-        // a second gitool process opening the same file.
+        // a second gitool process (or connection) opening the same file, and must be set
+        // before switching to WAL, which another connection may be doing at the same moment.
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         Self::prepare(connection, &path.display().to_string(), MIGRATIONS)
     }
@@ -328,16 +338,14 @@ impl Store {
     pub fn restore_repository(&mut self, id: i64) -> Result<RepositoryRecord, StoreError> {
         let transaction = self.connection.transaction()?;
         let position = next_position(&transaction)?;
-        let changed = transaction.execute(
+        // Changes no row when it is in the list already, or unknown (which `repository`
+        // then reports).
+        transaction.execute(
             "UPDATE repositories SET archived_at = NULL, position = ?2
              WHERE id = ?1 AND archived_at IS NOT NULL",
             params![id, position],
         )?;
         transaction.commit()?;
-        if changed == 0 {
-            // In the list already, or unknown (which `repository` reports).
-            return self.repository(id);
-        }
         self.repository(id)
     }
 
@@ -417,6 +425,97 @@ impl Store {
             updated_at,
         }))
     }
+
+    /// The value of a setting, or `None` when it was never set (or was cleared).
+    ///
+    /// # Errors
+    /// Fails when SQLite cannot be read.
+    pub fn setting(&self, key: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .connection
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Sets a setting; `None` clears it, so that the default applies again.
+    ///
+    /// # Errors
+    /// Fails when SQLite cannot be written.
+    pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<(), StoreError> {
+        put_setting(&self.connection, key, value)
+    }
+
+    /// The paths of git and gh chosen by hand in Settings.
+    ///
+    /// # Errors
+    /// Fails when SQLite cannot be read.
+    pub fn manual_tool_paths(&self) -> Result<ManualPaths, StoreError> {
+        Ok(ManualPaths {
+            git: self.setting(Tool::Git.setting_key())?,
+            gh: self.setting(Tool::Gh.setting_key())?,
+        })
+    }
+
+    /// The login shell's answer remembered from an earlier launch; `None` when there is none
+    /// with a PATH.
+    ///
+    /// # Errors
+    /// Fails when SQLite cannot be read.
+    pub fn remembered_environment(&self) -> Result<Option<Remembered>, StoreError> {
+        let Some(shell) = self.setting(REMEMBERED_SHELL)? else {
+            return Ok(None);
+        };
+        let mut variables = Vec::new();
+        for name in IMPORTED_VARIABLES {
+            if let Some(value) = self.setting(&remembered_variable(name))? {
+                variables.push(((*name).to_owned(), value));
+            }
+        }
+        Ok(variables
+            .iter()
+            .any(|(name, _)| name == "PATH")
+            .then_some(Remembered { shell, variables }))
+    }
+
+    /// Keeps a login shell's answer for the next launch, in place of the one kept before.
+    ///
+    /// # Errors
+    /// Fails when SQLite cannot be written.
+    pub fn remember_environment(&mut self, remembered: &Remembered) -> Result<(), StoreError> {
+        let transaction = self.connection.transaction()?;
+        put_setting(&transaction, REMEMBERED_SHELL, Some(&remembered.shell))?;
+        for name in IMPORTED_VARIABLES {
+            let value = remembered
+                .variables
+                .iter()
+                .find(|(candidate, _)| candidate == name)
+                .map(|(_, value)| value.as_str());
+            put_setting(&transaction, &remembered_variable(name), value)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+}
+
+/// Settings keys of the remembered environment: the shell, and each imported variable.
+const REMEMBERED_SHELL: &str = "environment.shell";
+
+fn remembered_variable(name: &str) -> String {
+    format!("environment.variable.{name}")
+}
+
+fn put_setting(connection: &Connection, key: &str, value: Option<&str>) -> Result<(), StoreError> {
+    match value {
+        Some(value) => connection.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?,
+        None => connection.execute("DELETE FROM settings WHERE key = ?1", [key])?,
+    };
+    Ok(())
 }
 
 fn record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RepositoryRecord> {
@@ -455,7 +554,10 @@ fn note_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskNote> {
 /// together with the version bump, so a failure leaves the previous version intact.
 fn migrate(connection: &mut Connection, path: &str, migrations: &[&str]) -> Result<(), StoreError> {
     let known = i64::try_from(migrations.len()).unwrap_or(i64::MAX);
-    let found: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let version_of = |connection: &Connection| -> rusqlite::Result<i64> {
+        connection.pragma_query_value(None, "user_version", |row| row.get(0))
+    };
+    let found = version_of(connection)?;
     if found > known {
         return Err(StoreError::TooNew {
             path: path.to_owned(),
@@ -467,12 +569,59 @@ fn migrate(connection: &mut Connection, path: &str, migrations: &[&str]) -> Resu
         .zip(migrations)
         .skip(usize::try_from(found).unwrap_or(0))
     {
-        let transaction = connection.transaction()?;
+        // Takes the write lock first and reads the version again under it: another
+        // connection (a second gitool, or this one's own background work) may have applied
+        // the step meanwhile, and applying it twice fails.
+        let transaction =
+            connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if version_of(&transaction)? >= version {
+            continue;
+        }
         transaction.execute_batch(sql)?;
         transaction.pragma_update(None, "user_version", version)?;
         transaction.commit()?;
     }
     Ok(())
+}
+
+/// What the environment is built from at startup.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartupSettings {
+    /// The paths of git and gh chosen by hand.
+    pub manual: ManualPaths,
+    /// The login shell's answer from an earlier launch.
+    pub remembered: Option<Remembered>,
+}
+
+/// The startup settings, read from the database in `dir` without writing to it or upgrading
+/// it: for startup work running beside the app's own connection. A database that does not
+/// exist yet, cannot be read, or predates settings has none.
+#[must_use]
+pub fn startup_settings_in(dir: &Path) -> StartupSettings {
+    let path = dir.join(DATABASE_FILE);
+    if !path.exists() {
+        return StartupSettings::default();
+    }
+    let read = || -> Result<StartupSettings, StoreError> {
+        let connection =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        let store = Store { connection };
+        Ok(StartupSettings {
+            manual: store.manual_tool_paths()?,
+            remembered: store.remembered_environment()?,
+        })
+    };
+    read().unwrap_or_default()
+}
+
+/// Keeps a login shell's answer in the database in `dir` (created if needed), through a
+/// connection of its own: the app's shared one may be held by a command waiting for git.
+///
+/// # Errors
+/// Fails when the database cannot be opened or written.
+pub fn remember_environment_in(dir: &Path, remembered: &Remembered) -> Result<(), StoreError> {
+    Store::open(dir)?.remember_environment(remembered)
 }
 
 #[cfg(test)]
@@ -605,6 +754,156 @@ mod tests {
         assert!(store.repositories().unwrap()[0].archived_at.is_some());
         store.restore_repository(records[0].id).unwrap();
         assert!(store.repositories().unwrap()[0].archived_at.is_none());
+    }
+
+    /// A version 2 database, as the archiving release left it: in WAL mode (every database
+    /// gitool opens is), with an archived repository and one in the list, each with a note.
+    fn version_two_database(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut connection = Connection::open(dir.join(DATABASE_FILE)).unwrap();
+        connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .unwrap();
+        migrate(&mut connection, "test", &MIGRATIONS[..2]).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO repositories (path, name, added_at, position, archived_at)
+                 VALUES ('/r/kept', 'kept', 1700000000000, 0, NULL),
+                        ('/r/shelved', 'shelved', 1700000000001, 1, 1700000005000);
+                 INSERT INTO task_notes (repository_id, branch, description, status, updated_at)
+                 VALUES (1, 'main', 'in the list', 'inProgress', 1),
+                        (2, 'feat/y', 'archived with it', NULL, 2);",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn upgrading_a_version_two_database_keeps_its_rows_and_adds_settings() {
+        let scratch = scratch();
+        let dir = scratch.path.join("data");
+        version_two_database(&dir);
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.schema_version().unwrap(), MIGRATIONS.len() as i64);
+        let records = store.repositories().unwrap();
+        assert_eq!(
+            records
+                .iter()
+                .map(|r| (r.path.as_str(), r.archived_at))
+                .collect::<Vec<_>>(),
+            vec![("/r/kept", None), ("/r/shelved", Some(1_700_000_005_000))]
+        );
+        assert_eq!(
+            store.task_notes(1).unwrap()[0].status,
+            Some(TaskStatus::InProgress)
+        );
+        assert_eq!(
+            store.task_notes(2).unwrap()[0].description,
+            "archived with it"
+        );
+        assert_eq!(store.manual_tool_paths().unwrap(), ManualPaths::default());
+        store
+            .set_setting(Tool::Git.setting_key(), Some("/opt/git/bin/git"))
+            .unwrap();
+        drop(store);
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(
+            store.manual_tool_paths().unwrap().git.as_deref(),
+            Some("/opt/git/bin/git")
+        );
+    }
+
+    #[test]
+    fn startup_settings_are_read_without_creating_or_upgrading_the_database() {
+        let scratch = scratch();
+        let dir = scratch.path.join("data");
+        assert_eq!(startup_settings_in(&dir), StartupSettings::default());
+        assert!(!dir.exists(), "nothing was created");
+        version_two_database(&dir);
+        assert_eq!(startup_settings_in(&dir), StartupSettings::default());
+        let connection = Connection::open(dir.join(DATABASE_FILE)).unwrap();
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2, "not upgraded");
+        drop(connection);
+        let store = Store::open(&dir).unwrap();
+        store
+            .set_setting(Tool::Gh.setting_key(), Some("/x/bin/gh"))
+            .unwrap();
+        assert_eq!(
+            startup_settings_in(&dir).manual.gh.as_deref(),
+            Some("/x/bin/gh")
+        );
+    }
+
+    #[test]
+    fn a_remembered_environment_is_kept_replaced_and_read_back() {
+        let scratch = scratch();
+        let dir = scratch.path.join("data");
+        let first = Remembered {
+            shell: "/bin/test-shell".into(),
+            variables: vec![("PATH".into(), "/one/bin:/usr/bin".into())],
+        };
+        // Creates the database when there is none yet.
+        remember_environment_in(&dir, &first).unwrap();
+        assert_eq!(startup_settings_in(&dir).remembered, Some(first));
+        let second = Remembered {
+            shell: "/bin/other-shell".into(),
+            variables: vec![("PATH".into(), "/two/bin".into())],
+        };
+        remember_environment_in(&dir, &second).unwrap();
+        let settings = startup_settings_in(&dir);
+        assert_eq!(settings.remembered, Some(second));
+        assert_eq!(settings.manual, ManualPaths::default());
+        // Without a PATH there is nothing worth starting with.
+        let store = Store::open(&dir).unwrap();
+        store
+            .set_setting(&remembered_variable("PATH"), None)
+            .unwrap();
+        assert_eq!(store.remembered_environment().unwrap(), None);
+    }
+
+    #[test]
+    fn two_connections_upgrading_at_once_both_succeed() {
+        let scratch = scratch();
+        let dir = scratch.path.join("data");
+        version_two_database(&dir);
+        let opened: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4).map(|_| scope.spawn(|| Store::open(&dir))).collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        });
+        for store in opened {
+            assert_eq!(
+                store.unwrap().schema_version().unwrap(),
+                MIGRATIONS.len() as i64
+            );
+        }
+    }
+
+    #[test]
+    fn settings_are_set_replaced_and_cleared() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(store.setting("a").unwrap(), None);
+        store.set_setting("a", Some("one")).unwrap();
+        store.set_setting("a", Some("two")).unwrap();
+        store.set_setting("b", Some("other")).unwrap();
+        assert_eq!(store.setting("a").unwrap().as_deref(), Some("two"));
+        store.set_setting("a", None).unwrap();
+        assert_eq!(store.setting("a").unwrap(), None);
+        assert_eq!(store.setting("b").unwrap().as_deref(), Some("other"));
+        store
+            .set_setting(Tool::Gh.setting_key(), Some("/x/gh"))
+            .unwrap();
+        assert_eq!(
+            store.manual_tool_paths().unwrap(),
+            ManualPaths {
+                git: None,
+                gh: Some("/x/gh".into())
+            }
+        );
     }
 
     #[test]

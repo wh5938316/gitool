@@ -10,6 +10,16 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# File watching for automatic refresh (see src/watch.rs). On macOS it uses FSEvents, which
+# watches a whole tree with one stream instead of a descriptor per file.
+notify = "9.0.0"
+# Asking the login shell for PATH (see src/tools.rs): the shell runs in a session of its
+# own, so an interactive shell never takes over the terminal the app was started from, and a
+# shell that hangs is killed together with whatever it started.
+process-wrap = { version = "11.0.0", default-features = false, features = [
+  "std",
+  "process-session",
+] }
 # Bundled SQLite: the app does not depend on whatever libsqlite3 the system has.
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

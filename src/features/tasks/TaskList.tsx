@@ -15,6 +15,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { messageOf } from "@/features/diff/load"
+import { PathLabel } from "@/features/paths/PathLabel"
 import { useOverview, useTaskNotes } from "@/features/repos/queries"
 import {
   type TaskRow,
@@ -70,10 +71,12 @@ function Where({ entry, mainPath }: { entry: LocationOverview | undefined; mainP
     return <span className="text-xs text-muted-foreground">not checked out</span>
   const { location } = entry
   return (
-    <span className="flex items-center gap-1 text-xs" title={location.path}>
-      <span className={cn("truncate", location.prunable !== null && "line-through")}>
-        {locationLabel(location, mainPath)}
-      </span>
+    <span className="flex min-w-0 items-center gap-1 text-xs">
+      <PathLabel
+        path={location.path}
+        label={locationLabel(location, mainPath)}
+        className={cn(location.prunable !== null && "line-through")}
+      />
       {location.prunable !== null && <Badge variant="outline">directory missing</Badge>}
       {location.locked !== null && <Badge variant="outline">locked</Badge>}
     </span>
@@ -178,7 +181,9 @@ function OtherLocations({
                 >
                   {locationLabel(entry.location, repository.path)}
                 </Link>
-                <div className="truncate text-xs text-muted-foreground">{entry.location.path}</div>
+                <div className="flex min-w-0 text-xs text-muted-foreground">
+                  <PathLabel path={entry.location.path} form="tail" />
+                </div>
               </TableCell>
               <TableCell className="text-xs">
                 {entry.location.detached
@@ -214,8 +219,10 @@ export function MissingRepository({ repository }: { repository: Repository }) {
       <Alert>
         <AlertTitle>{repository.name} is missing</AlertTitle>
         <AlertDescription>
-          There is no folder at {repository.path} any more. Put it back, or archive the repository
-          from the sidebar.
+          <span>
+            There is no folder at <PathLabel path={repository.path} /> any more. Put it back, or
+            archive the repository from the sidebar.
+          </span>
         </AlertDescription>
       </Alert>
     </div>
@@ -272,8 +279,8 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
       <header className="flex items-center gap-3 border-b px-4 py-2">
         <div className="min-w-0">
           <h1 className="truncate text-sm font-medium">{repository.name}</h1>
-          <p className="truncate text-xs text-muted-foreground">
-            {repository.path}
+          <p className="flex min-w-0 text-xs whitespace-pre text-muted-foreground">
+            <PathLabel path={repository.path} form="tail" />
             {base === null ? " · no base branch" : ` · compared with ${base.name}`}
           </p>
         </div>

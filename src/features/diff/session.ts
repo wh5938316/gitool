@@ -2,10 +2,12 @@ import type { CodeView as CodeViewInstance } from "@pierre/diffs"
 import type { CodeViewHandle } from "@pierre/diffs/react"
 import { createRef } from "react"
 
+import { affectedBy, autoReloadGap } from "@/features/diff/auto-reload"
+import { liveDiffs } from "@/features/diff/live"
 import { type Load, type LoadTimings, messageOf, startLoad } from "@/features/diff/load"
 import { type PatchFile, parsePatch, toDiffItem } from "@/features/diff/patch"
 import { type ShownItem, planReload } from "@/features/diff/reload"
-import type { DiffLoader } from "@/features/diff/source"
+import type { DiffLoader, DiffSource } from "@/features/diff/source"
 import {
   type DiffState,
   entryFor,
@@ -21,6 +23,7 @@ import {
   streamFinished,
 } from "@/features/diff/state"
 import { createStore } from "@/features/diff/store"
+import type { RepositoryChange } from "@/lib/bindings/RepositoryChange"
 
 const noop = () => {}
 
@@ -47,7 +50,33 @@ export type DiffViewProbe = {
   renderedItems: () => Array<{ id: string; element: HTMLElement }>
   /** What a file's "Load diff" button does, for when the item is not drawn. */
   loadFull: (path: string) => Promise<void>
+  /**
+   * Automatic refreshes so far: fingerprints compared after a change on disk or a regained
+   * focus, and reloads they led to.
+   */
+  autoRefresh: () => { checks: number; reloads: number }
+  /** The latest automatic reloads, oldest first, as each one started (at most 100). */
+  autoReloads: () => Array<AutoReload>
+  /** How the last load went; undefined before the first has ended. */
+  lastLoad: () => { endedAt: number; ms: number; bytes: number } | undefined
+  /** Nothing automatic is running, waiting or due: no check, timer or load. */
+  autoSettled: () => boolean
+  /** The fingerprint of what is shown; undefined while not known. */
+  shownFingerprint: () => string | undefined
 }
+
+/** One automatic reload, as it started. Times are `performance.now()` milliseconds. */
+export type AutoReload = {
+  startedAt: number
+  /** Since the load before it ended. */
+  sinceLastLoadMs: number
+  /** The least time `autoReloadGap` asked for after that load. */
+  gapMs: number
+  /** Whether a load was still running: never, by design. */
+  duringLoad: boolean
+}
+
+const AUTO_RELOADS_KEPT = 100
 
 export type DiffViewHandle = {
   /**
@@ -93,12 +122,34 @@ export class DiffSession {
   private scrollTimer: ReturnType<typeof setTimeout> | undefined
   private latestScroll: { scrollTop: number; viewer: CodeViewInstance } | undefined
 
+  /** A load (first or reload) is running. */
+  private loading = false
+  /** When the last load ended, how long it took and how large its patch was. */
+  private lastLoad: { endedAt: number; ms: number; bytes: number } | undefined
+  /**
+   * The fingerprint of what the current items were loaded from, taken before their patch
+   * was read (see `PatchStreamOptions.fingerprint`): a change during a load always shows
+   * as a difference afterwards. Undefined: not known.
+   */
+  private shownFingerprint: string | undefined
+  /** Moves with every fingerprint asked for; an older answer is then stale. */
+  private fingerprintAsk = 0
+  private autoRunning = false
+  /** A change arrived while busy or held back: check once more when free. */
+  private autoAgain = false
+  private autoTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly autoCounts = { checks: 0, reloads: 0 }
+  private readonly autoLog: Array<AutoReload> = []
+
   private readonly loader: DiffLoader
+  /** What the session shows, when known: decides which changes on disk concern it. */
+  private readonly source: DiffSource | undefined
   /** Files over this many bytes arrive cut to their header; undefined means no limit. */
   readonly maxFileBytes: number | undefined
 
-  constructor(loader: DiffLoader, maxFileBytes: number | undefined) {
+  constructor(loader: DiffLoader, maxFileBytes: number | undefined, source?: DiffSource) {
     this.loader = loader
+    this.source = source
     this.maxFileBytes = maxFileBytes
     this.handle = {
       reload: () => this.reload(),
@@ -126,6 +177,12 @@ export class DiffSession {
             ({ id, element }) => ({ id, element })
           ),
         loadFull: (path) => this.loadFull(path),
+        autoRefresh: () => ({ ...this.autoCounts }),
+        autoReloads: () => [...this.autoLog],
+        lastLoad: () => this.lastLoad,
+        autoSettled: () =>
+          !this.loading && !this.autoRunning && !this.autoAgain && this.autoTimer === undefined,
+        shownFingerprint: () => this.shownFingerprint,
       },
     }
   }
@@ -133,7 +190,10 @@ export class DiffSession {
   /** Starts the first load. Called again after `dispose` (React's StrictMode does that). */
   start(): void {
     this.alive = true
+    liveDiffs.add(this)
     this.load?.cancel()
+    this.forgetFingerprint()
+    this.loading = true
     const load = startLoad(this.loader, this.maxFileBytes, {
       listed: (files) => {
         this.state.update((state) => filesListed(state, files))
@@ -141,8 +201,9 @@ export class DiffSession {
       batch: (files) => {
         this.showBatch(files)
       },
-      finished: (_summary, sizes) => {
+      finished: (summary, sizes) => {
         this.state.update((state) => sizesKnown(streamFinished(state), sizes))
+        this.shownFingerprint = summary.fingerprint ?? undefined
       },
       failed: (message) => {
         this.state.update((state) => loadFailed(state, message))
@@ -151,15 +212,103 @@ export class DiffSession {
     this.load = load
     this.firstTimings = load.timings
     void load.done.then(() => {
-      if (this.load === load) this.resolveFirstLoad()
+      if (this.load !== load) return
+      this.loadEnded(load)
+      this.resolveFirstLoad()
     })
   }
 
   dispose(): void {
     this.alive = false
+    liveDiffs.delete(this)
     this.generation += 1
     this.load?.cancel()
+    this.loading = false
     clearTimeout(this.scrollTimer)
+    clearTimeout(this.autoTimer)
+    this.autoTimer = undefined
+  }
+
+  /** Whether a change the file watcher reported can concern what this view shows. */
+  concernedBy(change: RepositoryChange): boolean {
+    return this.source !== undefined && affectedBy(this.source, change)
+  }
+
+  /**
+   * After a change on disk (or a regained focus): compares the fingerprint of the source
+   * with that of what is shown and reloads, keeping the screen as it is, only when they
+   * differ. Never while a load runs, and never sooner after the last load than
+   * `autoReloadGap` allows; what arrives meanwhile is checked once, afterwards.
+   */
+  refreshIfChanged(): void {
+    if (!this.alive) return
+    if (this.autoRunning || this.loading) {
+      this.autoAgain = true
+      return
+    }
+    const last = this.lastLoad
+    const wait =
+      last === undefined ? 0 : last.endedAt + autoReloadGap(last.ms, last.bytes) - performance.now()
+    if (wait > 0) {
+      this.autoTimer ??= setTimeout(() => {
+        this.autoTimer = undefined
+        this.refreshIfChanged()
+      }, wait)
+      return
+    }
+    this.autoRunning = true
+    void this.checkAndReload().finally(() => {
+      this.autoRunning = false
+      if (this.autoAgain) {
+        this.autoAgain = false
+        this.refreshIfChanged()
+      }
+    })
+  }
+
+  private async checkAndReload(): Promise<void> {
+    this.autoCounts.checks += 1
+    const ask = ++this.fingerprintAsk
+    const fingerprint = await this.loader.fingerprint().catch(() => undefined)
+    // A manual reload asked for its own meanwhile, or the view went away.
+    if (!this.alive || ask !== this.fingerprintAsk) return
+    if (fingerprint !== undefined && fingerprint === this.shownFingerprint) return
+    // What is shown is not replaced until the reload ends; it then brings its own
+    // fingerprint, taken before its patch was read.
+    this.autoCounts.reloads += 1
+    const now = performance.now()
+    const last = this.lastLoad
+    this.autoLog.push({
+      startedAt: now,
+      sinceLastLoadMs: last === undefined ? -1 : now - last.endedAt,
+      gapMs: last === undefined ? 0 : autoReloadGap(last.ms, last.bytes),
+      duringLoad: this.loading,
+    })
+    if (this.autoLog.length > AUTO_RELOADS_KEPT) this.autoLog.shift()
+    await this.startReload()
+  }
+
+  /**
+   * Before a load that replaces everything: what is shown has no known fingerprint until
+   * the load brings one, and a check still waiting for its answer must not act on it.
+   */
+  private forgetFingerprint(): void {
+    this.fingerprintAsk += 1
+    this.shownFingerprint = undefined
+  }
+
+  private loadEnded(load: Load): void {
+    const now = performance.now()
+    this.loading = false
+    this.lastLoad = {
+      endedAt: now,
+      ms: load.timings.streamedMs ?? now - load.timings.startedAt,
+      bytes: load.timings.bytes,
+    }
+    if (this.autoAgain && !this.autoRunning) {
+      this.autoAgain = false
+      this.refreshIfChanged()
+    }
   }
 
   private showBatch(files: Array<PatchFile>): void {
@@ -240,7 +389,15 @@ export class DiffSession {
 
   reload(): Promise<void> {
     if (!this.alive) return Promise.resolve()
+    // A check still waiting for its answer must not start a second reload.
+    this.fingerprintAsk += 1
+    return this.startReload()
+  }
+
+  private startReload(): Promise<void> {
+    if (!this.alive) return Promise.resolve()
     this.load?.cancel()
+    this.loading = true
     let next = initialDiffState
     const files: Array<PatchFile> = []
     const load = startLoad(this.loader, this.maxFileBytes, {
@@ -251,8 +408,9 @@ export class DiffSession {
         files.push(...batch)
         next = patchArrived(next, batch)
       },
-      finished: (_summary, sizes) => {
+      finished: (summary, sizes) => {
         this.applyReload(sizesKnown(streamFinished(next), sizes), files)
+        this.shownFingerprint = summary.fingerprint ?? undefined
       },
       failed: (message) => {
         // Keep showing what was there and say that it could not be refreshed. A first
@@ -264,7 +422,10 @@ export class DiffSession {
     })
     this.load = load
     // A reload can supersede the first load; whoever waits for that waits for this.
-    void load.done.then(this.resolveFirstLoad)
+    void load.done.then(() => {
+      if (this.load === load) this.loadEnded(load)
+      this.resolveFirstLoad()
+    })
     return load.done
   }
 

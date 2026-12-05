@@ -25,6 +25,7 @@ const summaryOf = (batches: number): PatchStreamSummary => ({
   batches,
   gitMs: 1,
   complete: true,
+  fingerprint: null,
 })
 
 const noop = () => {}
@@ -58,6 +59,7 @@ function fakeLoader() {
       return stream.promise
     },
     filePatch: () => Promise.reject(new Error("not used")),
+    fingerprint: () => Promise.resolve("unused"),
   }
   return {
     loader,

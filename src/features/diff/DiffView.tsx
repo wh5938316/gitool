@@ -66,7 +66,7 @@ function DiffViewSession({
   ref,
 }: Omit<DiffViewProps, "maxFileBytes"> & { maxFileBytes: number | undefined }) {
   // Keyed by source and limit above, so both are fixed for this component's life.
-  const [session] = useState(() => new DiffSession(loaderFor(source), maxFileBytes))
+  const [session] = useState(() => new DiffSession(loaderFor(source), maxFileBytes, source))
   useImperativeHandle(ref, () => session.handle, [session])
   useEffect(() => {
     session.start()

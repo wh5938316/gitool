@@ -12,6 +12,9 @@ export const queryKeys = {
   overview: (id: number) => ["repository", id, "overview"] as const,
   notes: (id: number) => ["repository", id, "notes"] as const,
   locationStatus: (path: string) => ["location", path, "status"] as const,
+  /** Where PATH came from, and which git and gh are used. */
+  tools: ["tools"] as const,
+  watchStatus: ["watch-status"] as const,
 }
 
 /**

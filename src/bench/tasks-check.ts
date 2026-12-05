@@ -1,6 +1,8 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
+import { checkPathLabel, hoveredPath, pathsShownWhole } from "@/bench/paths-check"
+import { pollUntil, seconds, sleep, within } from "@/bench/wait"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { type FileEntry, entryFor } from "@/features/diff/state"
 import { answerFolderPicker } from "@/features/repos/folder-picker"
@@ -37,11 +39,11 @@ type Manifest = {
 export type TasksArgs = Manifest & {
   /**
    * `main`: add the sample through the sidebar against an empty database and compare
-   * every view with the manifest. `missing`: a second launch on the same database, with
+   * every view with the manifest. `archive`: a second launch on the same database, with
    * `doomed` moved away so that it is missing (bench/tasks-selftest.mjs runs both):
    * archive, restore, add an archived path again, delete for good.
    */
-  phase: "main" | "missing"
+  phase: "main" | "archive"
 }
 
 type Checks = Record<string, boolean>
@@ -64,29 +66,6 @@ function log(next: string) {
   void backend.selftestLog(`tasks +${(performance.now() / 1000).toFixed(1)}s: ${next}`)
 }
 
-const seconds = (ms: number) => `${(ms / 1000).toFixed(0)} s`
-
-/**
- * Resolves after about `ms`. A window that is not drawn (the screen locked) may still say
- * it is visible while its timers are slowed to about one a minute; round trips to the
- * backend are not slowed, so the backend keeps the time too and the first to answer wins.
- */
-function sleep(ms: number): Promise<void> {
-  return Promise.race([
-    new Promise<void>((resolve) => setTimeout(resolve, ms)),
-    backend.selftestWait(ms).then(() => undefined),
-  ])
-}
-
-const late: unique symbol = Symbol("late")
-
-/** `promise`, or an error naming `what` once `ms` have passed. */
-async function within<T>(what: string, promise: Promise<T>, ms: number): Promise<Awaited<T>> {
-  const result = await Promise.race([promise, sleep(ms).then((): typeof late => late)])
-  if (result === late) throw new Error(`timed out after ${seconds(ms)} waiting for ${what}`)
-  return result
-}
-
 /** A call to the backend, bounded. */
 const ask = <T>(what: string, promise: Promise<T>) => within(what, promise, CALL_MS)
 
@@ -104,19 +83,9 @@ async function eventually(
   condition: () => Promise<boolean> | boolean,
   ms = 10_000
 ): Promise<boolean> {
-  // One deadline for the whole wait (each backend wait holds a thread until it is due),
-  // raced with every poll, so a condition that never answers ends the wait as well.
-  const deadline = sleep(ms).then((): typeof late => late)
-  const until = performance.now() + ms
-  for (;;) {
-    const result = await Promise.race([Promise.resolve().then(condition), deadline])
-    if (result === true) return true
-    if (result === late || performance.now() >= until) {
-      timeouts.push(`${what} (${seconds(ms)})`)
-      return false
-    }
-    await sleep(50)
-  }
+  const held = await pollUntil(condition, ms)
+  if (!held) timeouts.push(`${what} (${seconds(ms)})`)
+  return held
 }
 
 /** Like `eventually`, for what the rest of the phase cannot do without: stops it. */
@@ -374,6 +343,25 @@ async function mainPhase(
   checks["detachedLocationListedApart"] =
     all("[data-location-row][data-detached='true']").length === 1
 
+  log("paths")
+  // Shown short: the repository's in the header, its checkouts' in the rows; whole on hover,
+  // copied whole on click. The sidebar's link shows it on hover.
+  const samplePaths = [manifest.repo, ...manifest.locations.map((location) => location.path)]
+  const header = await checkPathLabel(
+    one(`header [data-path-label="${attr(manifest.repo)}"]`),
+    manifest.repo,
+    samplePaths
+  )
+  const sidebarLink = one(`aside [data-path-tooltip="${attr(manifest.repo)}"]`)
+  const sidebarHover = sidebarLink === null ? undefined : await hoveredPath(sidebarLink)
+  report["paths"] = { ...header.report, sidebarHover }
+  checks["taskListShowsNoWholePath"] = header.noWholePathOnThePage
+  checks["pathHoverShowsTheWholePath"] =
+    header.hoverShowsTheWholePath && sidebarHover === manifest.repo
+  checks["pathClickCopiesTheWholePath"] = header.clickCopiesTheWholePath
+  checks["pathTooltipShowsItUncut"] = header.tooltipShowsItUncut
+  checks["pathLabelDoesNotMove"] = header.nothingMovesOnHoverOrCopy
+
   log("notes")
   const description = asInput(one('[data-note-description="feat/login"]'))
   if (description !== null) report["typing"] = type(description, "Login form, first pass")
@@ -569,6 +557,10 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
     "the missing repository's page",
     () => one('[data-state="missing"]') !== null
   )
+  // Its folder is gone: the page names it short, the whole path on hover.
+  checks["missingPageShowsThePathShort"] =
+    pathsShownWhole([doomed.path]).length === 0 &&
+    one(`[data-state="missing"] [data-path-label="${attr(doomed.path)}"]`) !== null
   const sampleNote = async () =>
     (await ask("the sample's notes", backend.taskNotes(repository.id))).some(
       (note) => note.branch === "feat/login" && note.status === "inProgress"
@@ -654,6 +646,9 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
   report["archiveOrder"] = archiveOrder
   checks["archiveListsTheLatestFirst"] =
     JSON.stringify(archiveOrder) === JSON.stringify([doomed.path, repository.path])
+  const archivePaths = pathsShownWhole([doomed.path, repository.path])
+  report["archiveShowsWhole"] = archivePaths
+  checks["archiveShowsNoWholePath"] = archivePaths.length === 0
 
   log("adding an archived path again")
   const alias = manifest.aliases[1] ?? manifest.repo
@@ -740,7 +735,7 @@ export async function runTasksCheck(
   step = "starting"
   timeouts = []
   const run =
-    args.phase === "missing"
+    args.phase === "archive"
       ? archivePhase(router, args, checks, report)
       : mainPhase(router, queryClient, args, checks, report)
   try {

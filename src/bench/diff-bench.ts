@@ -393,6 +393,22 @@ export async function runDiffBench(
   let scroller: HTMLElement | undefined
   let profiler: ReturnType<typeof profileViewerMethods> | undefined
 
+  // Where PATH came from when the run started: with a PATH remembered from an earlier launch
+  // git calls do not wait for the login shell, without one (a first launch) they do. Asked
+  // beside the load, not before it, so that the load's clock is what it always was.
+  const asked = performance.now()
+  void backend.toolsInfo().then(
+    (tools) => {
+      report["environment"] = {
+        source: tools.pathSource.kind,
+        answeredAtMs: round(performance.now() - asked),
+      }
+    },
+    (error: unknown) => {
+      report["environment"] = { error: String(error) }
+    }
+  )
+
   try {
     const loadFrames = startFrameRecorder()
     const loaded =

@@ -2,12 +2,15 @@
 //! `src-tauri` only forwards calls here, so everything can be tested without a window.
 
 pub mod branch;
+pub mod clipboard;
 pub mod diff;
 mod git;
 pub mod repository;
 pub mod status;
 pub mod store;
+pub mod tools;
 mod untracked;
+pub mod watch;
 pub mod worktree;
 
 #[cfg(test)]

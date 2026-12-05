@@ -1,5 +1,6 @@
 import { type BenchControls, type DiffBenchArgs, waitFor } from "@/bench/diff-bench"
 import { deepQueryCount, looksBlank, nextFrame, waitUntilHighlighted } from "@/bench/measure"
+import { pollUntil, sleep, within } from "@/bench/wait"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { type FileEntry, entryFor } from "@/features/diff/state"
 import { workerErrorsSoFar } from "@/features/diff/worker-pool"
@@ -8,6 +9,82 @@ import { backend } from "@/lib/backend"
 /** Progress on stderr: a check that stalls should say where. */
 function log(step: string) {
   void backend.selftestLog(`diff-view +${(performance.now() / 1000).toFixed(1)}s: ${step}`)
+}
+
+/**
+ * Limits for every wait, so that a check that stalls fails naming what it waited for. The
+ * frame-based waits below end on their own after a number of frames, but only if frames
+ * come: a window that is not drawn gets none, so each is bounded in time as well.
+ */
+const MOUNT_MS = 15_000
+const LOAD_MS = 60_000
+/** A wait counted in frames (600 frames is 10 s at 60 Hz, 20 s at 30 Hz). */
+const FRAMES_MS = 30_000
+/** For the edge sample to be changed on disk by whoever runs the check. */
+const CHANGE_MS = 60_000
+
+async function frames(count: number): Promise<void> {
+  for (let frame = 0; frame < count; frame += 1) await nextFrame()
+}
+
+/** `count` animation frames, bounded. */
+const settle = (count: number, what: string) =>
+  within(`${count} animation frames (${what})`, frames(count), FRAMES_MS)
+
+/** A frame-based wait, bounded in time. */
+const framed = <T>(what: string, promise: Promise<T>) => within(what, promise, FRAMES_MS)
+
+/** Mounts the view on `repo` and waits for its first load, each step bounded. */
+async function mount(controls: BenchControls, repo: string): Promise<DiffViewHandle> {
+  const view = await within(
+    `the diff view to mount on ${repo}`,
+    controls.mountView(repo, undefined),
+    MOUNT_MS
+  )
+  await within(`the diff of ${repo} to load`, view.probe.loaded(), LOAD_MS)
+  return view
+}
+
+/** Reloads `view` and counts blank frames meanwhile, bounded. */
+async function reloadWatchingFrames(view: DiffViewHandle, scroller: HTMLElement | null) {
+  let blankFrames = 0
+  let frameCount = 0
+  const reloading = { running: true }
+  const reload = view.reload().finally(() => {
+    reloading.running = false
+  })
+  const watch = async () => {
+    while (reloading.running) {
+      await nextFrame()
+      frameCount += 1
+      if (scroller !== null && looksBlank(scroller)) blankFrames += 1
+    }
+    await reload
+  }
+  await within("the reload to finish", watch(), LOAD_MS)
+  return { blankFrames, frames: frameCount }
+}
+
+const trimmed = (path: string) => path.replace(/\/+$/, "")
+
+/**
+ * Two of the check's repositories given as one directory make it wait forever: each step
+ * mounts a new view, and the bench page does not mount a view again on what it already
+ * shows. Says so at once instead.
+ */
+export function sameDirectory(args: DiffBenchArgs): string | undefined {
+  const named = (
+    [
+      ["repo", args.repo],
+      ["edgeRepo", args.edgeRepo],
+      ["emptyRepo", args.emptyRepo],
+    ] as const
+  ).filter(([, path]) => path !== "")
+  for (const [index, [name, path]] of named.entries())
+    for (const [other, otherPath] of named.slice(index + 1))
+      if (trimmed(path) === trimmed(otherPath))
+        return `${name} and ${other} are the same directory (${path}): each part of the check needs its own sample, since a view already showing a directory is not mounted again. Make one with node bench/make-edge-sample.mjs <dir>.`
+  return undefined
 }
 
 type RouteProbe = {
@@ -25,9 +102,9 @@ const lines = () => deepQueryCount(document, "[data-line]")
 
 /** Looks at the `/diff` route once it has loaded: rows, drawn lines, a diff with height. */
 export async function probeDiffRoute(): Promise<RouteProbe> {
-  const loaded = await waitFor(
-    () => document.querySelector("[data-file-row]") !== null && lines() > 0,
-    600
+  const loaded = await framed(
+    "the /diff route to show the diff",
+    waitFor(() => document.querySelector("[data-file-row]") !== null && lines() > 0, 600)
   )
   const code = document.querySelector('nav[aria-label="Changed files"]')?.nextElementSibling
     ?.firstElementChild
@@ -65,12 +142,18 @@ async function clickRow(view: DiffViewHandle, entry: FileEntry): Promise<HTMLEle
     [...document.querySelectorAll<HTMLButtonElement>("[data-file-row]")].find(
       (button) => button.dataset["fileRow"] === entry.path
     )
-  await waitFor(() => row() !== undefined, 120)
+  await framed(
+    `the row of ${entry.path}`,
+    waitFor(() => row() !== undefined, 120)
+  )
   row()?.click()
   const itemId = entry.itemId
   if (itemId === undefined) return undefined
-  await waitFor(() => hostOf(view, itemId) !== undefined, 600)
-  for (let frame = 0; frame < 10; frame += 1) await nextFrame()
+  await framed(
+    `${entry.path} to render`,
+    waitFor(() => hostOf(view, itemId) !== undefined, 600)
+  )
+  await settle(10, `after showing ${entry.path}`)
   return hostOf(view, itemId)
 }
 
@@ -87,10 +170,9 @@ async function checkMain(
   checks: Record<string, boolean>,
   report: Record<string, unknown>
 ) {
-  const changed = await backend.diffChangedFiles(repo)
+  const changed = await within("the changed files", backend.diffChangedFiles(repo), LOAD_MS)
   log(`main: mounting ${repo}`)
-  const view = await controls.mountView(repo, undefined)
-  await view.probe.loaded()
+  const view = await mount(controls, repo)
   log("main: loaded")
   const scroller = view.probe.scroller()
   if (scroller === null) throw new Error("the view has no scroll container")
@@ -113,7 +195,10 @@ async function checkMain(
   checks["noRowLeftPending"] = state.files.every((file) => file.kind !== "pending")
   checks["rendersFiles"] = rendered.length > 0
 
-  const highlight = await waitUntilHighlighted(scroller, 600)
+  const highlight = await framed(
+    "the first screen to be highlighted",
+    waitUntilHighlighted(scroller, 600)
+  )
   report["firstScreen"] = highlight
   checks["firstScreenHighlighted"] = highlight.highlighted
 
@@ -131,20 +216,31 @@ async function checkMain(
   if (tooLarge?.itemId !== undefined) {
     const { itemId } = tooLarge
     const host = await clickRow(view, tooLarge)
-    await new Promise((resolve) => setTimeout(resolve, CURRENT_FILE_WAIT_MS))
+    await sleep(CURRENT_FILE_WAIT_MS)
     const marked = document.querySelector<HTMLElement>('[data-file-row][aria-current="true"]')
     const collapsedLines = host === undefined ? -1 : renderedLinesIn(host)
     const button = host?.querySelector<HTMLButtonElement>("[data-diff-load-full]")
     const started = performance.now()
     button?.click()
-    const loaded = await waitFor(
-      () => entryFor(view.probe.state(), tooLarge.path)?.fullLoad.state === "loaded"
+    const loaded = await within(
+      `${tooLarge.path} to load in full`,
+      pollUntil(
+        () => entryFor(view.probe.state(), tooLarge.path)?.fullLoad.state === "loaded",
+        LOAD_MS
+      ),
+      LOAD_MS + 5000
     )
-    const shown = await waitFor(() => {
-      const current = hostOf(view, itemId)
-      return current !== undefined && renderedLinesIn(current) > 0
-    })
-    const colored = await waitUntilHighlighted(scroller, 600)
+    const shown = await framed(
+      `the lines of ${tooLarge.path} to render`,
+      waitFor(() => {
+        const current = hostOf(view, itemId)
+        return current !== undefined && renderedLinesIn(current) > 0
+      }, 600)
+    )
+    const colored = await framed(
+      `${tooLarge.path} to be highlighted`,
+      waitUntilHighlighted(scroller, 600)
+    )
     const after = entryFor(view.probe.state(), tooLarge.path)
     report["onDemand"] = {
       path: tooLarge.path,
@@ -167,23 +263,12 @@ async function checkMain(
   log("main: reload")
   // Reload: refetch everything; the old diff must stay on screen meanwhile.
   const before = view.probe.items().length
-  let blankFrames = 0
-  const reloading = { running: true }
-  const reload = view.reload().finally(() => {
-    reloading.running = false
-  })
-  let frames = 0
-  while (reloading.running) {
-    await nextFrame()
-    frames += 1
-    if (looksBlank(scroller)) blankFrames += 1
-  }
-  await reload
+  const { blankFrames, frames: reloadFrames } = await reloadWatchingFrames(view, scroller)
   state = view.probe.state()
   const keptInFull =
     tooLarge === undefined ? undefined : entryFor(state, tooLarge.path)?.fullLoad.state
   report["reload"] = {
-    frames,
+    frames: reloadFrames,
     blankFrames,
     itemsBefore: before,
     itemsAfter: view.probe.items().length,
@@ -203,9 +288,8 @@ async function checkEdgeCases(
   checks: Record<string, boolean>,
   report: Record<string, unknown>
 ) {
-  const view = await controls.mountView(repo, undefined)
-  await view.probe.loaded()
-  for (let frame = 0; frame < 30; frame += 1) await nextFrame()
+  const view = await mount(controls, repo)
+  await settle(30, "the edge cases to render")
   const state = view.probe.state()
   const notes: Record<string, string> = {}
   for (const entry of state.files) {
@@ -256,25 +340,14 @@ async function reloadAfterChange(
 ) {
   const before = view.probe.items().length
   log("edgeCases: waiting for the sample to change on disk")
-  let changed = false
-  for (let attempt = 0; attempt < 240 && !changed; attempt += 1) {
-    const files = await backend.diffChangedFiles(repo)
-    changed = files.length !== before
-    if (!changed) await new Promise((resolve) => setTimeout(resolve, 250))
-  }
+  const changed = await pollUntil(
+    async () => (await backend.diffChangedFiles(repo)).length !== before,
+    CHANGE_MS,
+    250
+  )
   log(`edgeCases: sample changed: ${changed}`)
-  const scroller = view.probe.scroller()
-  let blankFrames = 0
-  const reloading = { running: true }
-  const reload = view.reload().finally(() => {
-    reloading.running = false
-  })
-  while (reloading.running) {
-    await nextFrame()
-    if (scroller !== null && looksBlank(scroller)) blankFrames += 1
-  }
-  await reload
-  for (let frame = 0; frame < 10; frame += 1) await nextFrame()
+  const { blankFrames } = await reloadWatchingFrames(view, view.probe.scroller())
+  await settle(10, "after the reload")
   const state = view.probe.state()
   const modified = entryFor(state, "modified.ts")
   const host = modified?.itemId === undefined ? undefined : hostOf(view, modified.itemId)
@@ -302,9 +375,8 @@ async function checkEmpty(
   checks: Record<string, boolean>,
   report: Record<string, unknown>
 ) {
-  const view = await controls.mountView(repo, undefined)
-  await view.probe.loaded()
-  await nextFrame()
+  const view = await mount(controls, repo)
+  await settle(1, "the empty state")
   const message = document.querySelector('[data-diff-state="empty"]')?.textContent
   report["empty"] = { repo, phase: view.probe.state().phase, message }
   checks["emptyCheckoutSaysNoChanges"] =
@@ -316,9 +388,8 @@ async function checkGitFailure(
   checks: Record<string, boolean>,
   report: Record<string, unknown>
 ) {
-  const view = await controls.mountView(NOT_A_REPO, undefined)
-  await view.probe.loaded()
-  await nextFrame()
+  const view = await mount(controls, NOT_A_REPO)
+  await settle(1, "the failure state")
   const state = view.probe.state()
   const shown = document.querySelector('[data-diff-state="failed"] pre')?.textContent ?? ""
   report["gitFailure"] = { repo: NOT_A_REPO, phase: state.phase, shown }
@@ -336,6 +407,11 @@ export async function runDiffViewCheck(
 ): Promise<Record<string, unknown>> {
   const checks: Record<string, boolean> = {}
   const report: Record<string, unknown> = { check: "diff-view", checks }
+  const clash = sameDirectory(args)
+  if (clash !== undefined) {
+    report["error"] = clash
+    return report
+  }
   let step = "main"
   const route = diffRouteProbe.result
   if (route !== undefined) {

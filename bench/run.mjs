@@ -7,8 +7,15 @@
 //
 // Keep the machine otherwise idle and do not cover the window while it runs: the app
 // puts its window on top, because a hidden window gets no animation frames.
+//
+// Every launch shares one data folder (under the system's temporary folder, emptied when
+// the runner starts), as launches of the installed app share theirs. The first launch is a
+// warm-up: it has no PATH remembered from an earlier launch, so its git calls wait for the
+// login shell, as on the very first start of the app. Its first paint is reported on its
+// own, not judged; the configurations after it start with the PATH it remembered.
 import { spawn } from "node:child_process"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 const root = resolve(import.meta.dirname, "..")
@@ -45,6 +52,10 @@ const CONFIGS = [
   },
 ].filter((config) => filter === undefined || config.name.includes(filter))
 
+/** The warm-up launch: the production view with its default size limit. */
+const WARM_UP = { name: "first launch (warm-up, not judged)", target: "view", sizeLimit: "default" }
+const dataDir = join(tmpdir(), "gitool-bench-data")
+
 function runOne(config) {
   const { name: _name, ...args } = config
   return new Promise((done) => {
@@ -53,6 +64,7 @@ function runOne(config) {
         ...process.env,
         GITOOL_SELFTEST: "diff-bench",
         GITOOL_SELFTEST_ARGS: JSON.stringify({ repo: resolve(repo), ...args }),
+        GITOOL_DATA_DIR: dataDir,
       },
       stdio: ["ignore", "pipe", "pipe"],
     })
@@ -119,11 +131,25 @@ function verdict(report) {
   }
 }
 
+rmSync(dataDir, { recursive: true, force: true })
+console.error(`\n== ${WARM_UP.name}`)
+const warmUp = await runOne(WARM_UP)
+const firstLaunch = {
+  firstPaintMs: warmUp.load?.firstPaintAtMs ?? null,
+  environment: warmUp.environment ?? null,
+  error: warmUp.error,
+}
+console.error(`   ${JSON.stringify(firstLaunch)}`)
+
 const results = []
+const notRemembered = []
 for (const config of CONFIGS) {
   console.error(`\n== ${config.name}`)
   const report = await runOne(config)
   const summary = verdict(report)
+  // Measured as intended only when the launch started with the remembered PATH.
+  summary.pathSource = report.environment?.source ?? null
+  if (summary.pathSource !== "remembered") notRemembered.push(config.name)
   results.push({ name: config.name, summary, report })
   console.error(
     `   ${summary.pass ? "PASS" : "FAIL"} ${JSON.stringify(summary)}${report.error ? `\n   error: ${report.error}` : ""}`
@@ -138,7 +164,7 @@ const out = join(root, "bench/results", `diff-${stamp}.json`)
 const display = results.find(({ report }) => report.display !== undefined)?.report.display
 writeFileSync(
   out,
-  `${JSON.stringify({ targets: TARGETS, sample: results[0]?.report.sample, display, results }, null, 2)}\n`
+  `${JSON.stringify({ targets: TARGETS, sample: results[0]?.report.sample, display, firstLaunch, results }, null, 2)}\n`
 )
 
 console.log(
@@ -168,4 +194,11 @@ console.table(
   )
 )
 console.log(`display: ${JSON.stringify(display ?? null)}`)
+console.log(
+  `first launch (no remembered PATH, not judged): first paint ${firstLaunch.firstPaintMs ?? "?"} ms, PATH ${JSON.stringify(firstLaunch.environment)}`
+)
+if (notRemembered.length > 0)
+  console.log(
+    `WARNING: these runs did not start with a remembered PATH, so their git calls may have waited for the login shell: ${notRemembered.join(", ")}`
+  )
 console.log(`full results: ${out}`)

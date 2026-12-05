@@ -13,6 +13,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as DiffRouteImport } from './routes/diff'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppArchiveRouteImport } from './routes/_app/archive'
+import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as BenchDiffRouteImport } from './routes/bench.diff'
 import { Route as AppReposRepoIdIndexRouteImport } from './routes/_app/repos/$repoId/index'
 import { Route as AppReposRepoIdTaskRouteImport } from './routes/_app/repos/$repoId/task'
@@ -36,6 +37,11 @@ const AppArchiveRoute = AppArchiveRouteImport.update({
   path: '/archive',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsRoute = AppSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppRoute,
+} as any)
 const BenchDiffRoute = BenchDiffRouteImport.update({
   id: '/bench/diff',
   path: '/bench/diff',
@@ -56,6 +62,7 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/diff': typeof DiffRoute
   '/archive': typeof AppArchiveRoute
+  '/settings': typeof AppSettingsRoute
   '/bench/diff': typeof BenchDiffRoute
   '/repos/$repoId/task': typeof AppReposRepoIdTaskRoute
   '/repos/$repoId/': typeof AppReposRepoIdIndexRoute
@@ -63,6 +70,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/diff': typeof DiffRoute
   '/archive': typeof AppArchiveRoute
+  '/settings': typeof AppSettingsRoute
   '/bench/diff': typeof BenchDiffRoute
   '/': typeof AppIndexRoute
   '/repos/$repoId/task': typeof AppReposRepoIdTaskRoute
@@ -73,6 +81,7 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/diff': typeof DiffRoute
   '/_app/archive': typeof AppArchiveRoute
+  '/_app/settings': typeof AppSettingsRoute
   '/bench/diff': typeof BenchDiffRoute
   '/_app/': typeof AppIndexRoute
   '/_app/repos/$repoId/task': typeof AppReposRepoIdTaskRoute
@@ -84,6 +93,7 @@ export interface FileRouteTypes {
     | '/'
     | '/diff'
     | '/archive'
+    | '/settings'
     | '/bench/diff'
     | '/repos/$repoId/task'
     | '/repos/$repoId/'
@@ -91,6 +101,7 @@ export interface FileRouteTypes {
   to:
     | '/diff'
     | '/archive'
+    | '/settings'
     | '/bench/diff'
     | '/'
     | '/repos/$repoId/task'
@@ -100,6 +111,7 @@ export interface FileRouteTypes {
     | '/_app'
     | '/diff'
     | '/_app/archive'
+    | '/_app/settings'
     | '/bench/diff'
     | '/_app/'
     | '/_app/repos/$repoId/task'
@@ -142,6 +154,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppArchiveRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings': {
+      id: '/_app/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof AppSettingsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/bench/diff': {
       id: '/bench/diff'
       path: '/bench/diff'
@@ -168,6 +187,7 @@ declare module '@tanstack/react-router' {
 
 interface AppRouteChildren {
   AppArchiveRoute: typeof AppArchiveRoute
+  AppSettingsRoute: typeof AppSettingsRoute
   AppIndexRoute: typeof AppIndexRoute
   AppReposRepoIdTaskRoute: typeof AppReposRepoIdTaskRoute
   AppReposRepoIdIndexRoute: typeof AppReposRepoIdIndexRoute
@@ -175,6 +195,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppArchiveRoute: AppArchiveRoute,
+  AppSettingsRoute: AppSettingsRoute,
   AppIndexRoute: AppIndexRoute,
   AppReposRepoIdTaskRoute: AppReposRepoIdTaskRoute,
   AppReposRepoIdIndexRoute: AppReposRepoIdIndexRoute,

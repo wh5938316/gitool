@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import { ArrowLeftIcon, RefreshCwIcon } from "lucide-react"
-import { useCallback, useEffect, useMemo, useRef } from "react"
+import { useCallback, useMemo, useRef } from "react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -11,7 +11,8 @@ import { useDocumentColorScheme } from "@/features/diff/color-scheme"
 import { DiffView } from "@/features/diff/DiffView"
 import { messageOf } from "@/features/diff/load"
 import type { DiffViewHandle } from "@/features/diff/session"
-import { type DiffSource, sourceKey } from "@/features/diff/source"
+import type { DiffSource } from "@/features/diff/source"
+import { PathLabel } from "@/features/paths/PathLabel"
 import { useLocationStatus, useOverview, useTaskNotes } from "@/features/repos/queries"
 import { detailDiffView } from "@/features/tasks/detail-probe"
 import {
@@ -57,17 +58,18 @@ function planTabs(
   if (entry !== undefined && entry.location.prunable === null && !entry.location.bare) {
     const counts = entry.counts
     const path = entry.location.path
+    const repository = overview.repository.path
     tabs.push(
       {
         tab: "unstaged",
         label: "Unstaged",
-        source: { kind: "worktree", repo: path },
+        source: { kind: "worktree", repo: path, repository },
         changes: counts === null ? 0 : counts.unstaged + counts.untracked + counts.conflicted,
       },
       {
         tab: "staged",
         label: "Staged",
-        source: { kind: "staged", repo: path },
+        source: { kind: "staged", repo: path, repository },
         changes: counts?.staged ?? 0,
       }
     )
@@ -123,17 +125,9 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
     plan?.tabs.find((candidate) => candidate.tab === tab) ??
     plan?.tabs.find((candidate) => candidate.changes > 0) ??
     plan?.tabs[0]
-  // When a refetch (the window regained focus) shows the shown changes moved, the diff
-  // reloads in place; switching tabs is a new view and needs no reload.
-  const signature = `${JSON.stringify(entry?.counts ?? null)}|${plan?.found.row?.branch.tip ?? ""}|${overview.data?.base?.refName ?? ""}`
-  const shown = useRef<{ key: string; signature: string } | undefined>(undefined)
-  useEffect(() => {
-    if (active === undefined) return
-    const key = sourceKey(active.source)
-    const previous = shown.current
-    shown.current = { key, signature }
-    if (previous?.key === key && previous.signature !== signature) void view.current?.reload()
-  }, [active, signature])
+  // The diff on screen follows the disk by itself: a change the file watcher reports for its
+  // checkout (or a regained focus) has it compare fingerprints and reload in place only when
+  // its content moved (see DiffSession.refreshIfChanged). Switching tabs is a new view.
 
   if (overview.isPending)
     return (
@@ -187,10 +181,15 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
               (entry === undefined ? "" : locationLabel(entry.location, repository.path))}
           </h1>
           {row?.isBase === true && <Badge variant="outline">base</Badge>}
-          <span className="truncate text-xs text-muted-foreground">
-            {entry === undefined
-              ? "not checked out"
-              : `${locationLabel(entry.location, repository.path)} · ${entry.location.path}`}
+          <span className="flex min-w-0 text-xs whitespace-pre text-muted-foreground">
+            {entry === undefined ? (
+              "not checked out"
+            ) : (
+              <PathLabel
+                path={entry.location.path}
+                label={locationLabel(entry.location, repository.path)}
+              />
+            )}
             {entry?.location.detached === true && ` · detached at ${shortId(entry.location.head)}`}
           </span>
           <Button

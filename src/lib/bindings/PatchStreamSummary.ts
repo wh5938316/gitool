@@ -32,4 +32,8 @@ gitMs: number,
 /**
  * False when the receiver asked to stop before the patch ended.
  */
-complete: boolean, };
+complete: boolean, 
+/**
+ * The fingerprint taken before git started, when asked for and it could be taken.
+ */
+fingerprint: string | null, };

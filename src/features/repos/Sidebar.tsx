@@ -1,11 +1,12 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router"
-import { ArchiveIcon, FolderPlusIcon } from "lucide-react"
+import { ArchiveIcon, FolderPlusIcon, SettingsIcon } from "lucide-react"
 import { useState } from "react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { messageOf } from "@/features/diff/load"
+import { PathTooltip, TextWithPaths } from "@/features/paths/PathLabel"
 import { pickRepositoryFolder } from "@/features/repos/folder-picker"
 import {
   useAddRepository,
@@ -16,7 +17,8 @@ import {
 import type { Repository } from "@/lib/bindings/Repository"
 import { cn } from "@/lib/utils"
 
-type Notice = { kind: "error" | "info"; text: string }
+/** `paths`: paths that may appear in `text`, shown short like every path. */
+type Notice = { kind: "error" | "info"; text: string; paths?: ReadonlyArray<string> }
 
 /** Adds a repository through the folder picker and says how it went. */
 function useAddFlow() {
@@ -39,7 +41,7 @@ function useAddFlow() {
         void navigate({ to: "/repos/$repoId", params: { repoId: String(repository.id) } })
       },
       onError: (error) => {
-        setNotice({ kind: "error", text: messageOf(error) })
+        setNotice({ kind: "error", text: messageOf(error), paths: [path] })
       },
     })
   }
@@ -77,7 +79,7 @@ function NoticeLine({ notice }: { notice: Notice | undefined }) {
         notice.kind === "error" ? "text-destructive" : "text-muted-foreground"
       )}
     >
-      {notice.text}
+      <TextWithPaths text={notice.text} paths={notice.paths ?? []} />
     </p>
   )
 }
@@ -156,7 +158,7 @@ export function Sidebar() {
           </ul>
         )}
       </nav>
-      <div className="shrink-0 border-t p-2">
+      <div className="flex shrink-0 flex-col gap-0.5 border-t p-2">
         <Link
           to="/archive"
           data-archive-link
@@ -168,6 +170,14 @@ export function Sidebar() {
           <Badge variant="secondary" className="ml-auto">
             {archived.isError ? "!" : (archived.data?.length ?? "…")}
           </Badge>
+        </Link>
+        <Link
+          to="/settings"
+          data-settings-link
+          className="flex items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-sidebar-accent data-[status=active]:font-medium data-[status=active]:text-foreground"
+        >
+          <SettingsIcon className="size-4" />
+          Settings
         </Link>
       </div>
     </aside>
@@ -189,12 +199,17 @@ function RepositoryItem({
       data-repository-path={repository.path}
       data-missing={repository.missing}
     >
-      <Link
-        to="/repos/$repoId"
-        params={{ repoId: String(repository.id) }}
-        title={repository.path}
-        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-sm data-[status=active]:font-medium"
-        activeOptions={{ includeSearch: false }}
+      {/* The link opens the repository, so its path is shown on hover but not copied. */}
+      <PathTooltip
+        path={repository.path}
+        render={
+          <Link
+            to="/repos/$repoId"
+            params={{ repoId: String(repository.id) }}
+            className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-sm data-[status=active]:font-medium"
+            activeOptions={{ includeSearch: false }}
+          />
+        }
       >
         <span className={cn("truncate", repository.missing && "text-muted-foreground")}>
           {repository.name}
@@ -204,7 +219,7 @@ function RepositoryItem({
             missing
           </Badge>
         )}
-      </Link>
+      </PathTooltip>
       <Button
         type="button"
         size="icon-xs"

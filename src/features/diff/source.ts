@@ -16,11 +16,17 @@ export type DiffSource =
       kind: "worktree"
       /** Absolute path of the checkout. */
       repo: string
+      /**
+       * The registered repository the checkout belongs to (its `Repository.path`), when
+       * known: the view then also follows refs moving in it. Not part of what is shown.
+       */
+      repository?: string
     }
   | {
       /** The staged changes of one checkout: HEAD versus index. */
       kind: "staged"
       repo: string
+      repository?: string
     }
   | {
       /** What a branch changed since it left the base: `git diff base...branch`. */
@@ -39,7 +45,8 @@ export type DiffLoader = {
   /**
    * Streams the whole patch in batches of whole files. A file over `maxFileBytes`
    * arrives as its header lines only. `onBatch` may still be called after the
-   * promise resolves; `summary.batches` says how many to expect.
+   * promise resolves; `summary.batches` says how many to expect. `summary.fingerprint`
+   * is the source's fingerprint taken before the patch was read, when it could be.
    */
   streamPatch: (
     onBatch: (bytes: ArrayBuffer) => void,
@@ -50,14 +57,21 @@ export type DiffLoader = {
    * renamed file came from: without it git describes the file as added.
    */
   filePatch: (path: string, previousPath: string | null) => Promise<ArrayBuffer>
+  /**
+   * A short text that changes when the patch may have changed and stays the same while it
+   * cannot have; compared before reloading on a change reported from disk.
+   */
+  fingerprint: () => Promise<string>
 }
 
 function loaderOf(repo: string, target: DiffTarget): DiffLoader {
   return {
     listFiles: () => backend.diffChangedFiles(repo, target),
+    // With the fingerprint taken before git starts, for comparing with later.
     streamPatch: (onBatch, maxFileBytes) =>
-      backend.diffPatchStream(repo, onBatch, maxFileBytes, target),
+      backend.diffPatchStream(repo, onBatch, maxFileBytes, target, true),
     filePatch: (path, previousPath) => backend.diffPatch(repo, path, previousPath, target),
+    fingerprint: () => backend.diffFingerprint(repo, target),
   }
 }
 

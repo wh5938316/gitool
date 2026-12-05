@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
 import { messageOf } from "@/features/diff/load"
+import { PathLabel } from "@/features/paths/PathLabel"
 import {
   useArchivedRepositories,
   useDeleteRepository,
@@ -77,7 +78,9 @@ export function ArchivePage() {
                       <span className="truncate font-medium">{repository.name}</span>
                       {repository.missing && <Badge variant="outline">missing</Badge>}
                     </div>
-                    <div className="truncate text-xs text-muted-foreground">{repository.path}</div>
+                    <div className="flex min-w-0 text-xs text-muted-foreground">
+                      <PathLabel path={repository.path} form="tail" />
+                    </div>
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {repository.archivedAt === null

@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 
 import type { Added } from "@/lib/bindings/Added"
+import type { ChangeBatch } from "@/lib/bindings/ChangeBatch"
 import type { ChangedFile } from "@/lib/bindings/ChangedFile"
 import type { DiffTarget } from "@/lib/bindings/DiffTarget"
 import type { LocationStatus } from "@/lib/bindings/LocationStatus"
@@ -10,6 +11,9 @@ import type { Repository } from "@/lib/bindings/Repository"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 import type { TaskNote } from "@/lib/bindings/TaskNote"
 import type { TaskStatus } from "@/lib/bindings/TaskStatus"
+import type { Tool } from "@/lib/bindings/Tool"
+import type { ToolsReport } from "@/lib/bindings/ToolsReport"
+import type { WatchStatus } from "@/lib/bindings/WatchStatus"
 
 /** What the app was asked to check when launched in self-test mode. */
 export type SelftestConfig = { mode: string; args: unknown }
@@ -85,13 +89,15 @@ export const backend = {
   /**
    * Streams the patch in batches of whole files. `onBatch` may still be called after
    * the returned promise resolves: compare the number of batches received with
-   * `summary.batches` to know when the stream has fully arrived.
+   * `summary.batches` to know when the stream has fully arrived. With `fingerprint`, the
+   * summary carries the target's fingerprint, taken before git started.
    */
   diffPatchStream: (
     repo: string,
     onBatch: (bytes: ArrayBuffer) => void,
     maxFileBytes?: number,
-    target?: DiffTarget
+    target?: DiffTarget,
+    fingerprint?: boolean
   ) => {
     const channel = new Channel<ArrayBuffer>()
     // oxlint-disable-next-line unicorn/prefer-add-event-listener -- a Tauri Channel is not an EventTarget
@@ -101,8 +107,43 @@ export const backend = {
       maxFileBytes: maxFileBytes ?? null,
       onBatch: channel,
       target: target ?? null,
+      fingerprint: fingerprint ?? false,
     })
   },
+
+  /**
+   * A short text that changes when the patch of a target may have changed (unstaged when no
+   * target is given). Cheap: compare it to decide whether a diff on screen needs reloading.
+   */
+  diffFingerprint: (repo: string, target?: DiffTarget) =>
+    invoke<string>("diff_fingerprint", { repo, target: target ?? null }),
+
+  /** Where PATH came from and which git and gh are used. Waits for the startup resolution. */
+  toolsInfo: () => invoke<ToolsReport>("tools_info"),
+
+  /**
+   * Uses `path` for a tool after checking it really is that tool (rejects with the reason
+   * when not); null looks the tool up on PATH again. Kept for later launches.
+   */
+  toolPathSet: (tool: Tool, path: string | null) =>
+    invoke<ToolsReport>("tool_path_set", { tool, path }),
+
+  /**
+   * Calls `onChange` with every batch of changes the file watcher reports from now on. One
+   * subscription per page: a second replaces the first.
+   */
+  watchSubscribe: (onChange: (batch: ChangeBatch) => void) => {
+    const channel = new Channel<ChangeBatch>()
+    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- a Tauri Channel is not an EventTarget
+    channel.onmessage = onChange
+    return invoke<null>("watch_subscribe", { onChange: channel })
+  },
+
+  /** What the file watcher covers and how much it has reported. */
+  watchStatus: () => invoke<WatchStatus>("watch_status"),
+
+  /** Puts `text` on the clipboard; works whether or not the window has focus. */
+  clipboardWrite: (text: string) => invoke<null>("clipboard_write", { text }),
 
   /** The native folder picker (the dialog plugin, not a command of ours). Null: cancelled. */
   pickFolder: (title: string) => open({ directory: true, multiple: false, title }),

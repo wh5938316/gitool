@@ -10,6 +10,8 @@ use gitool_core::diff::{self, ChangedFile, DiffTarget, PatchStreamOptions, Patch
 use gitool_core::repository::{self, Added, Repository, RepositoryOverview};
 use gitool_core::status::{self, LocationStatus};
 use gitool_core::store::{self, Store, TaskNote, TaskStatus};
+use gitool_core::tools::{self, Resolution, Tool, ToolsReport};
+use gitool_core::watch::{ChangeBatch, WatchStatus, WatchedRepository, Watcher};
 use tauri::Manager;
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
 
@@ -27,10 +29,26 @@ where
 }
 
 /// The database, opened on first use: a launch that never needs it (the ping
-/// self-test, for one) never creates it.
+/// self-test, for one) never creates it. And the file watcher, with the page's
+/// subscription to what it reports.
 struct AppState {
     data_dir: PathBuf,
     store: OnceLock<Result<Arc<Mutex<Store>>, String>>,
+    /// Whether the login shell's answer is kept for the next launch: not in a self-test's
+    /// throwaway data folder, which is deleted when it ends.
+    remembers_environment: bool,
+    /// Started once the tool environment is known (it runs git).
+    watcher: Mutex<Option<Watcher>>,
+    /// Where the watcher's batches go; replaced when the page subscribes again (a reload).
+    /// Also says whether the environment changed after startup, so that a page subscribing
+    /// after that change still hears of it.
+    subscriber: Arc<Mutex<Subscriber>>,
+}
+
+#[derive(Default)]
+struct Subscriber {
+    channel: Option<Channel<ChangeBatch>>,
+    environment_changed: bool,
 }
 
 impl AppState {
@@ -43,6 +61,120 @@ impl AppState {
             })
             .clone()
     }
+
+    /// The database if it is open or exists on disk; never creates it. For work done in
+    /// the background at startup, which must not leave a database behind in a launch that
+    /// had no use for one.
+    fn existing_store(&self) -> Option<Arc<Mutex<Store>>> {
+        if self.store.get().is_none() && !self.data_dir.join(store::DATABASE_FILE).exists() {
+            return None;
+        }
+        self.store().ok()
+    }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Tells the watcher which repositories are in the list (not archived); the watcher leaves
+/// out those whose folder is gone. Setting the same list again does nothing.
+fn sync_watcher(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let watcher = locked(&state.watcher);
+    let Some(watcher) = watcher.as_ref() else {
+        return;
+    };
+    let records = state
+        .existing_store()
+        .and_then(|store| locked(&store).repositories().ok())
+        .unwrap_or_default();
+    watcher.set_repositories(
+        records
+            .into_iter()
+            .filter(|record| record.archived_at.is_none())
+            .map(|record| WatchedRepository {
+                id: record.id,
+                path: record.path,
+            })
+            .collect(),
+    );
+}
+
+/// Startup work that must not hold up the window. Starts with the PATH remembered from the
+/// last launch when git runs in it, so that git calls need not wait for the login shell;
+/// asks the shell all the same, and when its answer differs, uses and remembers that and
+/// has the page read everything again. Without a usable remembered PATH, git calls made
+/// meanwhile wait for the answer (see `gitool_core::tools`). Watching starts as soon as an
+/// environment is in use.
+fn prepare_environment(app: tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    // Read through a connection of its own, not the shared one: a command holding that one
+    // may be waiting for this very environment (adding a repository runs git under the lock).
+    let startup = store::startup_settings_in(&state.data_dir);
+    if let Some(environment) = startup
+        .remembered
+        .clone()
+        .and_then(|remembered| tools::provisional(remembered, startup.manual.clone()))
+    {
+        tools::install(environment);
+        start_watching(&app);
+    }
+
+    let fresh = tools::resolve_shell_environment(&tools::login_shell(), tools::SHELL_TIMEOUT);
+    let to_remember = fresh.to_remember();
+    let resolution = tools::settle(fresh, startup.manual);
+    if state.remembers_environment
+        && let Some(remembered) = to_remember
+        && startup.remembered.as_ref() != Some(&remembered)
+        && let Err(error) = store::remember_environment_in(&state.data_dir, &remembered)
+    {
+        // The error is about the database; it never holds the variables themselves.
+        eprintln!("gitool: could not remember PATH for the next launch: {error}");
+    }
+    if resolution == Resolution::Changed {
+        if let Some(watcher) = locked(&state.watcher).as_ref() {
+            watcher.retry_unreadable();
+        }
+        let mut subscriber = locked(&state.subscriber);
+        subscriber.environment_changed = true;
+        if let Some(channel) = subscriber.channel.as_ref() {
+            let _ = channel.send(ChangeBatch::environment_changed());
+        }
+    }
+    start_watching(&app);
+}
+
+/// Starts the file watcher, once: it runs git, so not before an environment is in use.
+fn start_watching(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    {
+        let mut watcher = locked(&state.watcher);
+        if watcher.is_some() {
+            return;
+        }
+        let subscriber = state.subscriber.clone();
+        let started = Watcher::start(move |batch| {
+            if let Some(channel) = locked(&subscriber).channel.as_ref() {
+                let _ = channel.send(batch);
+            }
+        });
+        match started {
+            Ok(started) => *watcher = Some(started),
+            Err(error) => {
+                eprintln!("gitool: cannot watch for changes: {error}");
+                return;
+            }
+        }
+    }
+    sync_watcher(app);
+}
+
+/// Runs `sync_watcher` off the async runtime's threads (it reads the database).
+async fn sync_watcher_soon(app: tauri::AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || sync_watcher(&app)).await;
 }
 
 /// Runs `work` with the database, off the async runtime's threads.
@@ -87,46 +219,54 @@ async fn repo_archived_list(app: tauri::AppHandle) -> Result<Vec<Repository>, St
 /// belongs to; restores it when it is archived.
 #[tauri::command]
 async fn repo_add(app: tauri::AppHandle, path: PathBuf) -> Result<Added, String> {
-    with_store(app, move |store| {
+    let added = with_store(app.clone(), move |store| {
         repository::add(store, &path).map_err(|error| error.to_string())
     })
-    .await
+    .await?;
+    sync_watcher_soon(app).await;
+    Ok(added)
 }
 
 /// Takes a repository out of the list, keeping its notes. Nothing on disk changes.
 #[tauri::command]
 async fn repo_archive(app: tauri::AppHandle, id: i64) -> Result<Repository, String> {
-    with_store(app, move |store| {
+    let archived = with_store(app.clone(), move |store| {
         store
             .archive_repository(id)
             .map(Repository::from)
             .map_err(|error| error.to_string())
     })
-    .await
+    .await?;
+    sync_watcher_soon(app).await;
+    Ok(archived)
 }
 
 /// Puts an archived repository back in the list, with its notes.
 #[tauri::command]
 async fn repo_restore(app: tauri::AppHandle, id: i64) -> Result<Repository, String> {
-    with_store(app, move |store| {
+    let restored = with_store(app.clone(), move |store| {
         store
             .restore_repository(id)
             .map(Repository::from)
             .map_err(|error| error.to_string())
     })
-    .await
+    .await?;
+    sync_watcher_soon(app).await;
+    Ok(restored)
 }
 
 /// Deletes an archived repository and its notes for good; refuses one that is not
 /// archived. Nothing on disk changes.
 #[tauri::command]
 async fn repo_delete(app: tauri::AppHandle, id: i64) -> Result<(), String> {
-    with_store(app, move |store| {
+    with_store(app.clone(), move |store| {
         store
             .delete_repository(id)
             .map_err(|error| error.to_string())
     })
-    .await
+    .await?;
+    sync_watcher_soon(app).await;
+    Ok(())
 }
 
 /// Locations, branches and base branch of a registered repository, read live from git.
@@ -206,17 +346,20 @@ async fn diff_patch(
 }
 
 /// Streams the patch to `on_batch` in batches of whole files and resolves with a summary
-/// once git is done. A batch the page can no longer receive stops the stream.
+/// once git is done. A batch the page can no longer receive stops the stream. With
+/// `fingerprint`, the summary carries the target's fingerprint, taken before git started.
 #[tauri::command]
 async fn diff_patch_stream(
     repo: PathBuf,
     max_file_bytes: Option<usize>,
     on_batch: Channel<InvokeResponseBody>,
     target: Option<DiffTarget>,
+    fingerprint: Option<bool>,
 ) -> Result<PatchStreamSummary, String> {
     blocking(move || {
         let options = PatchStreamOptions {
             max_file_bytes,
+            fingerprint: fingerprint.unwrap_or(false),
             ..PatchStreamOptions::default()
         };
         diff::stream_patch(&repo, &target.unwrap_or_default(), options, |batch| {
@@ -226,6 +369,79 @@ async fn diff_patch_stream(
         })
     })
     .await
+}
+
+/// A short text that changes when the patch of `target` (unstaged when absent) may have,
+/// so that a diff on screen reloads only when its content moved.
+#[tauri::command]
+async fn diff_fingerprint(repo: PathBuf, target: Option<DiffTarget>) -> Result<String, String> {
+    blocking(move || diff::fingerprint(&repo, &target.unwrap_or_default())).await
+}
+
+/// Where PATH came from, and which git and gh are used. Waits for the startup resolution
+/// only when no remembered PATH could be started with.
+#[tauri::command]
+async fn tools_info() -> Result<ToolsReport, String> {
+    blocking(|| Ok::<_, String>(tools::report())).await
+}
+
+/// Uses `path` for `tool` from now on, after checking that it is that tool; `None` looks
+/// the tool up on PATH again. Stored, so it applies to later launches too.
+#[tauri::command]
+async fn tool_path_set(
+    app: tauri::AppHandle,
+    tool: Tool,
+    path: Option<String>,
+) -> Result<ToolsReport, String> {
+    let handle = app.clone();
+    let report = blocking(move || {
+        // Checked, stored and installed as one step: the startup resolution may be installing
+        // the login shell's answer at the same moment (see `tools::update`).
+        tools::update(|base| {
+            let (environment, stored) = tools::choose_tool_path(base, tool, path.as_deref())
+                .map_err(|error| error.to_string())?;
+            let store = handle.state::<AppState>().store()?;
+            locked(&store)
+                .set_setting(tool.setting_key(), stored.as_deref())
+                .map_err(|error| error.to_string())?;
+            Ok::<_, String>(environment)
+        })
+    })
+    .await?;
+    // Repositories the old git could not read may be readable now.
+    if let Some(watcher) = locked(&app.state::<AppState>().watcher).as_ref() {
+        watcher.retry_unreadable();
+    }
+    Ok(report)
+}
+
+/// Puts `text` on the clipboard (a path shown shortened, say), whether or not the window
+/// has focus.
+#[tauri::command]
+async fn clipboard_write(text: String) -> Result<(), String> {
+    blocking(move || gitool_core::clipboard::copy_text(&text)).await
+}
+
+/// Sends every batch of changes the watcher reports to `on_change`, from now on. A second
+/// subscription (the page reloaded) replaces the first. When the environment already
+/// changed after startup, says so at once: the page may have read with the old one.
+#[tauri::command]
+fn watch_subscribe(app: tauri::AppHandle, on_change: Channel<ChangeBatch>) {
+    let state = app.state::<AppState>();
+    let mut subscriber = locked(&state.subscriber);
+    if subscriber.environment_changed {
+        let _ = on_change.send(ChangeBatch::environment_changed());
+    }
+    subscriber.channel = Some(on_change);
+}
+
+/// What the watcher covers and has reported so far.
+#[tauri::command]
+fn watch_status(app: tauri::AppHandle) -> WatchStatus {
+    locked(&app.state::<AppState>().watcher)
+        .as_ref()
+        .map(Watcher::status)
+        .unwrap_or_default()
 }
 
 /// Starts the app.
@@ -258,20 +474,38 @@ pub fn run() {
             diff_changed_files,
             diff_patch,
             diff_patch_stream,
+            diff_fingerprint,
+            tools_info,
+            tool_path_set,
+            watch_subscribe,
+            watch_status,
+            clipboard_write,
             selftest::selftest_config,
             selftest::selftest_report,
             selftest::selftest_log,
             selftest::selftest_wait,
         ])
         .setup(|app| {
-            let default_dir = match selftest::data_dir() {
+            let throwaway = selftest::data_dir();
+            let remembers_environment =
+                throwaway.is_none() || std::env::var_os(store::DATA_DIR_ENV).is_some();
+            let default_dir = match throwaway {
                 Some(dir) => dir,
                 None => app.path().app_data_dir()?,
             };
             app.manage(AppState {
                 data_dir: store::data_dir(default_dir),
                 store: OnceLock::new(),
+                remembers_environment,
+                watcher: Mutex::new(None),
+                subscriber: Arc::new(Mutex::new(Subscriber::default())),
             });
+            // Before anything can run git: git calls wait for the environment from here on.
+            tools::begin_resolution();
+            let handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("gitool environment".into())
+                .spawn(move || prepare_environment(handle))?;
             selftest::prepare(app);
             Ok(())
         })

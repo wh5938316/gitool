@@ -4,6 +4,8 @@ import type { AnyRouter } from "@tanstack/react-router"
 import { parseDiffBenchArgs } from "@/bench/diff-bench"
 import { diffRouteProbe, probeDiffRoute } from "@/bench/diff-view-check"
 import { type TasksArgs, runTasksCheck } from "@/bench/tasks-check"
+import { type ToolsArgs, runToolsCheck } from "@/bench/tools-check"
+import { type WatchArgs, runWatchCheck } from "@/bench/watch-check"
 import { backend } from "@/lib/backend"
 
 const PING_ROUNDS = 6
@@ -86,10 +88,20 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // Repositories, tasks and locations against a throwaway database; the arguments
       // are bench/make-tasks-sample.mjs's manifest (src/bench/tasks-check.ts).
       const args = asRecord(config.args)
-      const phase = args["phase"] === "missing" ? "missing" : "main"
+      const phase = args["phase"] === "archive" ? "archive" : "main"
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the manifest is the generator's own output
       const manifest = { ...args, phase } as TasksArgs
       await backend.selftestReport(await runTasksCheck(router, queryClient, manifest))
+    } else if (config.mode === "tools") {
+      // PATH and the tools, launched with a bare environment by bench/tools-selftest.mjs.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the runner's own arguments
+      const args = asRecord(config.args) as ToolsArgs
+      await backend.selftestReport(await runToolsCheck(router, queryClient, args))
+    } else if (config.mode === "watch") {
+      // Automatic refresh, with bench/watch-selftest.mjs changing the sample from outside.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
+      const args = asRecord(config.args) as WatchArgs
+      await backend.selftestReport(await runWatchCheck(router, queryClient, args))
     } else {
       await backend.selftestReport({
         check: config.mode,

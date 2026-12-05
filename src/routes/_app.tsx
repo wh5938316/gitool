@@ -1,6 +1,11 @@
-import { Outlet, createFileRoute } from "@tanstack/react-router"
+import { Outlet, createFileRoute, useRouterState } from "@tanstack/react-router"
 
 import { Sidebar } from "@/features/repos/Sidebar"
+import { GitMissing } from "@/features/settings/GitMissing"
+import { usable, useTools } from "@/features/settings/queries"
+
+/** Pages that work without git: they read only the database, or are where it is fixed. */
+const WITHOUT_GIT = new Set(["/", "/archive", "/settings"])
 
 /**
  * The app's shell: the repository sidebar beside the page. A pathless layout, so the
@@ -11,11 +16,16 @@ export const Route = createFileRoute("/_app")({
 })
 
 function AppShell() {
+  const tools = useTools()
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
+  // While the environment is still being resolved, pages load as usual: their git calls
+  // wait for it in the backend.
+  const missing = tools.data !== undefined && !usable(tools.data.git) && !WITHOUT_GIT.has(pathname)
   return (
     <div className="flex min-h-0 flex-1">
       <Sidebar />
       <main className="flex min-w-0 flex-1 flex-col">
-        <Outlet />
+        {missing ? <GitMissing tools={tools.data} /> : <Outlet />}
       </main>
     </div>
   )

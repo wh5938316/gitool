@@ -8,7 +8,7 @@
 // 1. `main`: adds the sample through the sidebar, compares the task list, the notes and
 //    every kind of diff with the manifest.
 // 2. The sample's `doomed` repository is moved aside, so that it is missing.
-// 3. `missing`: a second launch on the same database sees it marked missing, archives
+// 3. `archive`: a second launch on the same database sees it marked missing, archives
 //    it, restores it with its notes, archives the sample and adds it back by one of its
 //    paths, and deletes `doomed` for good with its notes.
 // 4. `doomed` is put back, so the same sample can be run again (an earlier run that was
@@ -113,7 +113,7 @@ function launch(phase) {
 const first = await launch("main")
 console.log(JSON.stringify(first, null, 2))
 renameSync(manifest.doomed, aside)
-const second = await launch("missing")
+const second = await launch("archive")
 console.log(JSON.stringify(second, null, 2))
 putDoomedBack()
 

@@ -231,6 +231,90 @@ pub fn patch(
     Ok(bytes)
 }
 
+/// A short text that changes whenever the patch of `target` may have changed, and stays
+/// the same while it cannot have. Cheap (no contents are compared), so that a diff on screen
+/// can be asked about after every change on disk and reloaded only when this moved.
+///
+/// - A branch against the base: the two commits.
+/// - Staged: `git diff --cached --raw`, which names the blobs on both sides.
+/// - Unstaged: `git diff --raw` (the index side's blobs and modes, and which files differ),
+///   the untracked files, and for every one of those files its size, modification time,
+///   mode and inode on disk: a file edited again keeps its status letter but not its time.
+///
+/// # Errors
+/// Fails when git cannot be run or reports an error.
+pub fn fingerprint(repo: &Path, target: &DiffTarget) -> Result<String, GitError> {
+    use std::hash::{Hash, Hasher};
+    use std::os::unix::fs::MetadataExt;
+
+    let mut hasher = std::hash::DefaultHasher::new();
+    match target {
+        DiffTarget::Branch { base, branch } => {
+            let tips = git::output(
+                repo,
+                &[
+                    "rev-parse",
+                    git::checked_revision(base)?,
+                    git::checked_revision(branch)?,
+                ],
+            )?;
+            tips.hash(&mut hasher);
+        }
+        DiffTarget::Staged => {
+            git::output(repo, &["diff", "--cached", "--raw", "-z", "--no-ext-diff"])?
+                .hash(&mut hasher);
+        }
+        DiffTarget::Unstaged => {
+            let raw = git::output(repo, &["diff", "--raw", "-z", "--no-ext-diff"])?;
+            raw.hash(&mut hasher);
+            let root = untracked::checkout_root(repo)?;
+            let untracked = untracked::untracked_paths(&root, None)?;
+            untracked.hash(&mut hasher);
+            let changed = raw_paths(&raw);
+            for path in changed
+                .iter()
+                .map(String::as_str)
+                .chain(untracked.iter().map(String::as_str))
+            {
+                match std::fs::symlink_metadata(root.join(path)) {
+                    Ok(metadata) => (
+                        metadata.len(),
+                        metadata.mtime(),
+                        metadata.mtime_nsec(),
+                        metadata.mode(),
+                        metadata.ino(),
+                    )
+                        .hash(&mut hasher),
+                    Err(_) => "gone".hash(&mut hasher),
+                }
+            }
+        }
+    }
+    Ok(format!("{:016x}", hasher.finish()))
+}
+
+/// The paths in `git diff --raw -z` output: after each `:<modes> <ids> <status>` field, one
+/// path, or two for a rename or copy.
+fn raw_paths(raw: &[u8]) -> Vec<String> {
+    let mut fields = git::nul_fields(raw);
+    let mut paths = Vec::new();
+    while let Some(field) = fields.next() {
+        if !field.starts_with(':') {
+            continue;
+        }
+        let letter = field
+            .rsplit(' ')
+            .next()
+            .and_then(|status| status.bytes().next());
+        let count = match letter.map(ChangeStatus::from_letter) {
+            Some(status) if status.has_previous_path() => 2,
+            _ => 1,
+        };
+        paths.extend(fields.by_ref().take(count));
+    }
+    paths
+}
+
 /// Limits for [`stream_worktree_patch`].
 #[derive(Debug, Clone, Copy)]
 pub struct PatchStreamOptions {
@@ -240,6 +324,10 @@ pub struct PatchStreamOptions {
     /// A file whose patch is larger than this is replaced by its header alone, to be
     /// fetched on its own when someone actually opens it. `None` sends every file whole.
     pub max_file_bytes: Option<usize>,
+    /// Take the target's [`fingerprint`] before git starts reading, and return it in the
+    /// summary: a change after that moment is then certain to show as a different
+    /// fingerprint later, whatever the stream read of it.
+    pub fingerprint: bool,
 }
 
 impl Default for PatchStreamOptions {
@@ -247,6 +335,7 @@ impl Default for PatchStreamOptions {
         Self {
             batch_bytes: 256 * 1024,
             max_file_bytes: None,
+            fingerprint: false,
         }
     }
 }
@@ -285,6 +374,8 @@ pub struct PatchStreamSummary {
     pub git_ms: f64,
     /// False when the receiver asked to stop before the patch ended.
     pub complete: bool,
+    /// The fingerprint taken before git started, when asked for and it could be taken.
+    pub fingerprint: Option<String>,
 }
 
 /// Streams the patch of the unstaged changes, untracked files included. See [`stream_patch`].
@@ -316,7 +407,14 @@ pub fn stream_patch(
 ) -> Result<PatchStreamSummary, GitError> {
     let started = Instant::now();
     let revisions = target.revision_args()?;
-    let mut child = git::command(repo)
+    // Strictly before git reads anything (not beside it): taken afterwards, it could
+    // already count a change the patch missed, and the change would never show.
+    let fingerprint = if options.fingerprint {
+        fingerprint(repo, target).ok()
+    } else {
+        None
+    };
+    let mut child = git::command(repo)?
         .args(PATCH_ARGS)
         .args(&revisions)
         .stdout(Stdio::piped())
@@ -391,6 +489,7 @@ pub fn stream_patch(
         batches: batcher.batches,
         git_ms: started.elapsed().as_secs_f64() * 1000.0,
         complete,
+        fingerprint,
     })
 }
 
@@ -594,6 +693,89 @@ mod tests {
 diff --git a/two b/two\n--- a/two\n+++ b/two\n@@ -1 +1 @@\n-diff --git is only a header at line start\n+x\n";
 
     #[test]
+    fn the_fingerprint_moves_with_content_and_not_otherwise() {
+        // The shared helper keeps git's output out of the test log.
+        use crate::testing::{commit_all, git, repo_with_commit, scratch, write};
+        let scratch = scratch();
+        let repo = repo_with_commit(&scratch);
+        let unstaged = |repo: &Path| fingerprint(repo, &DiffTarget::Unstaged).unwrap();
+        let staged = |repo: &Path| fingerprint(repo, &DiffTarget::Staged).unwrap();
+        let clean = unstaged(&repo);
+        assert_eq!(unstaged(&repo), clean, "asking again changes nothing");
+
+        write(&repo, "a.txt", "one\nchanged\n");
+        let edited = unstaged(&repo);
+        assert_ne!(edited, clean);
+        // Edited again: still "modified", but not the same patch.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        write(&repo, "a.txt", "one\nchanged again\n");
+        let again = unstaged(&repo);
+        assert_ne!(again, edited);
+
+        // An untracked file appearing, and a git status that refreshes the index on its own
+        // (no content change) leaving it as it was.
+        write(&repo, "new.txt", "n\n");
+        let with_new = unstaged(&repo);
+        assert_ne!(with_new, again);
+        git(&repo, &["status", "--porcelain"]);
+        assert_eq!(unstaged(&repo), with_new);
+
+        let staged_before = staged(&repo);
+        git(&repo, &["add", "new.txt"]);
+        assert_ne!(staged(&repo), staged_before);
+        assert_ne!(unstaged(&repo), with_new, "the file left the unstaged side");
+
+        let branch = DiffTarget::Branch {
+            base: "main".into(),
+            branch: "main".into(),
+        };
+        let tips = fingerprint(&repo, &branch).unwrap();
+        commit_all(&repo, "more");
+        assert_ne!(fingerprint(&repo, &branch).unwrap(), tips);
+        assert!(
+            fingerprint(
+                &repo,
+                &DiffTarget::Branch {
+                    base: "-x".into(),
+                    branch: "main".into()
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn the_stream_returns_the_fingerprint_it_started_from_when_asked() {
+        use crate::testing::{repo_with_commit, scratch, write};
+        let scratch = scratch();
+        let repo = repo_with_commit(&scratch);
+        write(&repo, "a.txt", "one\nchanged\n");
+        let stream = |fingerprint: bool| {
+            let options = PatchStreamOptions {
+                fingerprint,
+                ..PatchStreamOptions::default()
+            };
+            stream_patch(&repo, &DiffTarget::Unstaged, options, |_| true).unwrap()
+        };
+        assert_eq!(stream(false).fingerprint, None, "not asked for");
+        let summary = stream(true);
+        assert_eq!(
+            summary.fingerprint,
+            Some(fingerprint(&repo, &DiffTarget::Unstaged).unwrap())
+        );
+        assert!(summary.files > 0);
+    }
+
+    #[test]
+    fn raw_output_paths_include_both_sides_of_a_rename() {
+        let raw = b":100644 100644 aaa bbb M\0a.txt\0:100644 100644 ccc ccc R100\0old.txt\0new.txt\0:000000 100644 000 ddd A\0added.txt\0";
+        assert_eq!(
+            raw_paths(raw),
+            vec!["a.txt", "old.txt", "new.txt", "added.txt"]
+        );
+    }
+
+    #[test]
     fn splitter_cuts_at_file_headers_for_any_chunk_size() {
         for chunk_size in [1, 2, 7, 11, 12, 64, TWO_FILES.len()] {
             let files = split_all(TWO_FILES, chunk_size);
@@ -699,6 +881,7 @@ diff --git a/two b/two\n--- a/two\n+++ b/two\n@@ -1 +1 @@\n-diff --git is only a
         let options = PatchStreamOptions {
             batch_bytes: 64,
             max_file_bytes: None,
+            ..PatchStreamOptions::default()
         };
         let summary = stream_worktree_patch(dir.path(), options, |batch| {
             streamed.extend_from_slice(batch);
@@ -722,6 +905,7 @@ diff --git a/two b/two\n--- a/two\n+++ b/two\n@@ -1 +1 @@\n-diff --git is only a
         let options = PatchStreamOptions {
             batch_bytes: 1 << 20,
             max_file_bytes: Some(1000),
+            ..PatchStreamOptions::default()
         };
         let summary = stream_worktree_patch(dir.path(), options, |batch| {
             streamed.extend_from_slice(batch);
@@ -744,6 +928,7 @@ diff --git a/two b/two\n--- a/two\n+++ b/two\n@@ -1 +1 @@\n-diff --git is only a
         let options = PatchStreamOptions {
             batch_bytes: 1,
             max_file_bytes: None,
+            ..PatchStreamOptions::default()
         };
         let mut batches = 0;
         let summary = stream_worktree_patch(dir.path(), options, |_| {
@@ -798,6 +983,7 @@ diff --cc conflict.txt\nindex 1,2..3\n@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n";
         let options = PatchStreamOptions {
             batch_bytes: 64,
             max_file_bytes: limit,
+            ..PatchStreamOptions::default()
         };
         let summary = stream_patch(repo, target, options, |batch| {
             bytes.extend_from_slice(batch);

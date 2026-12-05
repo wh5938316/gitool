@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  AUTO_RELOAD_MAX_GAP_MS,
+  AUTO_RELOAD_MIN_GAP_MS,
+  affectedBy,
+  autoReloadGap,
+} from "@/features/diff/auto-reload"
+import type { RepositoryChange } from "@/lib/bindings/RepositoryChange"
+
+const change = (over: Partial<RepositoryChange>): RepositoryChange => ({
+  repositoryId: 1,
+  repositoryPath: "/r/main",
+  refs: false,
+  locations: [],
+  ...over,
+})
+
+describe("autoReloadGap", () => {
+  it("follows small diffs within a second and holds large ones back", () => {
+    expect(autoReloadGap(40, 20_000)).toBe(AUTO_RELOAD_MIN_GAP_MS)
+    expect(autoReloadGap(250, 8_000_000)).toBe(16_000)
+    expect(autoReloadGap(3000, 1000)).toBe(30_000)
+    expect(autoReloadGap(20_000, 100_000_000)).toBe(AUTO_RELOAD_MAX_GAP_MS)
+  })
+})
+
+describe("affectedBy", () => {
+  it("matches a checkout's diffs by its path, and by refs of its repository", () => {
+    const worktree = { kind: "worktree", repo: "/r/wt", repository: "/r/main" } as const
+    expect(affectedBy(worktree, change({ locations: ["/r/wt"] }))).toBe(true)
+    expect(affectedBy(worktree, change({ locations: ["/r/other"] }))).toBe(false)
+    expect(affectedBy(worktree, change({ refs: true }))).toBe(true)
+    expect(affectedBy(worktree, change({ refs: true, repositoryPath: "/x" }))).toBe(false)
+    // Without its repository (the /diff route) only its own path counts.
+    expect(affectedBy({ kind: "staged", repo: "/r/wt" }, change({ refs: true }))).toBe(false)
+  })
+
+  it("matches a branch diff by refs of its repository only", () => {
+    const branch = {
+      kind: "branch",
+      repo: "/r/main",
+      base: "refs/heads/main",
+      branch: "refs/heads/x",
+    } as const
+    expect(affectedBy(branch, change({ refs: true }))).toBe(true)
+    expect(affectedBy(branch, change({ locations: ["/r/main"] }))).toBe(false)
+    expect(affectedBy(branch, change({ refs: true, repositoryPath: "/r/else" }))).toBe(false)
+  })
+})

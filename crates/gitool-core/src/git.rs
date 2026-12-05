@@ -1,13 +1,21 @@
 //! Runs the user's own `git` binary, so their config, credentials and hooks apply.
+//!
+//! Which git, and the PATH it and everything it starts get, comes from `tools`: the login
+//! shell's, resolved at startup, or a path chosen in Settings.
 
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+
+use crate::tools;
 
 /// Why a git call did not produce a usable answer.
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
-    /// The `git` program could not be started at all (not installed, not on PATH).
+    /// There is no git to run: not found on PATH, or the one chosen in Settings is unusable.
+    #[error("{0}")]
+    Unavailable(String),
+    /// The `git` program could not be started at all.
     #[error("could not start git: {0}")]
     Spawn(#[source] std::io::Error),
     /// git started but its output could not be read.
@@ -47,26 +55,58 @@ impl GitError {
 ///
 /// `--no-optional-locks` matters: a background `git status` or `git diff` otherwise
 /// refreshes the index and takes `index.lock`, which makes a concurrent `git commit`
-/// (an agent's, for instance) fail.
-pub(crate) fn command(repo: &Path) -> Command {
-    let mut command = Command::new("git");
-    command
-        .arg("--no-optional-locks")
+/// (an agent's, for instance) fail. It also keeps gitool's own reads from writing the
+/// index, which the file watcher would otherwise report as a change (see `watch`).
+///
+/// # Errors
+/// Fails when there is no git to run (see [`GitError::Unavailable`]).
+pub(crate) fn command(repo: &Path) -> Result<Command, GitError> {
+    command_with(repo, Pathspecs::Literal)
+}
+
+/// How a command reads the paths it is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pathspecs {
+    /// As file names, never as glob patterns (`--literal-pathspecs`).
+    Literal,
+    /// The command takes plain path names and refuses `--literal-pathspecs`
+    /// (`check-ignore`).
+    NotTaken,
+}
+
+fn command_with(repo: &Path, pathspecs: Pathspecs) -> Result<Command, GitError> {
+    let environment = tools::current();
+    let mut command = match &environment {
+        Some(environment) => {
+            let mut command =
+                Command::new(environment.git_program().map_err(GitError::Unavailable)?);
+            environment.apply(&mut command);
+            command
+        }
+        None => Command::new("git"),
+    };
+    command.arg("--no-optional-locks");
+    if pathspecs == Pathspecs::Literal {
         // Paths given after `--` are file names, never glob patterns: a file called
         // `*.ts` must not select every TypeScript file.
-        .arg("--literal-pathspecs")
+        command.arg("--literal-pathspecs");
+    }
+    command
         .arg("-C")
         .arg(repo)
         // Paths as they are, not octal-escaped, so non-ASCII file names stay readable.
         .args(["-c", "core.quotePath=false"])
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null());
-    command
+    Ok(command)
 }
 
 /// Runs `git <args>` in `repo` and returns everything it wrote to stdout.
 pub(crate) fn output(repo: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
-    let output = command(repo).args(args).output().map_err(GitError::Spawn)?;
+    let output = command(repo)?
+        .args(args)
+        .output()
+        .map_err(GitError::Spawn)?;
     if !output.status.success() {
         return Err(failed(args, &output.status, &output.stderr));
     }
@@ -79,7 +119,22 @@ pub(crate) fn output_with_input(
     args: &[&str],
     input: &[u8],
 ) -> Result<Vec<u8>, GitError> {
-    let mut child = command(repo)
+    let output = run_with_input(repo, args, input, Pathspecs::Literal)?;
+    if !output.status.success() {
+        return Err(failed(args, &output.status, &output.stderr));
+    }
+    Ok(output.stdout)
+}
+
+/// Runs `git <args>` in `repo` with `input` on its stdin, whatever its exit status: for
+/// commands whose status is an answer (`check-ignore` exits 1 when nothing is ignored).
+pub(crate) fn run_with_input(
+    repo: &Path,
+    args: &[&str],
+    input: &[u8],
+    pathspecs: Pathspecs,
+) -> Result<Output, GitError> {
+    let mut child = command_with(repo, pathspecs)?
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -95,10 +150,7 @@ pub(crate) fn output_with_input(
     });
     let output = child.wait_with_output().map_err(GitError::Read)?;
     let _ = writer.join();
-    if !output.status.success() {
-        return Err(failed(args, &output.status, &output.stderr));
-    }
-    Ok(output.stdout)
+    Ok(output)
 }
 
 pub(crate) fn failed(args: &[&str], status: &std::process::ExitStatus, stderr: &[u8]) -> GitError {
