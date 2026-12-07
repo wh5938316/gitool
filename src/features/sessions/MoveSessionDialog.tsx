@@ -1,7 +1,7 @@
-import { GitBranchIcon, SearchIcon } from "lucide-react"
 import { useState } from "react"
 
 import { ErrorNotice } from "@/components/error-notice"
+import { CodeBranchIcon, MagnifierIcon } from "@/components/icons"
 import { announce } from "@/components/status-pill"
 import {
   Dialog,
@@ -82,7 +82,7 @@ export function MoveSessionDialog({
           </DialogHeader>
           <DialogBody className="flex flex-col gap-2.5">
             <div className="relative flex items-center">
-              <SearchIcon className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" />
+              <MagnifierIcon className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" />
               <Input
                 value={typed}
                 onChange={(event) => {
@@ -116,7 +116,7 @@ export function MoveSessionDialog({
                         here && "bg-sel"
                       )}
                     >
-                      <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <CodeBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="min-w-0 truncate">{branch}</span>
                       {here && <span className="ml-auto text-cap text-muted-foreground">here</span>}
                     </button>

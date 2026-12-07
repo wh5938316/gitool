@@ -151,8 +151,8 @@ gone branches, or by checkout (sessions in no checkout now last). Only the count
 for until someone opens a drawer or that page, and long lists keep only the rows near the
 window in the page.
 
-A session's row: a mark for its source (CC Claude Code, CD Claude Code Desktop, CX Codex, the
-name on hover), its title or, without one, a name made of its source, folder and start
+A session's row: a mark for its source (the tool's logo: Claude Code's, Claude's for Claude
+Code Desktop, Codex's in the text colour; the name on hover), its title or, without one, a name made of its source, folder and start
 ("Claude Code in app, Nov 20, 10:41"), where it ran (the folder's last part, the checkout's
 name for a checkout; whole on hover, copied on click; struck through and marked "gone" when
 it is not there), when it was last active there ("3 h ago", the exact time on hover) and any

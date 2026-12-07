@@ -1,7 +1,8 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { cn } from "cn"
-import { CheckIcon, ChevronRightIcon } from "lucide-react"
 import type * as React from "react"
+
+import { CheckIcon, ChevronRightIcon } from "@/components/icons"
 
 /**
  * Magpie's row menu: a translucent, blurred popover with 11px corners, 28px items at

@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router"
-import { BotIcon, ListIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 
 import { ErrorNotice } from "@/components/error-notice"
+import { BulletListIcon, ChatBotIcon } from "@/components/icons"
 import { EmptyState } from "@/components/page"
 import { announce } from "@/components/status-pill"
 import { buttonVariants } from "@/components/ui/button"
@@ -121,7 +121,7 @@ export function SessionsDrawer({
             ) : rows.length === 0 ? (
               <EmptyState
                 data-state="empty"
-                icon={<BotIcon />}
+                icon={<ChatBotIcon />}
                 title="No sessions here yet"
                 className="m-1"
               >
@@ -170,7 +170,7 @@ export function SessionsDrawer({
               data-action="all-sessions"
               onClick={onClose}
             >
-              <ListIcon />
+              <BulletListIcon />
               All sessions of {repository.name}
             </Link>
           </div>

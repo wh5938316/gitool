@@ -1,16 +1,16 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router"
-import {
-  ArchiveIcon,
-  CopyIcon,
-  FolderGit2Icon,
-  FolderPlusIcon,
-  GitBranchIcon,
-  SettingsIcon,
-  XIcon,
-} from "lucide-react"
 import { useState } from "react"
 
 import { ErrorNotice } from "@/components/error-notice"
+import {
+  ArchiveIcon,
+  BookBookmarkIcon,
+  CloneIcon,
+  CodeBranchIcon,
+  FolderPlusIcon,
+  GearIcon,
+  XmarkIcon,
+} from "@/components/icons"
 import { useModalOpen } from "@/components/modal-state"
 import { MenuRow } from "@/components/row-menu"
 import { Dot } from "@/components/status"
@@ -106,7 +106,7 @@ function NoticeLine({ notice, onDismiss }: { notice: Notice | undefined; onDismi
           aria-label="Dismiss"
           onClick={onDismiss}
         >
-          <XIcon />
+          <XmarkIcon />
         </Button>
       )}
     </div>
@@ -154,7 +154,7 @@ export function Sidebar() {
     >
       <div className="flex h-[46px] shrink-0 items-center justify-between pr-2.5 pl-3.5">
         <span className="flex items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.01em] text-fg">
-          <GitBranchIcon className="size-4" />
+          <CodeBranchIcon className="size-4" />
           gitool
         </span>
         <Tooltip>
@@ -245,7 +245,7 @@ export function Sidebar() {
           </div>
           <div className={SIDE_ROW}>
             <Link to="/settings" data-settings-link className={SIDE_LINK}>
-              <SettingsIcon />
+              <GearIcon />
               <span className="min-w-0 flex-1 truncate">Settings</span>
             </Link>
           </div>
@@ -272,7 +272,7 @@ function RepositoryItem({
           void copyAndAnnounce(repository.path, `the path of ${repository.name}`)
         }}
       >
-        <CopyIcon />
+        <CloneIcon />
         Copy path
       </DropdownMenuItem>
       <DropdownMenuItem data-action="archive-repository" disabled={archiving} onClick={onArchive}>
@@ -307,7 +307,7 @@ function RepositoryItem({
           />
         }
       >
-        <FolderGit2Icon />
+        <BookBookmarkIcon />
         <span className={cn("min-w-0 truncate", repository.missing && "text-muted-foreground")}>
           {repository.name}
         </span>

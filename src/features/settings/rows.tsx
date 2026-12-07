@@ -1,8 +1,8 @@
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
-import { ChevronRightIcon } from "lucide-react"
 import { useState } from "react"
 import type * as React from "react"
 
+import { ChevronRightIcon } from "@/components/icons"
 import { ROW } from "@/components/page"
 import { cn } from "@/lib/utils"
 

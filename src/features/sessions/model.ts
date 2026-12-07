@@ -13,11 +13,11 @@ import type { SessionSource } from "@/lib/bindings/SessionSource"
  * a link (source, id, folder, branches, times, title): nothing a session said is ever used.
  */
 
-/** Each source by name, and the two letters of its mark (the name is always on hover). */
-export const SOURCES: Record<SessionSource, { name: string; mark: string }> = {
-  claudeCode: { name: "Claude Code", mark: "CC" },
-  claudeDesktop: { name: "Claude Code Desktop", mark: "CD" },
-  codex: { name: "Codex", mark: "CX" },
+/** Each source by name (its mark, in SessionBits, shows the name on hover). */
+export const SOURCES: Record<SessionSource, { name: string }> = {
+  claudeCode: { name: "Claude Code" },
+  claudeDesktop: { name: "Claude Code Desktop" },
+  codex: { name: "Codex" },
 }
 
 export const SOURCE_ORDER: ReadonlyArray<SessionSource> = ["claudeCode", "claudeDesktop", "codex"]

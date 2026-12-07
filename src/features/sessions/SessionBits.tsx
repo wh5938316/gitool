@@ -1,18 +1,19 @@
-import {
-  BotIcon,
-  CheckIcon,
-  CopyIcon,
-  FolderOpenIcon,
-  FolderXIcon,
-  IdCardIcon,
-  MoveRightIcon,
-  TerminalIcon,
-  TriangleAlertIcon,
-  Undo2Icon,
-} from "lucide-react"
 import type * as React from "react"
 import { useEffect, useRef, useState } from "react"
 
+import { ClaudeCodeIcon, ClaudeIcon, CodexIcon } from "@/components/brand-icons"
+import {
+  ArrowRightIcon,
+  ChatBotIcon,
+  CheckIcon,
+  CloneIcon,
+  FolderOpenIcon,
+  FolderXmarkIcon,
+  IdBadgeIcon,
+  TerminalIcon,
+  TriangleWarningIcon,
+  UndoIcon,
+} from "@/components/icons"
 import { MenuRow } from "@/components/row-menu"
 import { announce, copyAndAnnounce } from "@/components/status-pill"
 import { Badge } from "@/components/ui/badge"
@@ -42,9 +43,20 @@ export const SESSION_ROW_HEIGHT = 52
 /** A group's head in a long list. */
 export const GROUP_ROW_HEIGHT = 40
 
-/** Which agent: two letters in a badge, the agent's name on hover and to screen readers. */
+/**
+ * Each source's mark, sized to look the same: Claude Code's is wide and short, so it fills
+ * the box; Codex's is a solid shape, so it is a little smaller than Claude's thin rays. Codex's
+ * is in the text colour (set here, not inherited from a muted row).
+ */
+const MARKS: Record<SessionSource, React.ReactElement> = {
+  claudeCode: <ClaudeCodeIcon className="size-4" />,
+  claudeDesktop: <ClaudeIcon className="size-3.5" />,
+  codex: <CodexIcon className="size-[13px] text-fg" />,
+}
+
+/** Which agent: its mark in a 16px box, the agent's name on hover and to screen readers. */
 export function SourceMark({ source }: { source: SessionSource }) {
-  const { name, mark } = SOURCES[source]
+  const { name } = SOURCES[source]
   return (
     <Tooltip>
       <TooltipTrigger
@@ -52,11 +64,11 @@ export function SourceMark({ source }: { source: SessionSource }) {
           <span
             aria-label={name}
             data-source-mark={source}
-            className="inline-flex h-4 w-[22px] shrink-0 items-center justify-center rounded-xs bg-pill font-mono text-[9.5px] font-semibold tracking-[0.02em] text-fg-2"
+            className="inline-flex size-4 shrink-0 items-center justify-center"
           />
         }
       >
-        {mark}
+        {MARKS[source]}
       </TooltipTrigger>
       <TooltipContent>{name}</TooltipContent>
     </Tooltip>
@@ -134,7 +146,7 @@ export function SessionCount({
           />
         }
       >
-        <BotIcon className="size-3 shrink-0 text-muted-foreground" />
+        <ChatBotIcon className="size-3 shrink-0 text-muted-foreground" />
         <span className="font-medium">{group.count}</span>
         {group.lastActiveAt !== null && (
           <span className="truncate text-muted-foreground">
@@ -208,11 +220,11 @@ function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
               </>
             ) : copy === "failed" ? (
               <>
-                <TriangleAlertIcon className="size-3" /> Could not copy
+                <TriangleWarningIcon className="size-3" /> Could not copy
               </>
             ) : (
               <>
-                <CopyIcon className="size-3" /> Click to copy the resume command
+                <CloneIcon className="size-3" /> Click to copy the resume command
               </>
             )}
           </span>
@@ -323,7 +335,7 @@ export function SessionMenuItems({
         </DropdownMenuItem>
       ) : (
         <DropdownMenuItem data-action="open-folder" disabled>
-          <FolderXIcon />
+          <FolderXmarkIcon />
           Folder is gone
         </DropdownMenuItem>
       )}
@@ -333,17 +345,17 @@ export function SessionMenuItems({
           void copyAndAnnounce(info.sessionId, "the session id")
         }}
       >
-        <IdCardIcon />
+        <IdBadgeIcon />
         Copy session id
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem data-action="session-move" onClick={onMove}>
-        <MoveRightIcon />
+        <ArrowRightIcon />
         Move to another task…
       </DropdownMenuItem>
       {info.binding !== null && (
         <DropdownMenuItem data-action="session-put-back" onClick={onPutBack}>
-          <Undo2Icon />
+          <UndoIcon />
           Put back where it was found
         </DropdownMenuItem>
       )}

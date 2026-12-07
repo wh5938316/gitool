@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router"
-import { FolderIcon, LockIcon } from "lucide-react"
 import type * as React from "react"
 
+import { FolderIcon, LockIcon } from "@/components/icons"
 import { Dot } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"

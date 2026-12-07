@@ -1,8 +1,8 @@
 import { cn } from "cn"
-import { EllipsisIcon } from "lucide-react"
 import type * as React from "react"
 import { useRef } from "react"
 
+import { DotsIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu"
 import {
@@ -64,7 +64,7 @@ export function RowMenuButton({
           />
         }
       >
-        <EllipsisIcon />
+        <DotsIcon />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         finalFocus={(closeType) =>

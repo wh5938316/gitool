@@ -1,7 +1,7 @@
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { cn } from "cn"
-import { CheckIcon, ChevronsUpDownIcon } from "lucide-react"
 
+import { CheckIcon, ChevronExpandYIcon } from "@/components/icons"
 import { MENU_POPUP } from "@/components/ui/dropdown-menu"
 
 /** A pop-up button (never a native <select>): the field's look, the row menu's list. */
@@ -29,7 +29,7 @@ function SelectTrigger({ className, children, ...props }: SelectPrimitive.Trigge
     >
       {children}
       <SelectPrimitive.Icon
-        render={<ChevronsUpDownIcon className="size-3 text-muted-foreground" />}
+        render={<ChevronExpandYIcon className="size-3 text-muted-foreground" />}
       />
     </SelectPrimitive.Trigger>
   )

@@ -1,6 +1,6 @@
-import { InfoIcon } from "lucide-react"
 import type * as React from "react"
 
+import { CircleInfoIcon } from "@/components/icons"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 
 /** An explanation kept out of sight: an (i) that shows the sentence on hover or focus. */
@@ -23,7 +23,7 @@ export function InfoTip({
           />
         }
       >
-        <InfoIcon className="size-3.5" />
+        <CircleInfoIcon className="size-3.5" />
       </TooltipTrigger>
       <TooltipContent className="max-w-72 font-normal whitespace-normal">{children}</TooltipContent>
     </Tooltip>

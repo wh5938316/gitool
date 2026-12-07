@@ -1,6 +1,5 @@
-import { FileCheck2Icon, LoaderIcon } from "lucide-react"
-
 import { ErrorNotice } from "@/components/error-notice"
+import { FileCheckIcon, LoaderIcon } from "@/components/icons"
 import type { DiffSession } from "@/features/diff/session"
 import { useStore } from "@/features/diff/store"
 import { useHighlightHealth } from "@/features/diff/worker-pool"
@@ -85,7 +84,7 @@ export function DiffStatus({ session }: { session: DiffSession }) {
   return (
     <>
       {banners}
-      <Centered state="empty" icon={<FileCheck2Icon />}>
+      <Centered state="empty" icon={<FileCheckIcon />}>
         {state.files.length === 0 ? "No changes" : "No changes left to show"}
       </Centered>
     </>

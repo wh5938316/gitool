@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router"
-import { CopyIcon, FileDiffIcon } from "lucide-react"
 import { useState } from "react"
 
+import { CloneIcon, FileContentIcon } from "@/components/icons"
 import { copyAndAnnounce } from "@/components/status-pill"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
@@ -104,7 +104,7 @@ export function TaskDrawer({
                   className={buttonVariants({ variant: "default" })}
                   onClick={onClose}
                 >
-                  <FileDiffIcon />
+                  <FileContentIcon />
                   Open changes
                 </Link>
               )}
@@ -115,7 +115,7 @@ export function TaskDrawer({
                   void copyAndAnnounce(task.branch.name, "the branch name")
                 }}
               >
-                <CopyIcon />
+                <CloneIcon />
                 Copy branch name
               </Button>
               {task.location !== undefined && (
@@ -127,7 +127,7 @@ export function TaskDrawer({
                       void copyAndAnnounce(task.location.location.path, "the path")
                   }}
                 >
-                  <CopyIcon />
+                  <CloneIcon />
                   Copy path
                 </Button>
               )}

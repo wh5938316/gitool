@@ -1,8 +1,8 @@
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
 import { cn } from "cn"
-import { ChevronRightIcon } from "lucide-react"
 import { useState } from "react"
 
+import { ChevronRightIcon } from "@/components/icons"
 import { Dot } from "@/components/status"
 import { TextWithPaths } from "@/features/paths/PathLabel"
 import type { PathForm } from "@/features/paths/short-path"

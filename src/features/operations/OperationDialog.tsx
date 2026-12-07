@@ -1,10 +1,10 @@
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
 import { useQueryClient } from "@tanstack/react-query"
-import { ChevronRightIcon, CopyIcon, TerminalIcon } from "lucide-react"
 import type * as React from "react"
 import { Fragment, useId, useState } from "react"
 
 import { ErrorNotice } from "@/components/error-notice"
+import { ChevronRightIcon, CloneIcon, TerminalIcon } from "@/components/icons"
 import { Dot } from "@/components/status"
 import { copyAndAnnounce } from "@/components/status-pill"
 import { Button } from "@/components/ui/button"
@@ -184,7 +184,7 @@ function Output({ steps, paths }: { steps: Array<StepOutput>; paths: Array<strin
           }}
           className="mp-press flex h-6 items-center gap-1 self-start rounded-md px-1.5 text-cap text-ctl outline-none hover:bg-card hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
         >
-          <CopyIcon className="size-3" />
+          <CloneIcon className="size-3" />
           Copy output
         </button>
       </div>
@@ -334,7 +334,7 @@ function Ending({ result, paths }: { result: RunResult; paths: Array<string> }) 
               if (result.signIn !== null) void copyAndAnnounce(result.signIn.command, "the command")
             }}
           >
-            <CopyIcon />
+            <CloneIcon />
             Copy command
           </Button>
         </div>
@@ -355,7 +355,7 @@ function Ending({ result, paths }: { result: RunResult; paths: Array<string> }) 
             }}
             className="mp-press flex h-6 items-center gap-1 self-start rounded-md px-1.5 text-cap text-ctl outline-none hover:bg-pill hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
           >
-            <CopyIcon className="size-3" />
+            <CloneIcon className="size-3" />
             Copy what {who} said
           </button>
         </div>

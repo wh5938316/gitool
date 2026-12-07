@@ -1,8 +1,14 @@
 import { useNavigate } from "@tanstack/react-router"
-import { ArchiveIcon, ArchiveRestoreIcon, CopyIcon, FolderGit2Icon, Trash2Icon } from "lucide-react"
 import { useState } from "react"
 
 import { ErrorNotice } from "@/components/error-notice"
+import {
+  ArchiveExportIcon,
+  ArchiveIcon,
+  BookBookmarkIcon,
+  CloneIcon,
+  TrashIcon,
+} from "@/components/icons"
 import { InfoTip } from "@/components/info-tip"
 import {
   EmptyState,
@@ -143,7 +149,7 @@ function ArchivedRow({
   const items = (
     <>
       <DropdownMenuItem data-action="restore-repository" disabled={restoring} onClick={onRestore}>
-        <ArchiveRestoreIcon />
+        <ArchiveExportIcon />
         Restore
       </DropdownMenuItem>
       <DropdownMenuItem
@@ -152,12 +158,12 @@ function ArchivedRow({
           void copyAndAnnounce(repository.path, `the path of ${repository.name}`)
         }}
       >
-        <CopyIcon />
+        <CloneIcon />
         Copy path
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem variant="destructive" data-action="delete-repository" onClick={onDelete}>
-        <Trash2Icon />
+        <TrashIcon />
         Delete permanently…
       </DropdownMenuItem>
     </>
@@ -174,7 +180,7 @@ function ArchivedRow({
         />
       }
     >
-      <FolderGit2Icon className="size-[18px] shrink-0 text-muted-foreground" />
+      <BookBookmarkIcon className="size-[18px] shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           {/* Its name is its last folder: hover shows the whole path, a click copies it. */}

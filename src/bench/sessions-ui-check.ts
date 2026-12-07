@@ -345,6 +345,40 @@ async function appChecks(
     ),
     ["claudeDesktop", "claudeCode", "codex"]
   )
+  // The marks are the tools' logos: a drawing each, no letters; Codex's (black and white)
+  // follows the text colour, so it is dark on light and light on dark.
+  const marks = all('[data-drawer="sessions"] [data-source-mark]')
+  const textColour = getComputedStyle(document.body).color
+  const codexMark = marks
+    .find((mark) => mark.dataset["sourceMark"] === "codex")
+    ?.querySelector<SVGElement>("svg")
+  report["sourceMarks"] = {
+    textColour,
+    marks: marks.map((mark) => {
+      const svg = mark.querySelector<SVGElement>("svg")
+      const path = svg?.querySelector("path")
+      return {
+        source: mark.dataset["sourceMark"],
+        svgs: mark.querySelectorAll("svg").length,
+        text: mark.textContent,
+        color: svg === null ? null : getComputedStyle(svg).color,
+        fill: path === null || path === undefined ? null : getComputedStyle(path).fill,
+        size: `${mark.getBoundingClientRect().width}x${mark.getBoundingClientRect().height}`,
+      }
+    }),
+  }
+  checks["drawer: each source mark is one drawing and no text"] =
+    marks.length >= 3 &&
+    marks.every(
+      (mark) =>
+        mark.querySelectorAll("svg").length === 1 &&
+        mark.querySelector("title") === null &&
+        mark.textContent === ""
+    )
+  checks["drawer: Codex's mark is in the text colour"] =
+    codexMark !== null &&
+    codexMark !== undefined &&
+    getComputedStyle(codexMark).color === textColour
   const s9 = rowOf("S9")
   if (s9 === null) throw new Error("S9 is not in feat/login's drawer")
   const time = s9.querySelector<HTMLElement>("[data-time]")

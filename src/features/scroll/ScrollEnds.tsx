@@ -1,6 +1,6 @@
-import { ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 import { useEffect, useRef } from "react"
 
+import { ChevronDownIcon, ChevronUpIcon } from "@/components/icons"
 import { useModalOpen } from "@/components/modal-state"
 import { calm } from "@/features/appearance/preferences"
 import { keeperOf } from "@/features/scroll/keeper"
@@ -112,7 +112,7 @@ export function ScrollEnds({ scroller }: { scroller: HTMLElement | null }) {
           go(true, event.currentTarget)
         }}
       >
-        <ChevronUpIcon strokeWidth={1.7} />
+        <ChevronUpIcon />
       </button>
       <span aria-hidden className="my-px h-px w-3.5 bg-line-2" />
       <button
@@ -126,7 +126,7 @@ export function ScrollEnds({ scroller }: { scroller: HTMLElement | null }) {
           go(false, event.currentTarget)
         }}
       >
-        <ChevronDownIcon strokeWidth={1.7} />
+        <ChevronDownIcon />
       </button>
     </div>
   )

@@ -1,19 +1,19 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import {
-  ArchiveIcon,
-  BotIcon,
-  CopyIcon,
-  FileDiffIcon,
-  FolderIcon,
-  FolderXIcon,
-  GitBranchIcon,
-  PanelRightIcon,
-  RefreshCwIcon,
-} from "lucide-react"
 import { useMemo, useState } from "react"
 
 import { ErrorNotice } from "@/components/error-notice"
+import {
+  ArchiveIcon,
+  ChatBotIcon,
+  CloneIcon,
+  CodeBranchIcon,
+  FileContentIcon,
+  FolderIcon,
+  FolderXmarkIcon,
+  RefreshClockwiseIcon,
+  SidebarRightIcon,
+} from "@/components/icons"
 import { InfoTip } from "@/components/info-tip"
 import {
   EmptyState,
@@ -160,16 +160,16 @@ function TaskListRow({
           />
         }
       >
-        <FileDiffIcon />
+        <FileContentIcon />
         Open changes
       </DropdownMenuItem>
       <DropdownMenuItem data-action="task-details" onClick={onDetails}>
-        <PanelRightIcon />
+        <SidebarRightIcon />
         Details and note…
       </DropdownMenuItem>
       {sessions !== undefined && sessions.count > 0 && (
         <DropdownMenuItem data-action="task-sessions" onClick={onSessions}>
-          <BotIcon />
+          <ChatBotIcon />
           Sessions…
         </DropdownMenuItem>
       )}
@@ -189,7 +189,7 @@ function TaskListRow({
           void copyAndAnnounce(branch.name, "the branch name")
         }}
       >
-        <CopyIcon />
+        <CloneIcon />
         Copy branch name
       </DropdownMenuItem>
       {location !== undefined && (
@@ -199,7 +199,7 @@ function TaskListRow({
             void copyAndAnnounce(location.location.path, "the path")
           }}
         >
-          <CopyIcon />
+          <CloneIcon />
           Copy path
         </DropdownMenuItem>
       )}
@@ -319,7 +319,7 @@ function OtherLocationRow({
           />
         }
       >
-        <FileDiffIcon />
+        <FileContentIcon />
         Open changes
       </DropdownMenuItem>
       <DropdownMenuItem
@@ -328,7 +328,7 @@ function OtherLocationRow({
           void copyAndAnnounce(location.path, "the path")
         }}
       >
-        <CopyIcon />
+        <CloneIcon />
         Copy path
       </DropdownMenuItem>
     </>
@@ -419,7 +419,7 @@ export function MissingRepository({ repository }: { repository: Repository }) {
       <PageView>
         <EmptyState
           data-state="missing"
-          icon={<FolderXIcon />}
+          icon={<FolderXmarkIcon />}
           title={`${repository.name} is missing`}
           className="mt-2 border-solid bg-card"
         >
@@ -506,7 +506,7 @@ function SessionLeftovers({
       className="mt-2 flex flex-wrap items-center gap-x-1.5 px-0.5 text-cap text-muted-foreground"
       data-session-leftovers={`${none},${gone}`}
     >
-      <BotIcon className="size-3 shrink-0" />
+      <ChatBotIcon className="size-3 shrink-0" />
       <span>Also:</span>
       {none > 0 && (
         <Link
@@ -605,7 +605,7 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
                     />
                   }
                 >
-                  <BotIcon />
+                  <ChatBotIcon />
                   Sessions
                   <span className="text-muted-foreground tabular-nums">{counts.data.total}</span>
                 </TooltipTrigger>
@@ -631,7 +631,7 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
                   />
                 }
               >
-                <RefreshCwIcon className={cn(overview.isFetching && "animate-spin")} />
+                <RefreshClockwiseIcon className={cn(overview.isFetching && "animate-spin")} />
               </TooltipTrigger>
               <TooltipContent side="bottom">Refresh</TooltipContent>
             </Tooltip>
@@ -640,7 +640,7 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
       >
         <RepositoryTitle repository={repository} />
         <span className="flex min-w-0 shrink items-center gap-1 truncate text-xs text-muted-foreground">
-          <GitBranchIcon className="size-3 shrink-0" />
+          <CodeBranchIcon className="size-3 shrink-0" />
           <span className="truncate">
             {base === null ? "no base branch" : `compared with ${base.name}`}
           </span>
@@ -660,7 +660,7 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
         {list.rows.length === 0 ? (
           <EmptyState
             data-state="empty"
-            icon={<GitBranchIcon />}
+            icon={<CodeBranchIcon />}
             title="No branches with commits yet"
           >
             Tasks are branches: they show here once a branch has its first commit.

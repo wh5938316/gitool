@@ -1,10 +1,9 @@
 import {
-  GitMergeIcon,
-  GitPullRequestArrowIcon,
-  GitPullRequestClosedIcon,
-  GitPullRequestDraftIcon,
-} from "lucide-react"
-
+  CodeActionIcon,
+  CodeMergeIcon,
+  CodePullRequestClosedIcon,
+  CodePullRequestIcon,
+} from "@/components/icons"
 import { announce } from "@/components/status-pill"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { messageOf } from "@/features/diff/load"
@@ -24,10 +23,10 @@ export async function openPullRequest(repositoryId: number, pull: PullRequest) {
 }
 
 const ICONS = {
-  open: GitPullRequestArrowIcon,
-  draft: GitPullRequestDraftIcon,
-  merged: GitMergeIcon,
-  closed: GitPullRequestClosedIcon,
+  open: CodePullRequestIcon,
+  draft: CodeActionIcon,
+  merged: CodeMergeIcon,
+  closed: CodePullRequestClosedIcon,
 } as const
 
 /**

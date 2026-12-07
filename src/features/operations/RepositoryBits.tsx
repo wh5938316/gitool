@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { CloudDownloadIcon, GitPullRequestIcon } from "lucide-react"
 
+import { CloudDownloadIcon, CodePullRequestIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useStoreSelector } from "@/features/diff/store"
@@ -76,7 +76,7 @@ export function PullRequestsNote({ read }: { read: RepositoryPullRequests | unde
           />
         }
       >
-        <GitPullRequestIcon className="size-3" />
+        <CodePullRequestIcon className="size-3" />
         <span className="line-through decoration-faint">PRs</span>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="max-w-96">

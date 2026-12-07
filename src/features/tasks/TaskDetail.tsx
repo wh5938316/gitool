@@ -1,8 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ArrowLeftIcon, CopyIcon, PanelRightIcon, RefreshCwIcon, SearchXIcon } from "lucide-react"
 import { useCallback, useMemo, useRef, useState } from "react"
 
+import {
+  ArrowLeftIcon,
+  CloneIcon,
+  MagnifierIcon,
+  RefreshClockwiseIcon,
+  SidebarRightIcon,
+} from "@/components/icons"
 import { EmptyState, PageView, TopBar } from "@/components/page"
 import { RowMenuButton } from "@/components/row-menu"
 import { Dot } from "@/components/status"
@@ -244,7 +250,7 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
         <PageView>
           <EmptyState
             data-state="not-found"
-            icon={<SearchXIcon />}
+            icon={<MagnifierIcon />}
             title="Not found"
             className="mt-2 border-solid bg-card"
           >
@@ -286,7 +292,7 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
             void copyAndAnnounce(row.branch.name, "the branch name")
           }}
         >
-          <CopyIcon />
+          <CloneIcon />
           Copy branch name
         </DropdownMenuItem>
       )}
@@ -297,7 +303,7 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
             void copyAndAnnounce(entry.location.path, "the path")
           }}
         >
-          <CopyIcon />
+          <CloneIcon />
           Copy path
         </DropdownMenuItem>
       )}
@@ -332,7 +338,7 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
                     />
                   }
                 >
-                  <PanelRightIcon />
+                  <SidebarRightIcon />
                 </TooltipTrigger>
                 <TooltipContent side="bottom">Details and note</TooltipContent>
               </Tooltip>
@@ -354,7 +360,9 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
                   />
                 }
               >
-                <RefreshCwIcon className={overview.isFetching ? "animate-spin" : undefined} />
+                <RefreshClockwiseIcon
+                  className={overview.isFetching ? "animate-spin" : undefined}
+                />
               </TooltipTrigger>
               <TooltipContent side="bottom">Reload</TooltipContent>
             </Tooltip>

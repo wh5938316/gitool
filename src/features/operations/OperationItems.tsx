@@ -1,12 +1,12 @@
 import {
   ArrowDownToLineIcon,
   ArrowUpFromLineIcon,
+  CodeMergeIcon,
+  CodePullRequestIcon,
   ExternalLinkIcon,
-  GitMergeIcon,
-  GitPullRequestCreateIcon,
+  type IconComponent,
   LinkIcon,
-} from "lucide-react"
-
+} from "@/components/icons"
 import { copyAndAnnounce } from "@/components/status-pill"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import {
@@ -23,11 +23,11 @@ import type { PreviewAnswer } from "@/lib/bindings/PreviewAnswer"
 import type { PullRequest } from "@/lib/bindings/PullRequest"
 import { cn } from "@/lib/utils"
 
-const ICONS: Record<MenuKind, typeof GitMergeIcon> = {
+const ICONS: Record<MenuKind, IconComponent> = {
   pull: ArrowDownToLineIcon,
   push: ArrowUpFromLineIcon,
-  merge: GitMergeIcon,
-  openPullRequest: GitPullRequestCreateIcon,
+  merge: CodeMergeIcon,
+  openPullRequest: CodePullRequestIcon,
 }
 
 /** The second line of an action: why it cannot run, or what it would do; "…" while asked. */

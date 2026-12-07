@@ -1,8 +1,8 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
-import { XIcon } from "lucide-react"
 import type * as React from "react"
 
+import { XmarkIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 
 /** Magpie's veil: a dim, slightly blurred window behind a modal. */
@@ -49,7 +49,7 @@ function DialogContent({
             data-slot="dialog-close"
             render={<Button variant="ghost" size="icon" className="absolute top-[11px] right-3" />}
           >
-            <XIcon />
+            <XmarkIcon />
             <span className="sr-only">Close</span>
           </DialogPrimitive.Close>
         )}

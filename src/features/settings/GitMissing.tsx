@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router"
-import { SettingsIcon, TerminalIcon } from "lucide-react"
 
+import { GearIcon, TerminalIcon } from "@/components/icons"
 import { PageTitle, PageView, TopBar } from "@/components/page"
 import { Dot } from "@/components/status"
 import { buttonVariants } from "@/components/ui/button"
@@ -61,7 +61,7 @@ export function GitMissing({ tools }: { tools: ToolsReport }) {
             className={buttonVariants({ variant: "default" })}
             data-action="open-settings"
           >
-            <SettingsIcon />
+            <GearIcon />
             Open Settings
           </Link>
         </div>

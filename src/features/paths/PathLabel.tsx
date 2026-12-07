@@ -1,6 +1,6 @@
-import { CheckIcon, CopyIcon, TriangleAlertIcon } from "lucide-react"
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react"
 
+import { CheckIcon, CloneIcon, TriangleWarningIcon } from "@/components/icons"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { copyText } from "@/features/paths/clipboard"
 import { type PathForm, shortPath, splitByPaths } from "@/features/paths/short-path"
@@ -84,11 +84,11 @@ export function PathLabel({
               </>
             ) : copy === "failed" ? (
               <>
-                <TriangleAlertIcon className="size-3" /> Could not copy
+                <TriangleWarningIcon className="size-3" /> Could not copy
               </>
             ) : (
               <>
-                <CopyIcon className="size-3" /> Click to copy
+                <CloneIcon className="size-3" /> Click to copy
               </>
             )}
           </span>

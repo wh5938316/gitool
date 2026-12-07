@@ -1,5 +1,4 @@
-import { CheckIcon } from "lucide-react"
-
+import { CheckIcon } from "@/components/icons"
 import { Dot } from "@/components/status"
 import { createStore, useStore } from "@/features/diff/store"
 import { copyText } from "@/features/paths/clipboard"

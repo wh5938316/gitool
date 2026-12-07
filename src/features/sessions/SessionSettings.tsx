@@ -1,7 +1,13 @@
-import { CopyIcon, FolderSearchIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
 import { useState } from "react"
 
 import { ErrorNotice } from "@/components/error-notice"
+import {
+  CloneIcon,
+  FolderSearchIcon,
+  PlusIcon,
+  RefreshClockwiseIcon,
+  TrashIcon,
+} from "@/components/icons"
 import { InfoTip } from "@/components/info-tip"
 import { ListCard, ROW, SectionHead } from "@/components/page"
 import { MenuRow } from "@/components/row-menu"
@@ -168,7 +174,7 @@ function ScanRow({ status, now }: { status: ScanStatus | null; now: number }) {
             scan.mutate()
           }}
         >
-          <RefreshCwIcon className={cn(status?.running === true && "animate-spin")} />
+          <RefreshClockwiseIcon className={cn(status?.running === true && "animate-spin")} />
           {status?.running === true ? "Scanning…" : "Scan now"}
         </Button>
       </div>
@@ -209,7 +215,7 @@ function RootRow({
           void copyAndAnnounce(root.path, "the path")
         }}
       >
-        <CopyIcon />
+        <CloneIcon />
         Copy path
       </DropdownMenuItem>
       <DropdownMenuSeparator />
@@ -219,7 +225,7 @@ function RootRow({
         disabled={busy}
         onClick={onRemove}
       >
-        <Trash2Icon />
+        <TrashIcon />
         Stop scanning this folder
       </DropdownMenuItem>
     </>

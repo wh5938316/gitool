@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router"
-import { FolderGit2Icon, MousePointerClickIcon } from "lucide-react"
 
+import { BookBookmarkIcon, CursorRaysIcon } from "@/components/icons"
 import { EmptyState } from "@/components/page"
 import { useRepositories } from "@/features/repos/queries"
 import { AddRepositoryButton } from "@/features/repos/Sidebar"
@@ -16,7 +16,7 @@ function Home() {
     <div className="mp-view flex flex-1 flex-col items-center justify-center p-8" data-state="home">
       {empty ? (
         <EmptyState
-          icon={<FolderGit2Icon />}
+          icon={<BookBookmarkIcon />}
           title="No repositories yet"
           className="w-full max-w-md border-solid bg-card"
         >
@@ -25,7 +25,7 @@ function Home() {
         </EmptyState>
       ) : (
         <EmptyState
-          icon={<MousePointerClickIcon />}
+          icon={<CursorRaysIcon />}
           title="Choose a repository on the left"
           className="w-full max-w-md border-none"
         />

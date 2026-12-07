@@ -25,6 +25,11 @@
 - **改动 diff 的加载或渲染后重跑基准**（`README.md` 有命令），并在汇报里给出数字。基准同时检查代码是否真的上了色：只看帧率会被"什么都没画"的配置骗。
 - **界面信息分层展示**（`docs/requirements.md` 的"界面"一节）：默认只显示够用的那一小部分，细节放进 tooltip、hover card、drawer。路径一律不完整显示：只显示最后一段，悬停看完整路径，点击复制并给出反馈。自测不能写用户真实的剪贴板。
 - **界面按 Magpie 的设计语言**（`docs/ui-magpie-reference.md`，令牌在 `src/index.css`）：行的操作放进行尾的 "…" 菜单（`src/components/row-menu.tsx`），右键打开同一个菜单，不要在行里排一排按钮；悬停才出现的控件也要在键盘焦点和其菜单打开时出现。自测只能检查"菜单打开时出现"：页面里造不出 `:hover`，也造不出键盘焦点（自测窗口不是 key window，`:focus` 和 `:focus-visible` 都不匹配），这两项要人按 Tab 看。菜单项做完的事用底部状态胶囊说（`announce`/`copyAndAnnounce`）。
+- **图标只用 `src/components/icons.tsx` 里的 Nucleo micro 组件**（20px 网格、2px 描边）。不要再装 lucide 或别的图标库，不要混用 Nucleo 的其他家族，不要自己画，不要给图标传 `strokeWidth`；尺寸靠 `size-*` 或父级的 `[&_svg]` 规则。
+  - 加新图标：在本机 Nucleo 安装的 micro 家族数据（`~/.nucleo/skills/micro/icons.json`）里按 label 找；组件名是 label 的 PascalCase 加 `Icon`（`code-branch` 是 `CodeBranchIcon`）；元素和属性原样搬，只把 SVG 属性名换成 JSX 写法，保留 `data-color="color-2"`。用脚本搬、用脚本逐字核对，不手敲路径；脚本放临时目录、不进仓库；仓库里的文件不出现带用户名的路径，只放用到的图标。机器上没有 Nucleo 安装时停下来问，不要换别的来源。
+  - shadcn 命令行生成的组件带 `lucide-react` 引用（`components.json` 的 `iconLibrary` 仍是 lucide）。生成后把引用换成 `@/components/icons` 里对应的组件；项目里没有 lucide-react，漏换时类型检查会报错。
+  - 会话来源的三个标志在 `src/components/brand-icons.tsx`，是 Anthropic 和 OpenAI 的商标，只用来标明会话出自哪个工具，不当通用图标用；Codex 的跟随正文颜色。表示“会话”这个概念的通用图标是 `ChatBotIcon`。
+  - 许可上的限制见 `docs/requirements.md` 的“界面”一节：仓库公开之前要先看那一条。
 - **改了界面要截图自己看**：`node bench/shots.mjs <目录>` 在合成样本上走一遍各页，两种配色都存图。截图用 WebView 自己的快照（`selftest_snapshot`），不要用 `screencapture` 或任何要屏幕录制权限的东西，也不要用系统级的鼠标键盘注入（cliclick、AppleScript、CGEvent 之类）；新的页面状态加进 `src/bench/shots-check.ts`。
 - **页面不乱动**（Magpie 的滚动规则，`src/features/scroll`）：会滚动的页面用 `PageView`（`src/components/page.tsx`），列表的行带 `data-scroll-key`，这样点击、打字、数据刷新都不会让读者正在看的那一行移位。`[data-page-view]` 上关掉了浏览器自带的滚动锚定（`overflow-anchor: none`），位置只由 `keeper.ts` 管，不要再加第二套。不要在 `wheel`、`scroll` 这类每帧都来的事件里读布局（`scrollHeight`、`getComputedStyle` 等）：diff 滚动时每帧都在换行，读一次就强制排版一次；`holds.ts` 的做法是每个滚轮手势量一次，并等这一帧画完再量。改了滚轮路径或外壳里的全局监听后跑 `node bench/wheel-selftest.mjs <基准样本目录>`（在任务页里用滚轮事件滚大 diff，只报告帧时间），基准测不到这条路径。
 - **unsafe**：工作区禁止 unsafe，`src-tauri` 改成 deny，只有 `selftest.rs` 里调 WebKit 截图的 `snapshot` 模块用 `#[allow(unsafe_code)]`。新的 unsafe 同样限定在一个模块里并写明理由。
@@ -75,6 +80,10 @@ node bench/launch.mjs ping
 - 基准只测过单栏视图、1280×768。
 - 登录 shell 只在启动时问一次。之后改了 shell 配置里的 PATH，或新装了 git/gh，要重启应用，或在设置里手动指定路径。启动时先用上次记住的 PATH（存在本机数据库里），shell 的回答不同才换上并整页重读一次；`tools::settle` 和设置页改路径共用一把写锁，不要绕开它直接 `tools::install`。
 - 会话索引：Codex 由别的线程启动的子线程（subagent、guardian_review，本机约占 Codex 记录的 94%）入库但不在查询里出现，以后要显示只需改查询，不用重扫。归不到任何已登记仓库的会话目前没有命令能列出来，所以手动改绑只能从某个仓库的会话列表里发起。Claude Code 的恢复目录取"项目文件夹名与之对应的那个 cwd"，没有用真实的 `claude --resume` 验证过。首次扫描在开发机上约 30 s（读 6.6 GB，CPU 约 5.5 s，限速一半），之后每次约 60 ms。
+- 图标（2026-12-07 换成 Nucleo micro）：
+  - 换完后基准跑了 2 遍，两遍都以退出码 1 结束：第 1 遍默认上限视图 p95 22 ms，第 2 遍不设上限视图 p95 22 ms，其余视图和对照都是 19 ms，负载约 6，负责人自己开着的一个 gitool 也在运行。和上一个构建没有交替比过，所以没有结论。diff 相关的改动只有 `DiffStatus` 里“加载中”和“没有改动”两个图标，有文件显示出来后它们就不在页面里了。
+  - 没有在应用里看过的：草稿 PR 的标记（操作样本里没有草稿 PR）、diff 加载时的转圈。它们只在图标总览图里看过。
+  - `chat-bot` 在 12px 下偏糊，`id-badge` 在 14px 下和它有点像；`circle-info`、`gear`、`folder-open` 是实心的，比原来重。
 - 操作（拉取、推送、合并、开 PR）：
   - 没有被任何测试执行过的：真的推送、真的 `gh pr create`、解析真的 `gh pr list` 输出（字段取自 `--help`，假 gh 和解析代码出自同一个作者）、真的凭证失败时的提示（关键词按 git 和 ssh 的常见输出写的）、在真实的联网步骤上点取消。第一次要在可以丢弃的仓库上试。
   - 合并不能取消，运行中对话框也不能关。hook 挂住时，对话框会停在那里直到 300 秒的时限。

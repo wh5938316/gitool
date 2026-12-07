@@ -1,8 +1,8 @@
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
-import { XIcon } from "lucide-react"
 import type * as React from "react"
 
+import { XmarkIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { VEIL } from "@/components/ui/dialog"
 
@@ -36,7 +36,7 @@ function SheetContent({ className, children, ...props }: SheetPrimitive.Popup.Pr
           data-slot="sheet-close"
           render={<Button variant="ghost" size="icon" className="absolute top-[11px] right-3" />}
         >
-          <XIcon />
+          <XmarkIcon />
           <span className="sr-only">Close</span>
         </SheetPrimitive.Close>
       </SheetPrimitive.Popup>

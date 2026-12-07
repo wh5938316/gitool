@@ -1,9 +1,9 @@
 import { Link } from "@tanstack/react-router"
-import { ArrowLeftIcon, BotIcon, FolderIcon, GitBranchIcon } from "lucide-react"
 import type * as React from "react"
 import { useMemo, useState } from "react"
 
 import { ErrorNotice } from "@/components/error-notice"
+import { ArrowLeftIcon, ChatBotIcon, CodeBranchIcon, FolderIcon } from "@/components/icons"
 import { InfoTip } from "@/components/info-tip"
 import { EmptyState, ListCard, PageView, ROW, TopBar } from "@/components/page"
 import { announce } from "@/components/status-pill"
@@ -82,7 +82,7 @@ function GroupHead({
       {item.group === "location" || item.group === "elsewhere" ? (
         <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
       ) : (
-        <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <CodeBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
       )}
       <span className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold text-fg">
         {item.group === "task" ? (
@@ -337,7 +337,7 @@ export function RepositorySessionsPage({
             paths={[repository.path]}
           />
         ) : items.length === 0 ? (
-          <EmptyState data-state="empty" icon={<BotIcon />} title={EMPTY[view]}>
+          <EmptyState data-state="empty" icon={<ChatBotIcon />} title={EMPTY[view]}>
             {view === "tasks" || view === "locations"
               ? "Sessions of Claude Code, Claude Code Desktop and Codex show here once a scan has found them (Settings has Scan now)."
               : undefined}
