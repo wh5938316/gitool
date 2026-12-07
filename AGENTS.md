@@ -14,6 +14,8 @@
 - **git 一律经 `crates/gitool-core/src/git.rs` 的封装调用**。它带 `--no-optional-locks`，否则后台的 `git status` 或 `git diff` 会抢 `index.lock`，让正在提交的 agent 失败。它还给子进程带上启动时从登录 shell 解析出的 PATH（`tools.rs`），以后调 gh 也要走同样的环境，不要直接 `Command::new`（测试辅助除外；不依赖 PATH、用绝对路径调的系统程序也除外，比如 `clipboard.rs` 的 `/usr/bin/pbcopy`）。
 - **应用自己的读操作不能写仓库**：文件监听会把写入当成外部变化，自己触发自己。新增 git 调用要保持只读；`watch` 自测里有"30 秒没人动、刷新次数为 0"的检查。
 - **启动时的后台工作不能等 `AppState` 共享的数据库锁**：添加仓库会持锁跑 git，而 git 在等环境解析完成，互相等就会卡到超时。
+- **agent 会话目录只读**（`~/.claude`、`~/.codex`、Desktop 的 `claude-code-sessions` 等扫描根）：扫描器绝不往里写。测试、自测、样本一律用手写合成的目录树放在系统临时目录，靠可配置的扫描根指过去；自测模式下索引器不会自己扫描（`Schedule::manual()`），自测必须先 `sessionRootsSet` 再 `sessionScan`。在真实目录上测性能只能用 `examples/sessions.rs scan`，数据库放临时目录、跑完删除，只输出汇总数字；它的输出和扫描摘要（`ScanSummary`）都只有计数，不要往里加路径、id、标题或错误原文。
+- **会话的归属不入库**：会话属于哪个仓库、任务、位置，每次查询时对着 `git worktree list` 和分支列表现算（`sessions::for_repository`），库里只存扫到的事实和手动绑定。
 - **大数据不走 JSON**：补丁这类内容用 `tauri::ipc::Response`（原始字节）或 `Channel` 流式传。
 - **依赖版本现查**：`npm view <包> version`、`cargo info <crate>`。Tauri 相关包锁精确版本，其余用最新稳定版。
 - **改动 diff 的加载或渲染后重跑基准**（`README.md` 有命令），并在汇报里给出数字。基准同时检查代码是否真的上了色：只看帧率会被"什么都没画"的配置骗。
@@ -50,6 +52,7 @@ GITOOL_SELFTEST=ping ./target/release/gitool
 - 前端不能中止后端的补丁流：切换来源后旧的流会跑完，结果被丢弃。
 - 基准只测过单栏视图、1280×768。
 - 登录 shell 只在启动时问一次。之后改了 shell 配置里的 PATH，或新装了 git/gh，要重启应用，或在设置里手动指定路径。启动时先用上次记住的 PATH（存在本机数据库里），shell 的回答不同才换上并整页重读一次；`tools::settle` 和设置页改路径共用一把写锁，不要绕开它直接 `tools::install`。
+- 会话索引：Codex 由别的线程启动的子线程（subagent、guardian_review，本机约占 Codex 记录的 94%）入库但不在查询里出现，以后要显示只需改查询，不用重扫。归不到任何已登记仓库的会话目前没有命令能列出来，所以手动改绑只能从某个仓库的会话列表里发起。Claude Code 的恢复目录取"项目文件夹名与之对应的那个 cwd"，没有用真实的 `claude --resume` 验证过。首次扫描在开发机上约 30 s（读 6.6 GB，CPU 约 5.5 s，限速一半），之后每次约 60 ms。
 - FSEvents 在极大量写入时可能丢事件（rescan）。丢在工作区里时按所在目录整体判断（被忽略的目录照样不刷新）；丢在仓库之外的上级目录时，相关仓库整体刷新一次。watch 自测里 2 万个被忽略文件的写入有时会触发 rescan，原因多为 "user dropped"（应用这边消费事件跟不上，不是内核丢的），每次上报刷新一次，一次突发里最多见过 2 次；消费端为什么跟不上还没查。
 
 ## 参考资料

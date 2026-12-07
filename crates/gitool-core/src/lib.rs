@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod diff;
 mod git;
 pub mod repository;
+pub mod sessions;
 pub mod status;
 pub mod store;
 pub mod tools;

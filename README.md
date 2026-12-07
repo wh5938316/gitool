@@ -9,7 +9,8 @@ worktree, or nowhere), its uncommitted-change counts, how it stands against its 
 and the base branch, and a note and status you can edit. A task's page shows its unstaged
 changes (new files included), its staged changes and what its branch committed since it
 left the base. What is on screen follows changes made outside the app (see "Watching"
-below). Not yet: fetch, pull, merge, pull requests, agent sessions.
+below). Agent sessions are indexed in the background (see "Agent sessions" below) but not
+shown on any page yet. Not yet: fetch, pull, merge, pull requests.
 
 Taking a repository out of the sidebar archives it: it moves to the archive (the entry at
 the bottom of the sidebar), keeps its notes and statuses, and is no longer read from git.
@@ -68,6 +69,67 @@ and folders it reports ignored are remembered so later events under them are dro
 they arrive. Watching follows repositories being added, archived, restored or deleted,
 worktrees added or removed outside the app, and a folder going missing or coming back.
 
+## Agent sessions
+
+gitool links each task and checkout to the Claude Code, Claude Code Desktop and Codex
+sessions that worked there. A session is only a link: its source, id, the directories and
+branches it was in and when, its title, and the command that resumes it. What a session
+said or did is never stored and never shown.
+
+**Where records are read from.** A list of folders, each for one source, kept in the
+settings. Until one is chosen the defaults apply: Claude Code's `~/.claude` (plus
+`$CLAUDE_CONFIG_DIR` when the app has it, and every `~/.claude-*` folder that holds a
+`projects` folder), Desktop's index in `~/Library/Application Support/Claude/claude-code-sessions`,
+and Codex's `~/.codex` (its `sessions`, `archived_sessions` and `session_index.jsonl`; plus
+`$CODEX_HOME` when the app has it). The agents' folders are only ever read.
+
+**When.** A scan runs 3 s after start, when the window regains focus (if the last one
+started at least 30 s before), every 10 minutes, and when asked (`sessionScan`). It runs on a
+thread of its own with a database connection of its own, rests as long as it works (at most
+half a core over time), and writes in short batches. Asks that come while a scan runs make
+one more scan after it. The folders are not watched: agents write to them all the time, and
+the index only needs to be fresh when someone looks. Self-tests never scan on their own.
+
+**Incremental.** Each file's size, modification time and how far it was read are kept. An
+unchanged file is not opened; a grown one is read from the end of its last complete line,
+after checking that its first bytes are the ones read before (otherwise it was replaced and
+is read again whole). A line still being written is read again once it is complete. Of a
+Codex rollout only the first line is ever read, compressed (`.jsonl.zst`) or not.
+
+**Lenient.** Lines that are not JSON, fields of an unexpected type, empty and half-written
+files are counted (the scan summary says how many of each) and passed over. Claude Code's
+subagent transcripts (one level down) are not read; lines a resumed session carried over
+from its predecessor, and subagent lines inside a transcript, are left out. Codex threads
+started by another thread (subagents, reviews) are indexed but not shown.
+
+**Kept.** What a scan found stays when the agents clean their files up; such a session is
+marked `recordMissing`. A session deleted in Desktop (its `deleted_<uuid>` marker) is marked
+`deletedInApp`.
+
+**Which task and location.** Worked out on every query against `git worktree list` and the
+branch list, never stored, so repositories added later, worktrees removed and branches
+renamed show as they are now. A session's directory belongs to the checkout that is its
+longest prefix (Claude Code puts worktrees inside the main checkout), unless it lies in
+another registered repository nested inside. Its task is the branch it recorded there. A
+directory inside the main checkout that no longer exists (a removed worktree) still belongs
+to the repository, and to the task its branch names, but to no location. GitButler's
+workspace branch, a detached `HEAD` or no branch name no task: such sessions are only placed
+by directory (in a linked worktree a detached `HEAD` or no branch takes the worktree's
+branch; GitButler's workspace branch never does). Branches recorded but gone are
+listed separately. A session can be bound to a task by hand (`sessionBind`); it then appears
+there and nowhere else until unbound.
+
+**Title.** Desktop's title, else Claude Code's custom title, its AI title or the older
+summary line, else Codex's thread name. With none of these the title is null and the page
+names the session from its source, folder and time; nothing a session said is used.
+
+**Resume.** `cd <dir> && claude --resume <id>` or `cd <dir> && codex resume <id>`, quoted
+for the shell, with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` when the session came from another
+configuration folder than the default. For Claude Code the directory is the one whose
+project folder holds the transcript (where `claude --resume` looks). When that directory is
+gone the command is still given, with `directoryExists` false: any other directory could
+resume the agent in the wrong checkout.
+
 ## Data
 
 - git state is read live on every view, whenever the window regains focus and whenever the
@@ -75,8 +137,10 @@ worktrees added or removed outside the app, and a folder going missing or coming
 - The database (`gitool.sqlite3`, SQLite) holds only what git does not have: registered
   repositories (by the path of their main checkout, and when they were archived, if they
   were), per repository and branch name a description and a status (to do, in progress,
-  in review, blocked, done), and settings (the git and gh paths chosen by hand, and the
-  PATH the login shell gave at the last launch). Its schema
+  in review, blocked, done), settings (the git and gh paths chosen by hand, the PATH the
+  login shell gave at the last launch, the session folders chosen by hand), the session
+  index (sessions, the directories and branches each was in and when, the agents' files
+  read and how far, Codex thread names) and sessions bound to a task by hand. Its schema
   version is SQLite's `user_version`, and older databases are upgraded when they are
   opened. It lives in the app's data directory, or in `$GITOOL_DATA_DIR` when that is set.
   Self-tests that set no directory get a throwaway one.
@@ -199,6 +263,26 @@ needs the window drawn, the size shown in an over-limit file's header, is then l
 `skipped`, and the runner says `INCOMPLETE` instead of `PASS`.
 
 To look at a diff by hand, run the app and open the route `/diff?repo=/absolute/path`.
+
+```sh
+# agent sessions: scan roots pointed at synthetic Claude Code, Desktop and Codex folders (the
+# defaults are never scanned in a self-test), the scan's counts, every task and location
+# group, binding by hand, a rescan that reads nothing; then the runner grows, deletes, adds,
+# compresses and removes things and a second launch checks that only what was added is read
+# and the groups follow. Builds its sample afresh every run. Needs no animation frames.
+node bench/sessions-selftest.mjs /tmp/gitool-sessions
+```
+
+To time the session index: `query` writes 20,000 synthetic transcripts (40 repositories,
+one with a quarter of them), scans them and times the per-repository query; `scan` scans the
+default roots (your own agents' folders, read only) into the database folder you name,
+twice, and prints counts and timings only. Delete that folder afterwards.
+
+```sh
+cargo run --release -p gitool-core --example sessions -- query /tmp/gitool-sessions-query
+/usr/bin/time -l cargo run --release -p gitool-core --example sessions -- scan /tmp/gitool-sessions-data
+rm -rf /tmp/gitool-sessions-data
+```
 
 To time the task list's overview call on any repository (one `git worktree list`, two
 `for-each-ref`, one `git status` per checkout):

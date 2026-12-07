@@ -1,0 +1,449 @@
+//! Which sessions belong to a repository, and to which of its tasks and locations. Worked
+//! out on every query against the worktree and branch lists git gives just before, never
+//! stored: a repository added later, a worktree removed, a branch renamed all show as they
+//! are now. Only a binding made by hand is stored, and it wins.
+//!
+//! The rules (`docs/requirements.md`):
+//! - A place (directory) belongs to the location whose path is its longest prefix. Claude
+//!   Code puts worktrees inside the main checkout's directory, so the longest wins. A place
+//!   inside another registered repository nested in this one belongs to that one.
+//! - A place inside the main checkout's directory that no longer exists is not the main
+//!   checkout: it was a worktree, since removed, or a folder since deleted. The session
+//!   still belongs to the repository and, by the branch it recorded, to a task.
+//! - The task is the branch the session recorded there. GitButler's workspace branch, a
+//!   detached `HEAD` or no branch at all name no task: such a session is placed by directory
+//!   only, except that in a linked worktree a detached `HEAD` or no branch takes the
+//!   worktree's branch (GitButler's never does).
+//! - A session bound by hand appears under its bound task (and the locations of that
+//!   repository it ran in) and nowhere else.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+use std::time::Instant;
+
+use crate::git::{self, GitError};
+use crate::store::{Store, StoreError};
+use crate::worktree;
+
+use super::db::{self, Kind, Origin, PlaceRow, SessionRow, Span};
+use super::parse::{GITBUTLER_WORKSPACE, usable_branch};
+use super::paths::{Normalizer, Resumer, is_within, normalize, resume_command};
+use super::roots::default_config_dir;
+use super::{
+    RepositorySessions, SessionBinding, SessionEntry, SessionGroup, SessionInfo, SessionSource,
+};
+
+/// A checkout, as the matcher needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShapeLocation {
+    /// As git lists it: the key of its group, the same as `Location.path`.
+    pub path: String,
+    /// Comparable with the directories sessions recorded.
+    pub normalized: String,
+    pub is_main: bool,
+    pub branch: Option<String>,
+}
+
+/// What the matcher needs to know about a repository, read from git just before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RepositoryShape {
+    pub repository_id: i64,
+    /// Main checkout first, then linked worktrees.
+    pub locations: Vec<ShapeLocation>,
+    /// Local branch names.
+    pub branches: HashSet<String>,
+    /// The main checkouts of the other registered repositories, normalized.
+    pub others: Vec<String>,
+    pub git_ms: f64,
+}
+
+/// Reads a repository's checkouts and branch names from git (two quick calls, read only).
+///
+/// # Errors
+/// Fails when git cannot list the worktrees or branches.
+pub fn read_shape(
+    repository_id: i64,
+    path: &Path,
+    others: &[String],
+) -> Result<RepositoryShape, GitError> {
+    let started = Instant::now();
+    let locations = worktree::locations(path)?;
+    let raw = git::output(
+        path,
+        &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"],
+    )?;
+    // A branch checked out but without a commit yet (a new repository) has no ref, but it
+    // is not gone.
+    let branches = String::from_utf8_lossy(&raw)
+        .lines()
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .chain(
+            locations
+                .iter()
+                .filter_map(|location| location.branch.clone()),
+        )
+        .collect();
+    Ok(RepositoryShape {
+        repository_id,
+        locations: locations
+            .into_iter()
+            .map(|location| ShapeLocation {
+                normalized: normalize(&location.path),
+                path: location.path,
+                is_main: location.is_main,
+                branch: location.branch,
+            })
+            .collect(),
+        branches,
+        others: others.iter().map(|other| normalize(other)).collect(),
+        git_ms: started.elapsed().as_secs_f64() * 1000.0,
+    })
+}
+
+impl RepositorySessions {
+    /// Nothing: for a repository that is archived or whose folder is gone, which is not
+    /// read from git.
+    #[must_use]
+    pub fn empty(repository_id: i64) -> Self {
+        Self {
+            repository_id,
+            sessions: Vec::new(),
+            tasks: Vec::new(),
+            gone_branches: Vec::new(),
+            locations: Vec::new(),
+            without_task: group(String::new()),
+            total: 0,
+            git_ms: 0.0,
+            query_ms: 0.0,
+        }
+    }
+}
+
+fn group(key: String) -> SessionGroup {
+    SessionGroup {
+        key,
+        count: 0,
+        last_active_at: None,
+        entries: Vec::new(),
+    }
+}
+
+/// Where one session landed in this repository.
+#[derive(Default)]
+struct Landing {
+    tasks: BTreeMap<String, Span>,
+    locations: BTreeMap<usize, Span>,
+    overall: Span,
+    in_repository: bool,
+}
+
+/// The sessions of the repository `shape` describes, by task and location. With
+/// `detailed` false only the counts are filled (for a task list); with it, every session
+/// and every group's entries.
+///
+/// # Errors
+/// Fails when the index cannot be read.
+pub fn for_repository(
+    store: &Store,
+    shape: &RepositoryShape,
+    home: &Path,
+    detailed: bool,
+) -> Result<RepositorySessions, StoreError> {
+    let started = Instant::now();
+    let connection = store.connection();
+    let bindings = db::bindings(connection)?;
+
+    // Places at or under a location; a location inside another is covered by the outer one.
+    let mut roots: Vec<&str> = shape
+        .locations
+        .iter()
+        .map(|location| location.normalized.as_str())
+        .collect();
+    roots.sort_unstable();
+    roots.dedup();
+    let outer: Vec<&str> = roots
+        .iter()
+        .filter(|root| {
+            !roots
+                .iter()
+                .any(|other| other != *root && is_within(root, other))
+        })
+        .copied()
+        .collect();
+    let mut by_session: BTreeMap<i64, Vec<PlaceRow>> = BTreeMap::new();
+    for root in outer {
+        for place in db::places_within(connection, root)? {
+            by_session.entry(place.session).or_default().push(place);
+        }
+    }
+    // Sessions bound here count wherever they ran.
+    for (session, binding) in &bindings {
+        if binding.repository_id == shape.repository_id {
+            by_session.insert(*session, db::places_of(connection, *session)?);
+        }
+    }
+
+    let mut exists: HashMap<String, bool> = HashMap::new();
+    let mut landings: Vec<(i64, Landing)> = Vec::new();
+    for (session, places) in by_session {
+        let binding = bindings.get(&session);
+        if binding.is_some_and(|binding| binding.repository_id != shape.repository_id) {
+            continue;
+        }
+        let landing = land(shape, &places, binding, &mut exists);
+        if landing.in_repository {
+            landings.push((session, landing));
+        }
+    }
+    // Most recently active first.
+    landings.sort_by_key(|(session, landing)| (std::cmp::Reverse(landing.overall.last), *session));
+
+    let mut sessions = Vec::new();
+    if detailed {
+        let keys: Vec<i64> = landings.iter().map(|(session, _)| *session).collect();
+        let mut rows = db::session_rows(connection, &keys)?;
+        let mut context = InfoContext {
+            home,
+            normalizer: Normalizer::default(),
+            directories: HashMap::new(),
+        };
+        for session in keys {
+            // Every landed session has a row: places reference it.
+            let Some(row) = rows.remove(&session) else {
+                continue;
+            };
+            let fallback = match (&row.resume_cwd, &row.desktop_cwd) {
+                (None, None) => db::first_cwd(connection, session)?,
+                _ => None,
+            };
+            sessions.push(info(
+                session,
+                row,
+                fallback,
+                bindings.get(&session).cloned(),
+                &mut context,
+            ));
+        }
+    }
+
+    let mut tasks: BTreeMap<&str, Vec<(u32, Span)>> = BTreeMap::new();
+    let mut locations: BTreeMap<usize, Vec<(u32, Span)>> = BTreeMap::new();
+    let mut without_task: Vec<(u32, Span)> = Vec::new();
+    for (index, (_, landing)) in (0_u32..).zip(&landings) {
+        for (branch, span) in &landing.tasks {
+            tasks.entry(branch).or_default().push((index, *span));
+        }
+        for (location, span) in &landing.locations {
+            locations.entry(*location).or_default().push((index, *span));
+        }
+        if landing.tasks.is_empty() {
+            without_task.push((index, landing.overall));
+        }
+    }
+    let build = |key: String, members: Vec<(u32, Span)>| {
+        let mut members = members;
+        members.sort_by_key(|(index, span)| (std::cmp::Reverse(span.last), *index));
+        SessionGroup {
+            key,
+            count: u32::try_from(members.len()).unwrap_or(u32::MAX),
+            last_active_at: members.iter().filter_map(|(_, span)| span.last).max(),
+            entries: if detailed {
+                members
+                    .into_iter()
+                    .map(|(session, span)| SessionEntry {
+                        session,
+                        first_at: span.first,
+                        last_at: span.last,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        }
+    };
+    let mut existing = Vec::new();
+    let mut gone = Vec::new();
+    for (branch, members) in tasks {
+        let built = build(branch.to_owned(), members);
+        if shape.branches.contains(branch) {
+            existing.push(built);
+        } else {
+            gone.push(built);
+        }
+    }
+    let by_recency = |groups: &mut Vec<SessionGroup>| {
+        groups.sort_by(|a, b| {
+            b.last_active_at
+                .cmp(&a.last_active_at)
+                .then_with(|| a.key.cmp(&b.key))
+        });
+    };
+    by_recency(&mut existing);
+    by_recency(&mut gone);
+    let locations = locations
+        .into_iter()
+        .map(|(index, members)| build(shape.locations[index].path.clone(), members))
+        .collect();
+    Ok(RepositorySessions {
+        repository_id: shape.repository_id,
+        sessions,
+        tasks: existing,
+        gone_branches: gone,
+        locations,
+        without_task: build(String::new(), without_task),
+        total: u32::try_from(landings.len()).unwrap_or(u32::MAX),
+        git_ms: shape.git_ms,
+        query_ms: started.elapsed().as_secs_f64() * 1000.0,
+    })
+}
+
+/// Where one session's places put it in this repository.
+fn land(
+    shape: &RepositoryShape,
+    places: &[PlaceRow],
+    binding: Option<&SessionBinding>,
+    exists: &mut HashMap<String, bool>,
+) -> Landing {
+    let mut landing = Landing::default();
+    // Where Desktop says a session started is only used when its transcript is not known.
+    let has_record = places.iter().any(|place| place.has_record);
+    for place in places {
+        if place.origin == Origin::Index && has_record {
+            continue;
+        }
+        let Some((index, location)) = shape
+            .locations
+            .iter()
+            .enumerate()
+            .filter(|(_, location)| is_within(&place.cwd, &location.normalized))
+            .max_by_key(|(_, location)| location.normalized.len())
+        else {
+            continue;
+        };
+        let nested = shape
+            .others
+            .iter()
+            .any(|other| other.len() > location.normalized.len() && is_within(&place.cwd, other));
+        if nested {
+            continue;
+        }
+        landing.in_repository = true;
+        landing.overall.merge(place.span);
+        let still_there = !location.is_main
+            || place.cwd == location.normalized
+            || *exists
+                .entry(place.cwd.clone())
+                .or_insert_with(|| Path::new(&place.cwd).is_dir());
+        if still_there {
+            landing
+                .locations
+                .entry(index)
+                .or_default()
+                .merge(place.span);
+        }
+        if binding.is_some() {
+            continue;
+        }
+        // No branch recorded (or a detached HEAD) in a linked worktree: the worktree's
+        // branch. GitButler's workspace branch gets no task at all, wherever it is.
+        let task = usable_branch(&place.branch).map(str::to_owned).or_else(|| {
+            (still_there && !location.is_main && place.branch.trim() != GITBUTLER_WORKSPACE)
+                .then(|| location.branch.clone())
+                .flatten()
+        });
+        if let Some(task) = task {
+            landing.tasks.entry(task).or_default().merge(place.span);
+        }
+    }
+    if let Some(binding) = binding {
+        // Bound here: in the repository whatever its directories say, under its task only.
+        landing.in_repository = true;
+        let mut span = Span::default();
+        for place in places {
+            if place.origin == Origin::Record || !has_record {
+                span.merge(place.span);
+            }
+        }
+        landing.overall.merge(span);
+        landing.tasks.insert(binding.branch.clone(), span);
+    }
+    landing
+}
+
+/// What describing many sessions shares: answers about directories, asked once each.
+struct InfoContext<'a> {
+    home: &'a Path,
+    normalizer: Normalizer,
+    directories: HashMap<String, bool>,
+}
+
+/// A session as the page shows it.
+fn info(
+    key: i64,
+    row: SessionRow,
+    fallback_cwd: Option<String>,
+    binding: Option<SessionBinding>,
+    context: &mut InfoContext<'_>,
+) -> SessionInfo {
+    let home = context.home;
+    let normalizer = &mut context.normalizer;
+    let (source, resumer, default_root) = match row.kind {
+        Kind::Codex => (
+            SessionSource::Codex,
+            Resumer::Codex,
+            default_config_dir(home, SessionSource::Codex),
+        ),
+        Kind::Claude => {
+            let desktop =
+                row.desktop_uuid.is_some() || row.entrypoint.as_deref() == Some("claude-desktop");
+            (
+                if desktop {
+                    SessionSource::ClaudeDesktop
+                } else {
+                    SessionSource::ClaudeCode
+                },
+                Resumer::Claude,
+                default_config_dir(home, SessionSource::ClaudeCode),
+            )
+        }
+    };
+    let default_root = default_root.map(|dir| normalizer.get(&dir.to_string_lossy()));
+    let config_root = row
+        .config_root
+        .filter(|root| Some(normalizer.get(root)) != default_root);
+    let directory = row
+        .resume_cwd
+        .or(row.desktop_cwd)
+        .or(fallback_cwd)
+        .unwrap_or_default();
+    SessionInfo {
+        key,
+        source,
+        resume_command: resume_command(
+            resumer,
+            &row.session_id,
+            &directory,
+            config_root.as_deref(),
+        ),
+        directory_exists: !directory.is_empty()
+            && *context
+                .directories
+                .entry(directory.clone())
+                .or_insert_with(|| Path::new(&directory).is_dir()),
+        directory,
+        session_id: row.session_id,
+        title: row
+            .desktop_title
+            .or(row.custom_title)
+            .or(row.ai_title)
+            .or(row.summary)
+            .or(row.thread_name),
+        started_at: row.started_at,
+        last_active_at: row.last_active_at,
+        record_missing: !row.record_present,
+        deleted_in_app: row.desktop_deleted_at.is_some(),
+        archived: row.archived || row.desktop_archived,
+        binding,
+    }
+}

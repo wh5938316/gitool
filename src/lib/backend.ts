@@ -9,6 +9,10 @@ import type { LocationStatus } from "@/lib/bindings/LocationStatus"
 import type { PatchStreamSummary } from "@/lib/bindings/PatchStreamSummary"
 import type { Repository } from "@/lib/bindings/Repository"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
+import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
+import type { ScanStatus } from "@/lib/bindings/ScanStatus"
+import type { SessionRoot } from "@/lib/bindings/SessionRoot"
+import type { SessionRoots } from "@/lib/bindings/SessionRoots"
 import type { TaskNote } from "@/lib/bindings/TaskNote"
 import type { TaskStatus } from "@/lib/bindings/TaskStatus"
 import type { Tool } from "@/lib/bindings/Tool"
@@ -141,6 +145,63 @@ export const backend = {
 
   /** What the file watcher covers and how much it has reported. */
   watchStatus: () => invoke<WatchStatus>("watch_status"),
+
+  /**
+   * Asks for a scan of the agents' session records (after the running one, if any) and
+   * returns the status at once; the scan runs in the background. Scans also run a few
+   * seconds after start, when the window regains focus (at most every 30 s) and every 10
+   * minutes, except in self-test mode.
+   */
+  sessionScan: () => invoke<ScanStatus>("session_scan"),
+
+  /** Whether a scan runs, how far it is, and what the last one found and skipped. */
+  sessionScanStatus: () => invoke<ScanStatus>("session_scan_status"),
+
+  /**
+   * Calls `onStatus` whenever the scan status changes (at most every 250 ms while a scan
+   * runs; always when one finishes). One subscription per page: a second replaces the first.
+   */
+  sessionScanSubscribe: (onStatus: (status: ScanStatus) => void) => {
+    const channel = new Channel<ScanStatus>()
+    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- a Tauri Channel is not an EventTarget
+    channel.onmessage = onStatus
+    return invoke<null>("session_scan_subscribe", { onStatus: channel })
+  },
+
+  /**
+   * How many sessions each task (branch) and location of a repository has, and the
+   * branches sessions recorded that no longer exist. Counts only (`sessions` and every
+   * group's `entries` are empty): quick enough for every refresh of the task list.
+   */
+  sessionCounts: (repositoryId: number) =>
+    invoke<RepositorySessions>("session_counts", { repositoryId }),
+
+  /**
+   * A repository's sessions, each once in `sessions` (title, times, directory, resume
+   * command), and by task and location in groups whose entries point into it.
+   */
+  sessionList: (repositoryId: number) =>
+    invoke<RepositorySessions>("session_list", { repositoryId }),
+
+  /**
+   * Assigns a session (its `key`) to a task of a repository by hand. It then appears under
+   * that task and nowhere else until `sessionUnbind`.
+   */
+  sessionBind: (session: number, repositoryId: number, branch: string) =>
+    invoke<null>("session_bind", { session, repositoryId, branch }),
+
+  /** Lets a session be placed by its directories and branches again. */
+  sessionUnbind: (session: number) => invoke<null>("session_unbind", { session }),
+
+  /** The folders scanned for session records, and whether each exists. */
+  sessionRoots: () => invoke<SessionRoots>("session_roots"),
+
+  /**
+   * Chooses the folders scanned for session records (absolute paths); null goes back to the
+   * defaults. Takes effect at the next scan.
+   */
+  sessionRootsSet: (roots: Array<SessionRoot> | null) =>
+    invoke<SessionRoots>("session_roots_set", { roots }),
 
   /** Puts `text` on the clipboard; works whether or not the window has focus. */
   clipboardWrite: (text: string) => invoke<null>("clipboard_write", { text }),

@@ -5,15 +5,29 @@ mod selftest;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use gitool_core::diff::{self, ChangedFile, DiffTarget, PatchStreamOptions, PatchStreamSummary};
 use gitool_core::repository::{self, Added, Repository, RepositoryOverview};
+use gitool_core::sessions::{
+    self, RepositorySessions, ScanLimits, ScanStatus, Schedule, SessionIndexer, SessionRoot,
+    SessionRoots,
+};
 use gitool_core::status::{self, LocationStatus};
 use gitool_core::store::{self, Store, TaskNote, TaskStatus};
 use gitool_core::tools::{self, Resolution, Tool, ToolsReport};
 use gitool_core::watch::{ChangeBatch, WatchStatus, WatchedRepository, Watcher};
 use tauri::Manager;
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
+
+/// The first session scan waits this long, so that it does not compete with the first
+/// page load and its git calls.
+const SESSION_SCAN_AFTER_START: Duration = Duration::from_secs(3);
+/// Sessions are scanned again this long after the last scan, so that records are indexed
+/// before the agents clean them up even while the window stays in the background.
+const SESSION_SCAN_EVERY: Duration = Duration::from_secs(10 * 60);
+/// Regaining focus scans again when the last scan started at least this long ago.
+const SESSION_SCAN_ON_FOCUS: Duration = Duration::from_secs(30);
 
 /// Runs blocking work (a git process, a database query) off the async runtime's threads
 /// and turns any error into the text the page shows.
@@ -43,6 +57,8 @@ struct AppState {
     /// Also says whether the environment changed after startup, so that a page subscribing
     /// after that change still hears of it.
     subscriber: Arc<Mutex<Subscriber>>,
+    /// Scans the agents' session records in the background, on a connection of its own.
+    sessions: SessionIndexer,
 }
 
 #[derive(Default)]
@@ -444,6 +460,136 @@ fn watch_status(app: tauri::AppHandle) -> WatchStatus {
         .unwrap_or_default()
 }
 
+/// Asks for a scan of the agents' session records, after the running one if any.
+#[tauri::command]
+fn session_scan(app: tauri::AppHandle) -> ScanStatus {
+    app.state::<AppState>().sessions.request()
+}
+
+/// Whether a scan runs, how far it is, and what the last one did.
+#[tauri::command]
+fn session_scan_status(app: tauri::AppHandle) -> ScanStatus {
+    app.state::<AppState>().sessions.status()
+}
+
+/// Sends the scan status to `on_status` whenever it changes (at most every 250 ms while a
+/// scan runs). A second subscription (the page reloaded) replaces the first.
+#[tauri::command]
+fn session_scan_subscribe(app: tauri::AppHandle, on_status: Channel<ScanStatus>) {
+    app.state::<AppState>()
+        .sessions
+        .set_listener(move |status| {
+            let _ = on_status.send(status.clone());
+        });
+}
+
+/// A repository's sessions by task and location: counts only (`detailed` false, for the
+/// task list) or every session with its resume command. git (worktrees, branches) runs
+/// without the database lock, as for the overview.
+async fn repository_sessions(
+    app: tauri::AppHandle,
+    repository_id: i64,
+    detailed: bool,
+) -> Result<RepositorySessions, String> {
+    let (record, others) = with_store(app.clone(), move |store| {
+        let record = store
+            .repository(repository_id)
+            .map_err(|error| error.to_string())?;
+        let others: Vec<String> = store
+            .repositories()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .filter(|other| other.id != repository_id)
+            .map(|other| other.path)
+            .collect();
+        Ok((record, others))
+    })
+    .await?;
+    let repository = Repository::from(record);
+    if repository.missing || repository.archived_at.is_some() {
+        return Ok(RepositorySessions::empty(repository_id));
+    }
+    let shape = blocking(move || {
+        sessions::read_shape(repository_id, &PathBuf::from(&repository.path), &others)
+    })
+    .await?;
+    with_store(app, move |store| {
+        sessions::for_repository(store, &shape, &sessions::home(), detailed)
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+/// How many sessions each task and location of a repository has. Quick enough for every
+/// refresh of the task list.
+#[tauri::command]
+async fn session_counts(
+    app: tauri::AppHandle,
+    repository_id: i64,
+) -> Result<RepositorySessions, String> {
+    repository_sessions(app, repository_id, false).await
+}
+
+/// A repository's sessions, each with its title, times and resume command, by task and
+/// location.
+#[tauri::command]
+async fn session_list(
+    app: tauri::AppHandle,
+    repository_id: i64,
+) -> Result<RepositorySessions, String> {
+    repository_sessions(app, repository_id, true).await
+}
+
+/// Assigns a session to a task by hand; it then appears there and nowhere else.
+#[tauri::command]
+async fn session_bind(
+    app: tauri::AppHandle,
+    session: i64,
+    repository_id: i64,
+    branch: String,
+) -> Result<(), String> {
+    with_store(app, move |store| {
+        sessions::bind(store, session, repository_id, &branch).map_err(|error| error.to_string())
+    })
+    .await
+}
+
+/// Lets a session be placed by its directories and branches again.
+#[tauri::command]
+async fn session_unbind(app: tauri::AppHandle, session: i64) -> Result<(), String> {
+    with_store(app, move |store| {
+        sessions::unbind(store, session).map_err(|error| error.to_string())
+    })
+    .await
+}
+
+fn describe_roots(store: &Store) -> Result<SessionRoots, String> {
+    let variable = |name: &str| std::env::var(name).ok();
+    let (roots, custom) =
+        sessions::roots(store, &sessions::home(), &variable).map_err(|error| error.to_string())?;
+    Ok(sessions::describe(roots, custom))
+}
+
+/// The folders scanned for session records, and whether they exist.
+#[tauri::command]
+async fn session_roots(app: tauri::AppHandle) -> Result<SessionRoots, String> {
+    with_store(app, |store| describe_roots(store)).await
+}
+
+/// Chooses the folders scanned for session records; `None` goes back to the defaults. Takes
+/// effect at the next scan.
+#[tauri::command]
+async fn session_roots_set(
+    app: tauri::AppHandle,
+    roots: Option<Vec<SessionRoot>>,
+) -> Result<SessionRoots, String> {
+    with_store(app, move |store| {
+        sessions::set_roots(store, roots).map_err(|error| error.to_string())?;
+        describe_roots(store)
+    })
+    .await
+}
+
 /// Starts the app.
 ///
 /// # Panics
@@ -479,12 +625,28 @@ pub fn run() {
             tool_path_set,
             watch_subscribe,
             watch_status,
+            session_scan,
+            session_scan_status,
+            session_scan_subscribe,
+            session_counts,
+            session_list,
+            session_bind,
+            session_unbind,
+            session_roots,
+            session_roots_set,
             clipboard_write,
             selftest::selftest_config,
             selftest::selftest_report,
             selftest::selftest_log,
             selftest::selftest_wait,
         ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(true) = event
+                && let Some(state) = window.try_state::<AppState>()
+            {
+                state.sessions.focused();
+            }
+        })
         .setup(|app| {
             let throwaway = selftest::data_dir();
             let remembers_environment =
@@ -493,12 +655,31 @@ pub fn run() {
                 Some(dir) => dir,
                 None => app.path().app_data_dir()?,
             };
+            let data_dir = store::data_dir(default_dir);
+            // A self-test scans only when it asks, after pointing the roots at its own
+            // synthetic folders: the default roots are a real person's records.
+            let schedule = if selftest::active() {
+                Schedule::manual()
+            } else {
+                Schedule {
+                    first_after: Some(SESSION_SCAN_AFTER_START),
+                    every: Some(SESSION_SCAN_EVERY),
+                    on_focus: Some(SESSION_SCAN_ON_FOCUS),
+                }
+            };
+            let sessions = SessionIndexer::start(
+                data_dir.clone(),
+                sessions::home(),
+                schedule,
+                ScanLimits::default(),
+            )?;
             app.manage(AppState {
-                data_dir: store::data_dir(default_dir),
+                data_dir,
                 store: OnceLock::new(),
                 remembers_environment,
                 watcher: Mutex::new(None),
                 subscriber: Arc::new(Mutex::new(Subscriber::default())),
+                sessions,
             });
             // Before anything can run git: git calls wait for the environment from here on.
             tools::begin_resolution();

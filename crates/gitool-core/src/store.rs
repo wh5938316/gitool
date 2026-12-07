@@ -83,6 +83,72 @@ const MIGRATIONS: &[&str] = &[
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
     ) WITHOUT ROWID;",
+    // 4: the agent session index (see `sessions`). Only links: which session ran in which
+    // directory on which branch and when, and its title. Which repository and task a
+    // session belongs to is worked out when asked, against the live worktree list; only a
+    // binding made by hand is stored. Nothing here is deleted when the agents' own files
+    // are cleaned up: that is what the index is for.
+    "CREATE TABLE sessions (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('claude', 'codex')),
+        session_id TEXT NOT NULL,
+        config_root TEXT,
+        entrypoint TEXT,
+        resume_cwd TEXT,
+        started_at INTEGER,
+        last_active_at INTEGER,
+        custom_title TEXT,
+        ai_title TEXT,
+        summary TEXT,
+        child INTEGER NOT NULL DEFAULT 0,
+        thread_source TEXT,
+        parent_id TEXT,
+        archived INTEGER NOT NULL DEFAULT 0,
+        desktop_uuid TEXT,
+        desktop_title TEXT,
+        desktop_cwd TEXT,
+        desktop_archived INTEGER NOT NULL DEFAULT 0,
+        desktop_deleted_at INTEGER,
+        first_seen_at INTEGER NOT NULL,
+        UNIQUE (kind, session_id)
+    );
+    CREATE INDEX sessions_by_desktop_uuid ON sessions (desktop_uuid);
+    CREATE TABLE session_places (
+        cwd TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        session INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        origin TEXT NOT NULL CHECK (origin IN ('record', 'index')),
+        first_at INTEGER,
+        last_at INTEGER,
+        PRIMARY KEY (cwd, branch, session, origin)
+    ) WITHOUT ROWID;
+    CREATE INDEX session_places_by_session ON session_places (session, origin);
+    CREATE TABLE session_files (
+        path TEXT PRIMARY KEY,
+        root TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        mtime_ms INTEGER NOT NULL,
+        offset INTEGER NOT NULL,
+        head INTEGER NOT NULL,
+        session INTEGER REFERENCES sessions(id) ON DELETE SET NULL,
+        state TEXT NOT NULL,
+        missing_since INTEGER
+    ) WITHOUT ROWID;
+    CREATE INDEX session_files_by_session ON session_files (session);
+    CREATE INDEX session_files_by_root ON session_files (root);
+    CREATE TABLE codex_thread_names (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        updated_at INTEGER
+    ) WITHOUT ROWID;
+    CREATE TABLE session_bindings (
+        session INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+        branch TEXT NOT NULL,
+        bound_at INTEGER NOT NULL
+    );
+    CREATE INDEX session_bindings_by_repository ON session_bindings (repository_id);",
 ];
 
 /// Where a person thinks a task stands. Git cannot know this, so it is stored.
@@ -171,7 +237,7 @@ pub struct Store {
     connection: Connection,
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| {
@@ -217,6 +283,15 @@ impl Store {
         connection.pragma_update(None, "foreign_keys", true)?;
         migrate(&mut connection, path, migrations)?;
         Ok(Self { connection })
+    }
+
+    /// For the modules that keep tables of their own here (`sessions`).
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
+    pub(crate) fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.connection
     }
 
     /// The schema version the database is at.
@@ -810,6 +885,87 @@ mod tests {
             store.manual_tool_paths().unwrap().git.as_deref(),
             Some("/opt/git/bin/git")
         );
+    }
+
+    /// A version 3 database, as the release with settings left it: WAL, an archived
+    /// repository and one in the list, notes, a manual git path and a remembered PATH.
+    fn version_three_database(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut connection = Connection::open(dir.join(DATABASE_FILE)).unwrap();
+        connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .unwrap();
+        migrate(&mut connection, "test", &MIGRATIONS[..3]).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO repositories (path, name, added_at, position, archived_at)
+                 VALUES ('/r/kept', 'kept', 1700000000000, 0, NULL),
+                        ('/r/shelved', 'shelved', 1700000000001, 1, 1700000005000);
+                 INSERT INTO task_notes (repository_id, branch, description, status, updated_at)
+                 VALUES (1, 'feat/a', 'before sessions', 'inReview', 3),
+                        (2, 'feat/b', 'archived', NULL, 4);
+                 INSERT INTO settings (key, value)
+                 VALUES ('tools.git.path', '/opt/git/bin/git'),
+                        ('environment.shell', '/bin/zsh'),
+                        ('environment.variable.PATH', '/usr/bin:/bin');",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn upgrading_a_version_three_database_keeps_its_rows_and_adds_the_session_index() {
+        let scratch = scratch();
+        let dir = scratch.path.join("data");
+        version_three_database(&dir);
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.schema_version().unwrap(), MIGRATIONS.len() as i64);
+        assert_eq!(MIGRATIONS.len(), 4);
+        let records = store.repositories().unwrap();
+        assert_eq!(
+            records
+                .iter()
+                .map(|r| (r.path.as_str(), r.archived_at))
+                .collect::<Vec<_>>(),
+            vec![("/r/kept", None), ("/r/shelved", Some(1_700_000_005_000))]
+        );
+        assert_eq!(
+            store.task_notes(1).unwrap()[0].status,
+            Some(TaskStatus::InReview)
+        );
+        assert_eq!(store.task_notes(2).unwrap()[0].description, "archived");
+        assert_eq!(
+            store.manual_tool_paths().unwrap().git.as_deref(),
+            Some("/opt/git/bin/git")
+        );
+        assert!(store.remembered_environment().unwrap().is_some());
+
+        // The new tables work next to the old rows: a session bound to a task of the
+        // archived repository goes when that repository is deleted for good, the session
+        // itself stays.
+        store
+            .connection
+            .execute_batch(
+                "INSERT INTO sessions (kind, session_id, first_seen_at) VALUES ('claude', 's1', 1);
+                 INSERT INTO session_places (cwd, branch, session, origin, first_at, last_at)
+                 VALUES ('/r/shelved', 'feat/b', 1, 'record', 1, 2);
+                 INSERT INTO session_bindings (session, repository_id, branch, bound_at)
+                 VALUES (1, 2, 'feat/b', 5);",
+            )
+            .unwrap();
+        store.delete_repository(2).unwrap();
+        let count = |sql: &str| -> i64 {
+            store
+                .connection
+                .query_row(sql, [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(count("SELECT COUNT(*) FROM session_bindings"), 0);
+        assert_eq!(count("SELECT COUNT(*) FROM sessions"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM session_places"), 1);
+        drop(store);
+        // Reopening changes nothing.
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.repositories().unwrap().len(), 1);
     }
 
     #[test]

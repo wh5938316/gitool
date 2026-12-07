@@ -10,6 +10,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# Finding line ends in multi-gigabyte session transcripts (see src/sessions/scan.rs). Already
+# in the build through serde_json.
+memchr = "2.8.3"
 # File watching for automatic refresh (see src/watch.rs). On macOS it uses FSEvents, which
 # watches a whole tree with one stream instead of a descriptor per file.
 notify = "9.0.0"
@@ -23,9 +26,16 @@ process-wrap = { version = "11.0.0", default-features = false, features = [
 # Bundled SQLite: the app does not depend on whatever libsqlite3 the system has.
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
+# Agent session records (JSONL) and the scan-root setting.
+serde_json = "1.0.154"
 thiserror = "2.0.21"
 ts-rs = "12.0.1"
+# Reading the head of Codex rollouts kept as `.jsonl.zst` (see src/sessions/scan.rs): only
+# the first line is decoded, never the whole file. libzstd's streaming decoder hands out
+# bytes block by block; the pure-Rust ruzstd holds everything back until a whole window
+# (often more than the file) is decoded, so it cannot stop early. Legacy formats and the
+# dictionary builder are not needed.
+zstd = { version = "0.14.5", default-features = false }
 
 [dev-dependencies]
-serde_json = "1.0.154"
 tempfile = "3.27.0"

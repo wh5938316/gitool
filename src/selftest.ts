@@ -3,6 +3,7 @@ import type { AnyRouter } from "@tanstack/react-router"
 
 import { parseDiffBenchArgs } from "@/bench/diff-bench"
 import { diffRouteProbe, probeDiffRoute } from "@/bench/diff-view-check"
+import { type SessionsArgs, runSessionsCheck } from "@/bench/sessions-check"
 import { type TasksArgs, runTasksCheck } from "@/bench/tasks-check"
 import { type ToolsArgs, runToolsCheck } from "@/bench/tools-check"
 import { type WatchArgs, runWatchCheck } from "@/bench/watch-check"
@@ -102,6 +103,14 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const args = asRecord(config.args) as WatchArgs
       await backend.selftestReport(await runWatchCheck(router, queryClient, args))
+    } else if (config.mode === "sessions") {
+      // The session index against synthetic agent folders (bench/sessions-selftest.mjs);
+      // backend calls only, so it also runs while the window is not drawn.
+      const args = asRecord(config.args)
+      const phase = args["phase"] === "second" ? "second" : "first"
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
+      const manifest = { ...args, phase } as SessionsArgs
+      await backend.selftestReport(await runSessionsCheck(manifest))
     } else {
       await backend.selftestReport({
         check: config.mode,
