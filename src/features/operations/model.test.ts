@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  type StepOutput,
+  LINES_KEPT,
+  addEvent,
+  isOpen,
+  lastLine,
+  menuLabel,
+  operationFor,
+  outputText,
+  pushPull,
+} from "@/features/operations/model"
+import type { PullRequest } from "@/lib/bindings/PullRequest"
+import type { RunEvent } from "@/lib/bindings/RunEvent"
+
+const out = (index: number, text: string, transient = false): RunEvent => ({
+  kind: "output",
+  index,
+  line: { stream: "stderr", text, transient },
+})
+
+const run = (events: Array<RunEvent>) =>
+  events.reduce<Array<StepOutput>>((steps, event) => addEvent(steps, event), [])
+
+describe("operations", () => {
+  it("builds the operations of a task's menu", () => {
+    expect(operationFor("push", "feat/x")).toEqual({ kind: "push", branch: "feat/x" })
+    expect(operationFor("openPullRequest", "feat/x")).toEqual({
+      kind: "openPullRequest",
+      branch: "feat/x",
+      form: null,
+    })
+  })
+
+  it("names the branch a merge goes into, never the base", () => {
+    expect(menuLabel("merge", "main")).toBe("Merge into main…")
+    expect(menuLabel("merge", undefined)).toBe("Merge…")
+    expect(menuLabel("pull", "main")).toBe("Pull")
+    expect(menuLabel("openPullRequest", "main")).toBe("Open pull request…")
+  })
+
+  it("shows how far a branch is from its upstream only once it was pushed, and only when apart", () => {
+    const upstream = { name: "origin/x", ahead: 2, behind: 1, gone: false, ownName: true }
+    expect(pushPull(upstream)).toEqual({ ahead: 2, behind: 1 })
+    expect(pushPull({ ...upstream, ahead: 0, behind: 0 })).toBeNull()
+    expect(pushPull({ ...upstream, gone: true })).toBeNull()
+    expect(pushPull(null)).toBeNull()
+    // Following origin/main until its first push: its distance is the base's, not a push.
+    expect(pushPull({ ...upstream, name: "origin/main", ownName: false })).toBeNull()
+  })
+
+  it("collects a run's output by command, progress lines redrawn in place", () => {
+    const steps = run([
+      { kind: "started", index: 0, display: "git fetch origin" },
+      out(0, "Receiving objects:  10%", true),
+      out(0, "Receiving objects:  90%", true),
+      out(0, "Receiving objects: 100%, done."),
+      out(0, "From ../origin"),
+      { kind: "ended", index: 0, code: 0 },
+      { kind: "skipped", index: 1, reason: "nothing new" },
+    ])
+    // The line that ends the progress takes its place, as in a terminal.
+    expect(steps[0]?.lines.map((line) => line.text)).toEqual([
+      "Receiving objects: 100%, done.",
+      "From ../origin",
+    ])
+    expect(steps[0]?.code).toBe(0)
+    expect(steps[1]?.skipped).toBe("nothing new")
+    expect(lastLine(steps)).toBe("From ../origin")
+    expect(outputText(steps)).toContain("$ git fetch origin\nReceiving objects: 100%, done.")
+  })
+
+  it("keeps the last lines of a long output", () => {
+    const events: Array<RunEvent> = [{ kind: "started", index: 0, display: "git fetch" }]
+    for (let line = 0; line < LINES_KEPT + 10; line += 1) events.push(out(0, `line ${line}`))
+    const steps = run(events)
+    expect(steps[0]?.lines).toHaveLength(LINES_KEPT)
+    expect(steps[0]?.lines.at(-1)?.text).toBe(`line ${LINES_KEPT + 9}`)
+  })
+
+  it("tells an open pull request from the others", () => {
+    const pull: PullRequest = {
+      number: 1,
+      state: "open",
+      title: "x",
+      head: "x",
+      headCommit: "a",
+      base: "main",
+      url: "https://github.com/o/r/pull/1",
+      crossRepository: false,
+      updatedAt: "",
+    }
+    expect(isOpen(pull)).toBe(true)
+    expect(isOpen({ ...pull, state: "draft" })).toBe(true)
+    expect(isOpen({ ...pull, state: "merged" })).toBe(false)
+    expect(isOpen(null)).toBe(false)
+  })
+})

@@ -1,0 +1,814 @@
+//! Running an operation: check that the repository is what the preview saw, run the plan's
+//! steps, and say how it ended.
+
+use std::path::Path;
+
+use super::plan::{fast_forward_step, folder_name};
+use super::{
+    BranchState, Cancel, Context, CreatedPullRequest, FolderState, Operation, Outcome, Program,
+    RunEvent, RunResult, Running, SignIn, Snapshot, Step, StepResult, inspect, plan, prompt_free,
+    shell_quote,
+};
+use crate::git;
+use crate::github::{self, PullRequest};
+use crate::guard;
+use crate::process::{self, Ended, Finished, Invocation};
+
+pub(super) fn run(
+    context: &Context,
+    repository: &Path,
+    operation: &Operation,
+    expected: &Snapshot,
+    pull_requests: Option<&[PullRequest]>,
+    cancel: &Cancel,
+    on_event: &mut dyn FnMut(RunEvent),
+) -> RunResult {
+    let mut runner = Runner {
+        context,
+        cancel,
+        on_event,
+        result: RunResult {
+            operation: operation.clone(),
+            outcome: Outcome::Done,
+            message: String::new(),
+            details: String::new(),
+            steps: Vec::new(),
+            pull_request: None,
+            sign_in: None,
+        },
+    };
+    // The main checkout, whichever checkout was named: one repository is one claim, and the
+    // offline guard looks at the repository itself.
+    let main = match git::output_in(
+        context.environment(),
+        repository,
+        &["worktree", "list", "--porcelain", "-z"],
+    )
+    .and_then(|raw| crate::worktree::parse_worktree_list(&raw))
+    {
+        Ok(list) => list
+            .first()
+            .map_or_else(|| repository.to_path_buf(), |main| main.path.clone().into()),
+        Err(error) => return runner.refuse(vec![error.to_string()], true),
+    };
+    for path in [repository, main.as_path()] {
+        if let Err(reason) = guard::check_repository(path) {
+            return runner.refuse(vec![reason], false);
+        }
+    }
+    let Some(_running) = Running::claim(&main) else {
+        return runner.refuse(
+            vec!["another operation is running in this repository; wait for it to end".to_owned()],
+            false,
+        );
+    };
+    let fresh = match inspect(context, repository, operation, pull_requests) {
+        Ok(fresh) => fresh,
+        Err(error) => return runner.refuse(vec![error.to_string()], true),
+    };
+    if &fresh != expected {
+        return runner.refuse(differences(expected, &fresh), true);
+    }
+    let preview = plan(operation, fresh);
+    if !preview.blockers.is_empty() {
+        return runner.refuse(preview.blockers, false);
+    }
+    let snapshot = &preview.expected;
+    match operation {
+        Operation::Fetch => runner.fetch(&preview.steps),
+        Operation::Pull { .. } => runner.pull(repository, snapshot, &preview.steps),
+        Operation::Push { .. } => runner.push(snapshot, &preview.steps),
+        Operation::Merge { .. } => runner.merge(snapshot, &preview.steps),
+        Operation::OpenPullRequest { form, .. } => {
+            let body = form
+                .as_ref()
+                .or(preview.form.as_ref())
+                .map(|form| form.body.clone())
+                .unwrap_or_default();
+            runner.pull_request(&preview.steps, body);
+        }
+    }
+    runner.result
+}
+
+struct Runner<'a> {
+    context: &'a Context,
+    cancel: &'a Cancel,
+    on_event: &'a mut dyn FnMut(RunEvent),
+    result: RunResult,
+}
+
+/// How a step went, for deciding what comes next.
+enum StepEnd {
+    Succeeded(Finished),
+    /// It ran and failed, timed out or could not be started; the result is already set.
+    Stopped(Option<Finished>),
+}
+
+fn index(step: usize) -> u32 {
+    u32::try_from(step).unwrap_or(u32::MAX)
+}
+
+impl Runner<'_> {
+    fn refuse(mut self, reasons: Vec<String>, changed: bool) -> RunResult {
+        self.result.message = if changed {
+            "The repository changed since the preview; nothing was run. Look at the preview again."
+                .to_owned()
+        } else {
+            format!("Nothing was run: {}.", reasons.join("; "))
+        };
+        self.result.outcome = Outcome::Refused { reasons, changed };
+        self.result
+    }
+
+    fn done(&mut self, message: String, details: String) {
+        self.result.outcome = Outcome::Done;
+        self.result.message = message;
+        self.result.details = details;
+    }
+
+    fn failed(&mut self, message: String, details: String, restored: Option<bool>) {
+        self.result.outcome = Outcome::Failed { restored };
+        self.result.message = message;
+        self.result.details = details;
+    }
+
+    fn skip(&mut self, at: usize, step: &Step, reason: &str) {
+        (self.on_event)(RunEvent::Skipped {
+            index: index(at),
+            reason: reason.to_owned(),
+        });
+        self.result.steps.push(StepResult {
+            display: step.display.clone(),
+            folder: step.folder.clone(),
+            code: None,
+            skipped: true,
+            timed_out: false,
+            cancelled: false,
+        });
+    }
+
+    /// Runs one step, streaming its output. A step that does not succeed sets the result
+    /// (failed or cancelled, with the program's words) before this returns.
+    fn step(&mut self, at: usize, step: &Step, input: Option<Vec<u8>>) -> StepEnd {
+        (self.on_event)(RunEvent::Started {
+            index: index(at),
+            display: step.display.clone(),
+        });
+        let folder = Path::new(&step.folder);
+        let command = match step.program {
+            Program::Git => git::step_command(self.context.environment(), folder)
+                .map(|mut command| {
+                    prompt_free(&mut command);
+                    command.args(&step.args);
+                    command
+                })
+                .map_err(|error| error.to_string()),
+            Program::Gh => github::gh_command(self.context, folder).map(|mut command| {
+                command.args(&step.args);
+                command
+            }),
+        };
+        let limit = if step.network {
+            self.context.limits.network
+        } else {
+            self.context.limits.local
+        };
+        let finished = command.and_then(|command| {
+            let on_event = &mut *self.on_event;
+            process::run(
+                Invocation {
+                    command,
+                    input,
+                    timeout: limit,
+                    cancel: step.network.then_some(self.cancel),
+                },
+                &mut |line| {
+                    on_event(RunEvent::Output {
+                        index: index(at),
+                        line,
+                    });
+                },
+            )
+            .map_err(|error| format!("could not start {}: {error}", step.display))
+        });
+        let finished = match finished {
+            Ok(finished) => finished,
+            Err(reason) => {
+                (self.on_event)(RunEvent::Ended {
+                    index: index(at),
+                    code: None,
+                });
+                self.result.steps.push(StepResult {
+                    display: step.display.clone(),
+                    folder: step.folder.clone(),
+                    code: None,
+                    skipped: false,
+                    timed_out: false,
+                    cancelled: false,
+                });
+                self.failed(
+                    format!("{} could not run.", command_name(step)),
+                    reason,
+                    None,
+                );
+                return StepEnd::Stopped(None);
+            }
+        };
+        (self.on_event)(RunEvent::Ended {
+            index: index(at),
+            code: finished.code(),
+        });
+        self.result.steps.push(StepResult {
+            display: step.display.clone(),
+            folder: step.folder.clone(),
+            code: finished.code(),
+            skipped: false,
+            timed_out: finished.ended == Ended::TimedOut,
+            cancelled: finished.ended == Ended::Cancelled,
+        });
+        if finished.succeeded() {
+            return StepEnd::Succeeded(finished);
+        }
+        let words = finished.words();
+        match finished.ended {
+            Ended::Cancelled => {
+                self.result.outcome = Outcome::Cancelled;
+                self.result.message = format!("{} stopped at your request.", command_name(step));
+                self.result.details = words;
+            }
+            Ended::TimedOut => self.failed(
+                format!(
+                    "{} did not finish within {} s and was stopped.",
+                    command_name(step),
+                    limit.as_secs()
+                ),
+                words,
+                None,
+            ),
+            Ended::Exited(_)
+                if step.network && step.program == Program::Git && needs_sign_in(&words) =>
+            {
+                self.failed(
+                    "git could not sign in to the remote. It asks for a password, a passphrase or whether to trust a new host only at a terminal, and there is none here. Run the command below once in a terminal, then try again.".to_owned(),
+                    words,
+                    None,
+                );
+                self.result.sign_in = Some(sign_in(&step.display, &step.folder));
+            }
+            Ended::Exited(_) => self.failed(format!("{} failed.", command_name(step)), words, None),
+        }
+        StepEnd::Stopped(Some(finished))
+    }
+
+    fn fetch(&mut self, steps: &[Step]) {
+        let Some(step) = steps.first() else { return };
+        if let StepEnd::Succeeded(finished) = self.step(0, step, None) {
+            self.done("Fetched every remote.".to_owned(), finished.words());
+        }
+    }
+
+    fn is_ancestor(&self, repository: &Path, ancestor: &str, descendant: &str) -> Option<bool> {
+        let (Ok(ancestor), Ok(descendant)) = (
+            git::checked_revision(ancestor),
+            git::checked_revision(descendant),
+        ) else {
+            return None;
+        };
+        let output = git::status_in(
+            self.context.environment(),
+            repository,
+            &["merge-base", "--is-ancestor", ancestor, descendant],
+        )
+        .ok()?;
+        match output.status.code() {
+            Some(0) => Some(true),
+            Some(1) => Some(false),
+            _ => None,
+        }
+    }
+
+    fn pull(&mut self, repository: &Path, snapshot: &Snapshot, steps: &[Step]) {
+        let Some(branch) = &snapshot.branch else {
+            return;
+        };
+        let Some(upstream) = &branch.upstream else {
+            return;
+        };
+        let name = &branch.name;
+        let mut at = 0;
+        if upstream.remote != "." {
+            let Some(fetch) = steps.first() else { return };
+            if let StepEnd::Stopped(_) = self.step(0, fetch, None) {
+                return;
+            }
+            at = 1;
+        }
+        let Some(fast_forward) = steps.get(at) else {
+            return;
+        };
+        // What the fetch brought decides whether there is anything to do.
+        let reader = Reader::new(self.context, repository);
+        let now_tip = reader.tip(&format!("refs/heads/{name}"));
+        let upstream_tip = reader.tip(&upstream.tracking_ref);
+        if now_tip.as_deref() != Some(branch.tip.as_str()) {
+            self.skip(at, fast_forward, "the branch moved while fetching");
+            self.result.outcome = Outcome::Refused {
+                reasons: vec![format!("{name} moved while fetching")],
+                changed: true,
+            };
+            self.result.message =
+                format!("{name} moved while its upstream was fetched; nothing else was done.");
+            return;
+        }
+        let Some(upstream_tip) = upstream_tip else {
+            self.skip(at, fast_forward, "the upstream is gone");
+            self.failed(
+                format!(
+                    "{} is gone after the fetch; nothing was pulled.",
+                    upstream.name
+                ),
+                String::new(),
+                None,
+            );
+            return;
+        };
+        if upstream_tip == branch.tip {
+            self.skip(at, fast_forward, "already up to date");
+            self.done(
+                format!("{name} is already up to date with {}.", upstream.name),
+                String::new(),
+            );
+            return;
+        }
+        match (
+            self.is_ancestor(repository, &branch.tip, &upstream_tip),
+            self.is_ancestor(repository, &upstream_tip, &branch.tip),
+        ) {
+            (Some(true), _) => {}
+            (_, Some(true)) => {
+                self.skip(at, fast_forward, "the branch is ahead");
+                self.done(
+                    format!(
+                        "Nothing to pull: {name} has everything {} has, and more.",
+                        upstream.name
+                    ),
+                    String::new(),
+                );
+                return;
+            }
+            _ => {
+                self.skip(at, fast_forward, "diverged");
+                self.result.outcome = Outcome::Refused {
+                    reasons: vec![format!(
+                        "{name} and {} have diverged: each has commits the other does not",
+                        upstream.name
+                    )],
+                    changed: false,
+                };
+                self.result.message = format!(
+                    "{name} and {} have diverged, so there is no fast-forward; nothing was merged or rebased. {} now shows what the remote has.",
+                    upstream.name, upstream.name
+                );
+                return;
+            }
+        }
+        // The planned step, for the tip the run checked.
+        let step = fast_forward_step(snapshot, branch, &upstream.tracking_ref);
+        debug_assert_eq!(&step, fast_forward);
+        if let StepEnd::Succeeded(finished) = self.step(at, fast_forward, None) {
+            let place = branch.folder.as_ref().map_or_else(String::new, |folder| {
+                format!(" in {}", folder_name(&folder.path))
+            });
+            self.done(
+                format!("{name} moved forward to {}{place}.", upstream.name),
+                finished.words(),
+            );
+        } else if branch.folder.is_some() {
+            self.result.message.push_str(
+                " git stops before changing anything when a fast-forward would overwrite uncommitted changes.",
+            );
+        }
+    }
+
+    fn push(&mut self, snapshot: &Snapshot, steps: &[Step]) {
+        let (Some(branch), Some(target)) = (&snapshot.branch, &snapshot.push) else {
+            return;
+        };
+        let Some(step) = steps.first() else { return };
+        let remote = target.remote.as_deref().unwrap_or_default();
+        let shown = format!(
+            "{remote}/{}",
+            target
+                .remote_ref
+                .strip_prefix("refs/heads/")
+                .unwrap_or(&target.remote_ref)
+        );
+        match self.step(0, step, None) {
+            StepEnd::Succeeded(finished) => {
+                let upstream = if target.set_upstream {
+                    format!("; {shown} is now its upstream")
+                } else {
+                    String::new()
+                };
+                self.done(
+                    format!("Pushed {} to {shown}{upstream}.", branch.name),
+                    finished.words(),
+                );
+            }
+            StepEnd::Stopped(Some(finished)) if finished.code().is_some() => {
+                if let Some(reason) = push_rejection(&finished, &branch.name, &shown) {
+                    self.result.message = reason;
+                }
+            }
+            StepEnd::Stopped(_) => {}
+        }
+    }
+
+    fn merge(&mut self, snapshot: &Snapshot, steps: &[Step]) {
+        let (Some(branch), Some(receiving)) = (&snapshot.branch, &snapshot.receiving) else {
+            return;
+        };
+        let Some(folder) = &receiving.folder else {
+            return;
+        };
+        let Some(step) = steps.first() else { return };
+        let shown = folder_name(&folder.path);
+        let finished = match self.step(0, step, None) {
+            StepEnd::Succeeded(finished) => {
+                self.done(
+                    format!("Merged {} into {} in {shown}.", branch.name, receiving.name),
+                    finished.words(),
+                );
+                return;
+            }
+            StepEnd::Stopped(finished) => finished,
+        };
+        let words = self.result.details.clone();
+        let reader = Reader::new(self.context, Path::new(&folder.path));
+        // Stopped after the merge commit was made (a post-merge hook past the time limit):
+        // the merge is done, and undoing it is not this run's business.
+        let now_tip = reader.tip(&format!("refs/heads/{}", receiving.name));
+        if now_tip.as_deref() != Some(receiving.tip.as_str())
+            && let Some(now_tip) = &now_tip
+            && reader.parents(now_tip).as_deref()
+                == Some(&[receiving.tip.clone(), branch.tip.clone()][..])
+        {
+            self.done(
+                format!(
+                    "Merged {} into {} in {shown}, but git was stopped afterwards (a hook ran past the time limit).",
+                    branch.name, receiving.name
+                ),
+                words,
+            );
+            return;
+        }
+        let restored = self.restore_merge(folder, receiving);
+        let stopped = finished
+            .as_ref()
+            .is_some_and(|finished| finished.ended == Ended::TimedOut);
+        let what = if stopped {
+            "The merge did not finish in time and was stopped"
+        } else {
+            "The merge failed"
+        };
+        let message = match &restored {
+            Ok(()) => format!("{what}; {shown} was put back exactly as it was."),
+            Err(left) => format!("{what}, and {shown} could not be put back: {left}."),
+        };
+        self.failed(message, words, Some(restored.is_ok()));
+    }
+
+    /// After a failed merge: aborts it if git left one under way, then checks that the folder
+    /// is as the run found it (the receiving branch checked out at its old tip, no merge under
+    /// way, no change to any tracked file). Says what is left when it is not.
+    fn restore_merge(
+        &mut self,
+        folder: &FolderState,
+        receiving: &BranchState,
+    ) -> Result<(), String> {
+        let path = Path::new(&folder.path);
+        let reader = Reader::new(self.context, path);
+        if reader.merge_in_progress() {
+            let abort = Step::new(
+                Program::Git,
+                &folder.path,
+                vec!["merge".into(), "--abort".into()],
+                false,
+            );
+            let at = self.result.steps.len();
+            let details = self.result.details.clone();
+            let message = self.result.message.clone();
+            let outcome = self.result.outcome.clone();
+            let ended = self.step(at, &abort, None);
+            // The abort's own result must not replace the merge's.
+            self.result.details = details;
+            self.result.message = message;
+            self.result.outcome = outcome;
+            if let StepEnd::Stopped(finished) = ended {
+                return Err(format!(
+                    "git merge --abort failed: {}",
+                    finished
+                        .map(|finished| finished.words())
+                        .unwrap_or_default()
+                ));
+            }
+        }
+        let mut left = Vec::new();
+        if reader.merge_in_progress() {
+            left.push("a merge is still under way".to_owned());
+        }
+        if reader.head_branch().as_deref() != Some(receiving.name.as_str()) {
+            left.push(format!("{} is no longer checked out there", receiving.name));
+        }
+        if reader
+            .tip(&format!("refs/heads/{}", receiving.name))
+            .as_deref()
+            != Some(receiving.tip.as_str())
+        {
+            left.push(format!("{} moved", receiving.name));
+        }
+        match reader.tracked_changes() {
+            Some(false) => {}
+            Some(true) => left.push("tracked files differ from before".to_owned()),
+            None => left.push("its status could not be read".to_owned()),
+        }
+        if left.is_empty() {
+            Ok(())
+        } else {
+            Err(left.join(", "))
+        }
+    }
+
+    fn pull_request(&mut self, steps: &[Step], body: String) {
+        let mut pushed = false;
+        for (at, step) in steps.iter().enumerate() {
+            let input = (step.program == Program::Gh).then(|| body.clone().into_bytes());
+            match self.step(at, step, input) {
+                StepEnd::Succeeded(finished) => {
+                    if step.program == Program::Git {
+                        pushed = true;
+                        continue;
+                    }
+                    let stdout = String::from_utf8_lossy(&finished.stdout);
+                    let created = created_pull_request(&stdout);
+                    let message = match &created {
+                        Some(created) => format!("Opened pull request #{}.", created.number),
+                        None => "gh says the pull request was opened.".to_owned(),
+                    };
+                    self.result.pull_request = created;
+                    self.done(message, finished.words());
+                }
+                StepEnd::Stopped(finished) => {
+                    if step.program == Program::Gh {
+                        let mut message = if finished.as_ref().and_then(Finished::code) == Some(4) {
+                            self.result.sign_in = Some(sign_in("gh auth login", &step.folder));
+                            "gh is not logged in to GitHub. Run the command below once in a terminal, then try again."
+                                .to_owned()
+                        } else {
+                            "gh could not open the pull request.".to_owned()
+                        };
+                        if pushed {
+                            message.push_str(" The branch was pushed.");
+                        }
+                        if !matches!(self.result.outcome, Outcome::Cancelled) {
+                            self.result.message = message;
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// A step's command in two or three words, for messages: `git push`, `gh pr create` (the
+/// whole line is in the commands and the output).
+fn command_name(step: &Step) -> String {
+    let program = match step.program {
+        Program::Git => "git",
+        Program::Gh => "gh",
+    };
+    let mut words = vec![program];
+    let mut args = step.args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "-c" {
+            args.next();
+        } else if !arg.starts_with('-') {
+            words.push(arg);
+            if step.program == Program::Git || words.len() == 3 {
+                break;
+            }
+        }
+    }
+    words.join(" ")
+}
+
+/// Whether git's words say it failed for want of a terminal to sign in at: a password or
+/// user name it could not ask for, an SSH key or host it could not confirm. Running the
+/// command once in a terminal answers these and lets a credential helper or the SSH agent
+/// remember the answer.
+fn needs_sign_in(words: &str) -> bool {
+    const SIGNS: [&str; 9] = [
+        "terminal prompts disabled",
+        "could not read username",
+        "could not read password",
+        "authentication failed",
+        "invalid username or password",
+        "permission denied (publickey",
+        "host key verification failed",
+        "agent refused operation",
+        "askpass",
+    ];
+    let words = words.to_lowercase();
+    SIGNS.iter().any(|sign| words.contains(sign))
+}
+
+fn sign_in(display: &str, folder: &str) -> SignIn {
+    SignIn {
+        display: display.to_owned(),
+        folder: folder.to_owned(),
+        command: format!("cd {} && {display}", shell_quote(folder)),
+    }
+}
+
+/// Why git refused a push, in plain words, from `--porcelain` output: a line starting with
+/// `!` whose summary names the reason.
+fn push_rejection(finished: &Finished, name: &str, shown: &str) -> Option<String> {
+    let stdout = String::from_utf8_lossy(&finished.stdout);
+    let line = stdout.lines().find(|line| line.starts_with('!'))?;
+    let summary = line.split('\t').nth(2).unwrap_or_default();
+    if summary.contains("fetch first") || summary.contains("non-fast-forward") {
+        return Some(format!(
+            "{shown} has commits {name} does not have (pushed since the last fetch), so the remote refused the push and nothing changed. Fetch, then pull {name} if it fast-forwards; gitool never forces a push."
+        ));
+    }
+    Some(format!(
+        "The remote refused the push of {name} to {shown}: {}.",
+        summary.trim()
+    ))
+}
+
+/// The pull request `gh pr create` printed: its URL on a line of its own, `/pull/<n>` at the
+/// end.
+fn created_pull_request(stdout: &str) -> Option<CreatedPullRequest> {
+    stdout.lines().rev().find_map(|line| {
+        let url = github::checked_url(line.trim()).ok()?;
+        let number = url.trim_end_matches('/').rsplit('/').next()?.parse().ok()?;
+        url.contains("/pull/").then(|| CreatedPullRequest {
+            number,
+            url: url.to_owned(),
+        })
+    })
+}
+
+/// What changed between the preview and the run, in plain words.
+fn differences(before: &Snapshot, now: &Snapshot) -> Vec<String> {
+    let mut said = Vec::new();
+    if before.repository != now.repository {
+        said.push("the repository is another one".to_owned());
+    }
+    if before.remotes != now.remotes {
+        said.push("the remotes changed".to_owned());
+    }
+    for (role, was, is) in [
+        ("", &before.branch, &now.branch),
+        ("receiving ", &before.receiving, &now.receiving),
+    ] {
+        match (was, is) {
+            (Some(was), Some(is)) => said.extend(branch_differences(role, was, is)),
+            (None, None) => {}
+            _ => said.push(format!("the {role}branch changed")),
+        }
+    }
+    if before.base != now.base {
+        said.push("the branch tasks are compared with changed".to_owned());
+    }
+    if before.merge != now.merge && said.is_empty() {
+        said.push("what the merge would do changed".to_owned());
+    }
+    if before.push != now.push && said.is_empty() {
+        said.push("where the push would go changed".to_owned());
+    }
+    if before.open_pull_request != now.open_pull_request {
+        said.push("the branch's pull request on GitHub changed".to_owned());
+    }
+    if said.is_empty() {
+        said.push("the repository changed since the preview".to_owned());
+    }
+    said
+}
+
+fn branch_differences(role: &str, was: &BranchState, is: &BranchState) -> Vec<String> {
+    let mut said = Vec::new();
+    let name = &was.name;
+    if was.tip != is.tip {
+        said.push(format!("{role}{name} moved"));
+    }
+    // How far apart the two are follows from the tips; only the upstream's own tip and
+    // where it points count here.
+    match (&was.upstream, &is.upstream) {
+        (Some(a), Some(b)) => {
+            if (&a.name, &a.remote, &a.merge_ref, &a.tracking_ref)
+                != (&b.name, &b.remote, &b.merge_ref, &b.tracking_ref)
+            {
+                said.push(format!("{name}'s upstream changed"));
+            } else if a.tip != b.tip {
+                said.push(format!("{} moved", a.name));
+            }
+        }
+        (None, None) => {}
+        _ => said.push(format!("{name}'s upstream changed")),
+    }
+    match (&was.folder, &is.folder) {
+        (Some(a), Some(b)) if a.path == b.path => {
+            let shown = folder_name(&a.path);
+            if a.in_progress != b.in_progress {
+                said.push(match &b.in_progress {
+                    Some(what) => format!("{what} started in {shown}"),
+                    None => format!("what was under way in {shown} ended"),
+                });
+            }
+            if a.tracked_changes != b.tracked_changes {
+                said.push(if b.tracked_changes {
+                    format!("{shown} now has uncommitted changes")
+                } else {
+                    format!("{shown} no longer has uncommitted changes")
+                });
+            }
+            if a.present != b.present {
+                said.push(format!("{shown} appeared or went missing"));
+            }
+        }
+        (None, None) => {}
+        (_, Some(b)) => said.push(format!(
+            "{name} is now checked out in {}",
+            folder_name(&b.path)
+        )),
+        (Some(_), None) => said.push(format!("{name} is no longer checked out")),
+    }
+    said
+}
+
+/// Small reads during a run, after a step changed something.
+struct Reader<'a> {
+    context: &'a Context,
+    folder: &'a Path,
+}
+
+impl<'a> Reader<'a> {
+    fn new(context: &'a Context, folder: &'a Path) -> Self {
+        Self { context, folder }
+    }
+
+    fn output(&self, args: &[&str]) -> Option<String> {
+        git::output_in(self.context.environment(), self.folder, args)
+            .ok()
+            .map(|raw| String::from_utf8_lossy(&raw).trim().to_owned())
+    }
+
+    fn tip(&self, reference: &str) -> Option<String> {
+        let text = self.output(&[
+            "for-each-ref",
+            "--format=%(refname)%09%(objectname)",
+            reference,
+        ])?;
+        text.lines().find_map(|line| {
+            let (name, tip) = line.split_once('\t')?;
+            (name == reference).then(|| tip.to_owned())
+        })
+    }
+
+    fn parents(&self, commit: &str) -> Option<Vec<String>> {
+        let text = self.output(&[
+            "rev-list",
+            "--parents",
+            "-n",
+            "1",
+            git::checked_revision(commit).ok()?,
+        ])?;
+        Some(text.split_whitespace().skip(1).map(str::to_owned).collect())
+    }
+
+    fn head_branch(&self) -> Option<String> {
+        self.output(&["symbolic-ref", "--quiet", "--short", "HEAD"])
+    }
+
+    fn merge_in_progress(&self) -> bool {
+        self.output(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "MERGE_HEAD",
+        ])
+        .is_some_and(|path| Path::new(&path).exists())
+    }
+
+    fn tracked_changes(&self) -> Option<bool> {
+        let text = self.output(&["status", "--porcelain=v2", "--untracked-files=no"])?;
+        Some(
+            text.lines()
+                .any(|line| !line.starts_with('#') && !line.is_empty()),
+        )
+    }
+}

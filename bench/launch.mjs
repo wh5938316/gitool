@@ -8,10 +8,135 @@
 // counts as its last line. A cue matched against a raw chunk could be missed, or seen with
 // the runner's own indent inside it.
 
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
+import { resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 
 /** Printed by the app (src-tauri/src/selftest.rs) before the report. */
 export const RESULT_MARKER = "GITOOL_SELFTEST_RESULT "
+
+/**
+ * Set to `1` only when the owner has said that one display is fine: a self-test window then
+ * comes to the front and takes the keyboard. Never set by a runner or an agent on its own.
+ */
+export const ONE_DISPLAY_ENV = "GITOOL_SELFTEST_ONE_DISPLAY_OK"
+
+/**
+ * The runner launched nothing because the displays were not as a launch needs them: neither
+ * a pass nor a failure. Distinct from usage (2), VOID (3) and the app's own void (4).
+ */
+export const NOT_LAUNCHED_EXIT = 5
+
+/**
+ * What `ioreg -r -k AppleClamshellState -d 1` says about the lid: "open", "closed", or
+ * undefined when it names no lid (not a MacBook) or prints something else.
+ */
+export function parseClamshell(text) {
+  const match = /"AppleClamshellState"\s*=\s*(Yes|No)\b/.exec(text)
+  if (match === null) return undefined
+  return match[1] === "No" ? "open" : "closed"
+}
+
+/**
+ * How many displays `system_profiler SPDisplaysDataType -json` lists as online, and whether
+ * any of them mirrors another (then they are one screen); undefined when the text is not
+ * that report. Only an explicit "online: yes" counts.
+ */
+export function parseDisplays(text) {
+  let report
+  try {
+    report = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  const gpus = report?.SPDisplaysDataType
+  if (!Array.isArray(gpus)) return undefined
+  let online = 0
+  let mirrored = false
+  for (const gpu of gpus)
+    for (const display of Array.isArray(gpu?.spdisplays_ndrvs) ? gpu.spdisplays_ndrvs : []) {
+      if (display?.spdisplays_online !== "spdisplays_yes") continue
+      online += 1
+      if (display.spdisplays_mirror === "spdisplays_on") mirrored = true
+    }
+  return { online, mirrored }
+}
+
+/** Runs one of macOS's own tools and returns what it printed. */
+function ask(program, args) {
+  return execFileSync(program, args, {
+    encoding: "utf8",
+    timeout: 15_000,
+    stdio: ["ignore", "pipe", "ignore"],
+  })
+}
+
+/**
+ * Asks macOS about the lid and the displays, by the tools' absolute paths. Never throws: a
+ * question that cannot be answered is reported as `problem`, which refuses the launch.
+ */
+export function probeDisplays() {
+  try {
+    const lid = parseClamshell(
+      ask("/usr/sbin/ioreg", ["-r", "-k", "AppleClamshellState", "-d", "1"])
+    )
+    const displays = parseDisplays(
+      ask("/usr/sbin/system_profiler", ["SPDisplaysDataType", "-json"])
+    )
+    if (displays === undefined) return { lid, problem: "system_profiler did not list the displays" }
+    return { lid, ...displays }
+  } catch (error) {
+    return { problem: `could not ask macOS about the displays: ${String(error?.message ?? error)}` }
+  }
+}
+
+/**
+ * Whether a self-test window may be launched, from what `probeDisplays` found and the
+ * environment: the lid open and at least two displays online (the window then goes onto the
+ * built-in display without taking the keyboard from whoever is at the other). With
+ * `ONE_DISPLAY_ENV=1` any one display will do, lid or not. Anything unknown refuses.
+ */
+export function displayVerdict(probe, env) {
+  if (probe === undefined || typeof probe.problem === "string")
+    return { launch: false, reason: probe?.problem ?? "nothing was found out about the displays" }
+  const online = Number.isInteger(probe.online) ? probe.online : 0
+  const screens = probe.mirrored === true ? Math.min(online, 1) : online
+  if (env?.[ONE_DISPLAY_ENV] === "1") {
+    if (screens >= 1) return { launch: true, reason: `${ONE_DISPLAY_ENV}=1, ${screens} online` }
+    return { launch: false, reason: "no display is online" }
+  }
+  const override = `; set ${ONE_DISPLAY_ENV}=1 only when the owner has said one display is fine`
+  if (probe.lid === "closed") return { launch: false, reason: `the lid is closed${override}` }
+  if (probe.lid !== "open")
+    return { launch: false, reason: `no lid was found, so its state is unknown${override}` }
+  if (screens < 2) {
+    const said =
+      probe.mirrored === true
+        ? "the displays mirror each other"
+        : `${screens} display${screens === 1 ? " is" : "s are"} online`
+    return { launch: false, reason: `${said}; a self-test needs two${override}` }
+  }
+  return { launch: true, reason: `lid open, ${screens} displays online` }
+}
+
+/**
+ * Checks the displays before a launch and, when a window must not be opened, ends the runner
+ * at once with `NOT_LAUNCHED_EXIT` after saying `<name>: NOT LAUNCHED (<why>)`. The runner's
+ * own `exit` handlers still run (a sample put back, a child killed). Returns the verdict
+ * when the launch may go ahead. `probe`, `env`, `exit` and `log` are for tests.
+ */
+export function gateLaunch({
+  name,
+  probe = probeDisplays,
+  env = process.env,
+  exit = process.exit,
+  log = console.log,
+}) {
+  const verdict = displayVerdict(probe(), env)
+  if (verdict.launch) return verdict
+  log(`${name}: NOT LAUNCHED (${verdict.reason})`)
+  return exit(NOT_LAUNCHED_EXIT)
+}
 
 /** The runner's own beat while a launch runs. */
 const BEAT_MS = 1000
@@ -65,6 +190,8 @@ export function findReport(lines) {
  * - `onLine(line)`: every line of the app's stderr, as it arrives.
  * - `onSpawn(child)`: the child, as soon as it exists (to kill it when the runner stops).
  * - `echo`: stderr is copied to the runner's own stderr, each line indented by `indent`.
+ * - `gate`: options for `gateLaunch` (tests inject the probe and the exit). Every launch is
+ *   gated: with the lid closed or fewer than two displays the runner ends here, unlaunched.
  *
  * The resolved report gets `error` when there was none: no report in time, or none at all.
  * When the machine slept during the launch (`frozen`, the runner's own beats stopped), a run
@@ -81,8 +208,10 @@ export function launchApp({
   onSpawn,
   echo = true,
   indent = "    ",
+  gate = {},
 }) {
   return new Promise((done) => {
+    gateLaunch({ name: `${check ?? "launch"} self-test`, ...gate })
     const child = spawn(app, [], { env, stdio: ["ignore", "pipe", "pipe"] })
     onSpawn?.(child)
     const stdout = []
@@ -191,3 +320,36 @@ export function voidLine(name, reports) {
     .map((report) => `${report.phase ?? name}: ${voidReason(report)}`)
   return `${name} self-test: VOID (the window was not drawn or the machine slept, so nothing could be judged: ${said.join("; ")})`
 }
+
+/**
+ * `node bench/launch.mjs <check>`: one gated launch of the release build with
+ * `GITOOL_SELFTEST=<check>` (and `GITOOL_SELFTEST_ARGS` and the rest of this environment as
+ * they are), for checks that have no runner of their own, such as `ping`. Prints the report
+ * and ends with PASS (0), FAIL (1), VOID (3) or NOT LAUNCHED (5).
+ */
+async function main(check) {
+  if (check === undefined || check.startsWith("-")) {
+    console.error("usage: node bench/launch.mjs <check>")
+    process.exit(2)
+  }
+  const app = resolve(import.meta.dirname, "../target/release/gitool")
+  const report = await launchApp({
+    app,
+    check,
+    limitMs: 900_000,
+    env: { ...process.env, GITOOL_SELFTEST: check },
+  })
+  console.log(JSON.stringify(report, null, 2))
+  if (report.error !== undefined || failedBeforeVoid(report).length > 0) {
+    console.log(`${check} self-test: FAIL`)
+    process.exit(1)
+  }
+  if (voidReason(report) !== undefined) {
+    console.log(voidLine(check, [report]))
+    process.exit(VOID_EXIT)
+  }
+  console.log(`${check} self-test: PASS`)
+}
+
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href)
+  await main(process.argv[2])

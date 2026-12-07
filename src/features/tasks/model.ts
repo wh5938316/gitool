@@ -6,7 +6,6 @@ import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 import type { StatusCounts } from "@/lib/bindings/StatusCounts"
 import type { TaskNote } from "@/lib/bindings/TaskNote"
 import type { TaskStatus } from "@/lib/bindings/TaskStatus"
-import type { Upstream } from "@/lib/bindings/Upstream"
 
 /** One row of the task list: a branch, where it is checked out, and its note. */
 export type TaskRow = {
@@ -112,27 +111,34 @@ export function hasChanges(counts: StatusCounts | null): boolean {
 }
 
 /**
- * How a branch stands against the base. "merged" means every commit of the branch is
- * in the base; a branch with no commits of its own and behind the base reads the
- * same, because git cannot tell the two apart.
+ * How a branch stands against the base. "merged" is the core's answer (`merged`, see
+ * `MergedBy`): the branch's work is in the base. A branch the base has every commit of
+ * but that never had one of its own (created at an older commit of the base) is only
+ * behind.
  */
 export function describeAgainstBase(comparison: BaseComparison | null): string {
   if (comparison === null) return ""
   const { ahead, behind } = comparison
   if (ahead === 0 && behind === 0) return "even with base"
   if (comparison.merged) return `merged · ${behind} behind`
+  if (ahead === 0) return `${behind} behind`
   return behind === 0 ? `${ahead} ahead` : `${ahead} ahead, ${behind} behind`
 }
 
-export function describeUpstream(upstream: Upstream | null): string {
-  if (upstream === null) return "no upstream"
-  if (upstream.gone) return "upstream gone"
-  const { ahead, behind } = upstream
-  if (ahead === 0 && behind === 0) return "up to date"
-  const parts: Array<string> = []
-  if (ahead > 0) parts.push(`${ahead} to push`)
-  if (behind > 0) parts.push(`${behind} to pull`)
-  return parts.join(", ")
+/**
+ * A branch's upstream in words: what is to push and pull. A branch that does not follow its
+ * own name on a remote (none at all, or `origin/main` for one made from it) is not pushed yet.
+ */
+export function describeUpstream(branch: Branch): string {
+  const { upstream } = branch
+  if (upstream === null) return "not pushed yet"
+  if (!upstream.ownName) return `not pushed yet; follows ${upstream.name} until its first push`
+  if (upstream.gone) return `${upstream.name} is gone from the remote`
+  const parts = [
+    upstream.ahead > 0 ? `${upstream.ahead} to push` : "",
+    upstream.behind > 0 ? `${upstream.behind} to pull` : "",
+  ].filter((part) => part !== "")
+  return parts.length === 0 ? "up to date" : parts.join(", ")
 }
 
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" })

@@ -11,6 +11,16 @@ export const queryKeys = {
   repository: (id: number) => ["repository", id] as const,
   overview: (id: number) => ["repository", id, "overview"] as const,
   notes: (id: number) => ["repository", id, "notes"] as const,
+  /**
+   * The pull requests last read from GitHub (in the backend's memory; reading them again is
+   * up to `features/operations/queries.ts`, never a refetch on focus).
+   */
+  pullRequests: (id: number) => ["repository", id, "pull-requests"] as const,
+  /** When the remotes were last fetched. */
+  lastFetched: (id: number) => ["repository", id, "last-fetched"] as const,
+  /** What the actions of a task's menu would do, asked when the menu opens. */
+  menuPreviews: (id: number, branch: string) =>
+    ["repository", id, "menu-previews", branch] as const,
   locationStatus: (path: string) => ["location", path, "status"] as const,
   /**
    * A repository's sessions, counts only or listed, for its current branches and checkouts

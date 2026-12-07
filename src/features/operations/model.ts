@@ -1,0 +1,125 @@
+import type { Operation } from "@/lib/bindings/Operation"
+import type { OutputLine } from "@/lib/bindings/OutputLine"
+import type { PullRequest } from "@/lib/bindings/PullRequest"
+import type { RunEvent } from "@/lib/bindings/RunEvent"
+import type { Upstream } from "@/lib/bindings/Upstream"
+
+/** The operations a task's menu offers, in its order. */
+export const MENU_KINDS = ["pull", "push", "merge", "openPullRequest"] as const
+export type MenuKind = (typeof MENU_KINDS)[number]
+
+export function operationFor(kind: MenuKind, branch: string): Operation {
+  return kind === "openPullRequest" ? { kind, branch, form: null } : { kind, branch }
+}
+
+type Kind = Operation["kind"]
+
+const VERBS: Record<Kind, string> = {
+  fetch: "Fetch",
+  pull: "Pull",
+  push: "Push",
+  merge: "Merge",
+  openPullRequest: "Open pull request",
+}
+
+const RUNNING: Record<Kind, string> = {
+  fetch: "Fetching…",
+  pull: "Pulling…",
+  push: "Pushing…",
+  merge: "Merging…",
+  openPullRequest: "Opening…",
+}
+
+/** The word on the button that runs it. */
+export const verb = (operation: Operation): string => VERBS[operation.kind]
+
+/** What the button says while it runs. */
+export const runningLabel = (operation: Operation): string => RUNNING[operation.kind]
+
+/**
+ * The menu item's words, as the brief has them: every one asks before it runs, and those
+ * that ask for more than a yes end in "…". Merge names the branch it goes into, never "the
+ * base".
+ */
+export function menuLabel(kind: MenuKind, into: string | undefined): string {
+  if (kind === "merge") return into === undefined ? "Merge…" : `Merge into ${into}…`
+  return kind === "openPullRequest" ? "Open pull request…" : VERBS[kind]
+}
+
+/**
+ * How far a branch and its upstream are apart, for the row: only when the branch was pushed
+ * (it follows its own name; one made from `origin/main` follows the base until its first
+ * push, and "ahead of its upstream" would only repeat how far it is ahead of the base), and
+ * only when they differ.
+ */
+export function pushPull(upstream: Upstream | null): { ahead: number; behind: number } | null {
+  if (upstream === null || !upstream.ownName || upstream.gone) return null
+  if (upstream.ahead === 0 && upstream.behind === 0) return null
+  return { ahead: upstream.ahead, behind: upstream.behind }
+}
+
+/** A pull request's state in a word. */
+export const pullRequestState = (pull: PullRequest): string => pull.state
+
+export const isOpen = (pull: PullRequest | null | undefined): pull is PullRequest =>
+  pull !== null && pull !== undefined && (pull.state === "open" || pull.state === "draft")
+
+/** One command of a run as the dialog shows it: its line, and what it printed. */
+export type StepOutput = {
+  display: string
+  lines: Array<OutputLine>
+  /** The command's exit code once it ended; null while it runs or when it never started. */
+  code: number | null
+  ended: boolean
+  skipped: string | null
+}
+
+/** Most lines kept per command: a long fetch prints thousands of progress lines. */
+export const LINES_KEPT = 400
+
+/**
+ * What a run printed so far, with `event` added. A transient line (progress, which a
+ * terminal redraws in place) replaces the transient line before it, as a terminal shows it.
+ */
+export function addEvent(steps: Array<StepOutput>, event: RunEvent): Array<StepOutput> {
+  const next = [...steps]
+  const at = (index: number): StepOutput =>
+    next[index] ?? { display: "", lines: [], code: null, ended: false, skipped: null }
+  switch (event.kind) {
+    case "started":
+      next[event.index] = { ...at(event.index), display: event.display }
+      break
+    case "output": {
+      const step = at(event.index)
+      const lines =
+        step.lines.at(-1)?.transient === true
+          ? [...step.lines.slice(0, -1), event.line]
+          : [...step.lines, event.line]
+      next[event.index] = { ...step, lines: lines.slice(-LINES_KEPT) }
+      break
+    }
+    case "skipped":
+      next[event.index] = { ...at(event.index), skipped: event.reason, ended: true }
+      break
+    case "ended":
+      next[event.index] = { ...at(event.index), code: event.code, ended: true }
+      break
+  }
+  return next
+}
+
+/** The last line printed, for the folded output's summary. */
+export function lastLine(steps: Array<StepOutput>): string {
+  for (const step of steps.toReversed()) {
+    const line = step.lines.findLast((candidate) => candidate.text.trim() !== "")
+    if (line !== undefined) return line.text.trim()
+  }
+  return ""
+}
+
+/** The whole output as text, for copying. */
+export function outputText(steps: Array<StepOutput>): string {
+  return steps
+    .map((step) => [`$ ${step.display}`, ...step.lines.map((line) => line.text)].join("\n"))
+    .join("\n\n")
+}

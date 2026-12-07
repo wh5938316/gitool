@@ -286,7 +286,8 @@ const branches = {
     upstream: { ahead: 1, behind: 1 },
   },
   "agent/a": { location: agent, againstBase: { ahead: 1, behind: 0 } },
-  "stale/gone": { location: wt("gone"), againstBase: { ahead: 0, behind: 0 }, merged: true },
+  // Created at main's tip and never committed to: not merged (the rule since 2026-12-06).
+  "stale/gone": { location: wt("gone"), againstBase: { ahead: 0, behind: 0 }, merged: false },
 }
 if (LONG)
   branches[LONG_BRANCH] = {

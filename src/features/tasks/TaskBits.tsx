@@ -6,6 +6,7 @@ import { Dot } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { pullRequestState } from "@/features/operations/model"
 import { PathLabel } from "@/features/paths/PathLabel"
 import { exactTime } from "@/features/sessions/model"
 import {
@@ -165,15 +166,21 @@ export function TaskFacts({
         </Fact>
       )}
       <Fact label="Upstream">
-        {branch.upstream === null ? (
-          describeUpstream(null)
-        ) : (
-          <>
-            {describeUpstream(branch.upstream)}
+        <span data-upstream-fact>
+          {describeUpstream(branch)}
+          {branch.upstream?.ownName === true && (
             <span className="text-muted-foreground"> · {branch.upstream.name}</span>
-          </>
-        )}
+          )}
+        </span>
       </Fact>
+      {branch.pullRequest !== null && (
+        <Fact label="Pull request">
+          <span data-pull-request-fact={branch.pullRequest.number}>
+            #{branch.pullRequest.number} · {pullRequestState(branch.pullRequest)}
+            <span className="block text-fg">{branch.pullRequest.title}</span>
+          </span>
+        </Fact>
+      )}
       <Fact label="Last commit">
         <span className="block text-fg">{branch.tipSubject}</span>
         <span className="text-muted-foreground">

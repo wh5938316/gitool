@@ -17,7 +17,10 @@
 // synthetic ones, so Settings never shows anyone's own (the defaults are a person's folders).
 // Then `sessions`, on a database of its own: the session pages, on bench/make-sessions-sample.mjs
 // (one worktree removed first, so a session's folder is gone), with a synthetic home folder so
-// that the defaults shown are synthetic too. Writes <out-dir>/index.json and index.html.
+// that the defaults shown are synthetic too. Then `operations`, on a database of its own: the
+// actions' menus, dialogs and pull request marks on bench/make-operations-sample.mjs, with its
+// fake gh. Every launch before has a fake gh chosen too, so Settings shows gh working (the real
+// one is refused offline). Writes <out-dir>/index.json and index.html.
 import { execFileSync, spawnSync } from "node:child_process"
 import {
   chmodSync,
@@ -31,6 +34,7 @@ import {
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
+import { writeFakeGh } from "./fake-gh.mjs"
 import { VOID_EXIT, launchApp, voidReason } from "./launch.mjs"
 
 const LAUNCH_MS = 12 * 60 * 1000
@@ -124,6 +128,12 @@ const wrapper = join(tools, "git")
 writeFileSync(wrapper, `#!/bin/sh\nexec '${realGit}' "$@"\n`)
 chmodSync(wrapper, 0o755)
 
+// gh as Settings shows it working: a fake one under the temporary folder (offline, the real
+// one is refused), and one whose pull request list is broken, for the quiet note.
+const fakeGh = writeFakeGh(join(work, "fake-gh"))
+const brokenGh = writeFakeGh(join(work, "broken-gh"))
+writeFileSync(join(work, "broken-gh", "list.json"), "this is not JSON\n")
+
 // Empty session folders for Settings in the first three launches.
 const sessionRoots = [
   { source: "claudeCode", path: join(work, "agents/claude") },
@@ -141,6 +151,7 @@ const args = {
   emptyRepository,
   brokenRepository,
   wrapper,
+  fakeGh,
 }
 const dataDir = join(work, "data")
 
@@ -207,6 +218,24 @@ if (!reports.some(isVoid))
     await launch("sessions", {
       args: { sessions: { ...sessions, home } },
       env: { HOME: home, GITOOL_DATA_DIR: join(work, "sessions-data") },
+    })
+  )
+
+// The actions: their own sample (they change it) and database.
+const operationsSample = join(work, "operations")
+execFileSync("node", [join(root, "bench/make-operations-sample.mjs"), operationsSample], {
+  stdio: "ignore",
+})
+const operations = JSON.parse(
+  execFileSync("cat", [join(operationsSample, "manifest.json")], { encoding: "utf8" })
+)
+if (!reports.some(isVoid))
+  reports.push(
+    await launch("operations", {
+      args: {
+        operations: { app: operations.app, hub: operations.hub, gh: operations.gh, brokenGh },
+      },
+      env: { GITOOL_DATA_DIR: join(work, "operations-data") },
     })
   )
 

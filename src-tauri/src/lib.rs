@@ -3,11 +3,16 @@
 
 mod selftest;
 
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use gitool_core::diff::{self, ChangedFile, DiffTarget, PatchStreamOptions, PatchStreamSummary};
+use gitool_core::github::{PullRequestCache, RefreshReason, RepositoryPullRequests};
+use gitool_core::operations::{
+    self, Cancel, Context, Operation, Preview, PreviewAnswer, RunEvent, RunResult, Snapshot,
+};
 use gitool_core::repository::{self, Added, Repository, RepositoryOverview};
 use gitool_core::sessions::{
     self, RepositorySessions, ScanLimits, ScanStatus, Schedule, SessionIndexer, SessionRoot,
@@ -59,6 +64,10 @@ struct AppState {
     subscriber: Arc<Mutex<Subscriber>>,
     /// Scans the agents' session records in the background, on a connection of its own.
     sessions: SessionIndexer,
+    /// Pull requests last read from GitHub, per repository; in memory only.
+    pull_requests: PullRequestCache,
+    /// How to stop the operations running now, by the id the page gave each run.
+    runs: Mutex<HashMap<u32, Cancel>>,
 }
 
 #[derive(Default)]
@@ -289,11 +298,164 @@ async fn repo_delete(app: tauri::AppHandle, id: i64) -> Result<(), String> {
 /// The database is only held while looking up the path, not while git runs.
 #[tauri::command]
 async fn repo_overview(app: tauri::AppHandle, id: i64) -> Result<RepositoryOverview, String> {
+    let record = with_store(app.clone(), move |store| {
+        store.repository(id).map_err(|error| error.to_string())
+    })
+    .await?;
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let pulls = state.pull_requests.pulls(&record.path);
+        repository::overview_with(record.into(), pulls.as_deref())
+    })
+    .await
+}
+
+/// The path of a registered repository (its main checkout), for the operations and pull
+/// requests. Refused for one that is archived or whose folder is gone: nothing asks git or gh
+/// about those. The database is held only for the lookup, never while git or gh runs.
+async fn repository_path(app: tauri::AppHandle, id: i64) -> Result<String, String> {
     let record = with_store(app, move |store| {
         store.repository(id).map_err(|error| error.to_string())
     })
     .await?;
-    blocking(move || repository::overview(record.into())).await
+    if record.archived_at.is_some() {
+        return Err(format!("{} is archived", record.name));
+    }
+    if !Path::new(&record.path).is_dir() {
+        return Err(format!("{} is missing", record.name));
+    }
+    Ok(record.path)
+}
+
+/// What each operation would do in a repository, side by side (the actions of a task's
+/// menu, asked when it opens). Reads only.
+#[tauri::command]
+async fn operation_previews(
+    app: tauri::AppHandle,
+    id: i64,
+    operations: Vec<Operation>,
+) -> Result<Vec<PreviewAnswer>, String> {
+    let path = repository_path(app.clone(), id).await?;
+    blocking(move || {
+        let pulls = app.state::<AppState>().pull_requests.pulls(&path);
+        Ok::<_, String>(operations::previews(
+            &Context::current(),
+            Path::new(&path),
+            &operations,
+            pulls.as_deref(),
+        ))
+    })
+    .await
+}
+
+/// What one operation would do, to confirm (and, for a pull request, with its form).
+#[tauri::command]
+async fn operation_preview(
+    app: tauri::AppHandle,
+    id: i64,
+    operation: Operation,
+) -> Result<Preview, String> {
+    let path = repository_path(app.clone(), id).await?;
+    blocking(move || {
+        let pulls = app.state::<AppState>().pull_requests.pulls(&path);
+        operations::preview(
+            &Context::current(),
+            Path::new(&path),
+            &operation,
+            pulls.as_deref(),
+        )
+    })
+    .await
+}
+
+/// Runs an operation after its preview: `expected` is the preview's snapshot, and the run
+/// refuses when the repository no longer matches it. What the commands print goes to
+/// `on_event` as it comes. `run` is the page's own number for this run, for `operation_cancel`.
+#[tauri::command]
+async fn operation_run(
+    app: tauri::AppHandle,
+    id: i64,
+    run: u32,
+    operation: Operation,
+    expected: Snapshot,
+    on_event: Channel<RunEvent>,
+) -> Result<RunResult, String> {
+    let path = repository_path(app.clone(), id).await?;
+    let cancel = Cancel::new();
+    locked(&app.state::<AppState>().runs).insert(run, cancel.clone());
+    let handle = app.clone();
+    let result = blocking(move || {
+        let pulls = handle.state::<AppState>().pull_requests.pulls(&path);
+        Ok::<_, String>(operations::run(
+            &Context::current(),
+            Path::new(&path),
+            &operation,
+            &expected,
+            pulls.as_deref(),
+            &cancel,
+            &mut |event| {
+                let _ = on_event.send(event);
+            },
+        ))
+    })
+    .await;
+    locked(&app.state::<AppState>().runs).remove(&run);
+    result
+}
+
+/// Stops a running operation at its network step (fetching, pushing); other steps run to
+/// their end. Nothing happens when the run is over.
+#[tauri::command]
+fn operation_cancel(app: tauri::AppHandle, run: u32) {
+    if let Some(cancel) = locked(&app.state::<AppState>().runs).get(&run) {
+        cancel.cancel();
+    }
+}
+
+/// When the repository's remotes were last fetched (by anyone), in milliseconds since 1970.
+#[tauri::command]
+async fn repo_last_fetched(app: tauri::AppHandle, id: i64) -> Result<Option<i64>, String> {
+    let path = repository_path(app, id).await?;
+    blocking(move || {
+        Ok::<_, String>(operations::last_fetched(
+            &Context::current(),
+            Path::new(&path),
+        ))
+    })
+    .await
+}
+
+/// The repository's pull requests, read again with gh when `reason` calls for it (see
+/// `gitool_core::github::refresh_due`); never asks gh for a repository with no remote on
+/// github.com.
+#[tauri::command]
+async fn pull_requests_refresh(
+    app: tauri::AppHandle,
+    id: i64,
+    reason: RefreshReason,
+) -> Result<RepositoryPullRequests, String> {
+    let path = repository_path(app.clone(), id).await?;
+    blocking(move || {
+        Ok::<_, String>(app.state::<AppState>().pull_requests.refresh(
+            &Context::current(),
+            Path::new(&path),
+            reason,
+        ))
+    })
+    .await
+}
+
+/// Opens a pull request of a repository (by number, as last read) in the browser and returns
+/// its address; refuses anything but an https address. A self-test opens nothing (a browser
+/// would come up in front of whoever is at the machine) and gets the address back unopened.
+#[tauri::command]
+async fn pull_request_open(app: tauri::AppHandle, id: i64, number: u64) -> Result<String, String> {
+    let path = repository_path(app.clone(), id).await?;
+    let url = app.state::<AppState>().pull_requests.url(&path, number)?;
+    if selftest::active() {
+        return Ok(url);
+    }
+    blocking(move || gitool_core::opener::open_url(&url).map(|()| url)).await
 }
 
 /// Staged, unstaged, untracked and conflicted files of the checkout at `path`.
@@ -654,6 +816,13 @@ pub fn run() {
             session_open_folder,
             session_roots,
             session_roots_set,
+            operation_previews,
+            operation_preview,
+            operation_run,
+            operation_cancel,
+            repo_last_fetched,
+            pull_requests_refresh,
+            pull_request_open,
             clipboard_write,
             selftest::selftest_config,
             selftest::selftest_report,
@@ -701,6 +870,8 @@ pub fn run() {
                 watcher: Mutex::new(None),
                 subscriber: Arc::new(Mutex::new(Subscriber::default())),
                 sessions,
+                pull_requests: PullRequestCache::default(),
+                runs: Mutex::new(HashMap::new()),
             });
             // Before anything can run git: git calls wait for the environment from here on.
             tools::begin_resolution();

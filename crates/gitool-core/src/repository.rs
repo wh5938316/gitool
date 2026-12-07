@@ -233,6 +233,18 @@ const STATUS_THREADS: usize = 8;
 /// # Errors
 /// Fails when git cannot list the repository's worktrees or branches.
 pub fn overview(repository: Repository) -> Result<RepositoryOverview, GitError> {
+    overview_with(repository, None)
+}
+
+/// [`overview`], with each branch's pull request from `pulls` (what was last read from
+/// GitHub, see `github::PullRequestCache`) and "merged" decided with them too.
+///
+/// # Errors
+/// Fails when git cannot list the repository's worktrees or branches.
+pub fn overview_with(
+    repository: Repository,
+    pulls: Option<&[crate::github::PullRequest]>,
+) -> Result<RepositoryOverview, GitError> {
     let started = Instant::now();
     if repository.missing || repository.archived_at.is_some() {
         return Ok(RepositoryOverview {
@@ -273,11 +285,15 @@ pub fn overview(repository: Repository) -> Result<RepositoryOverview, GitError> 
             status_error,
         })
         .collect();
+    let mut branches = branches?;
+    if let Some(pulls) = pulls {
+        branch::apply_pull_requests(&mut branches, pulls);
+    }
     Ok(RepositoryOverview {
         repository,
         base,
         locations,
-        branches: branches?,
+        branches,
         git_ms: started.elapsed().as_secs_f64() * 1000.0,
     })
 }

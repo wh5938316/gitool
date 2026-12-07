@@ -22,7 +22,7 @@ import { appendFileSync, readFileSync, renameSync, rmSync, statSync, writeFileSy
 import { join, resolve } from "node:path"
 import { zstdCompressSync } from "node:zlib"
 
-import { eachLine, findReport } from "./launch.mjs"
+import { eachLine, findReport, gateLaunch } from "./launch.mjs"
 
 /** One launch; the page gives up on its own after 120 s and reports what it has. */
 const LAUNCH_MS = 180_000
@@ -45,6 +45,8 @@ process.on("exit", () => running?.kill("SIGKILL"))
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(1))
 
 function launch(phase, extra = {}) {
+  // Before every launch: with the lid closed or one display the runner ends here, unlaunched.
+  gateLaunch({ name: "sessions self-test" })
   return new Promise((done) => {
     const child = spawn(app, [], {
       env: {

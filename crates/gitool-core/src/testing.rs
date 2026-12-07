@@ -7,6 +7,10 @@ use std::process::Command;
 /// when git fails: a test that cannot set up its repository has nothing to test.
 pub fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
+        // The developer's own configuration (a signing key, a hooks folder) stays out of
+        // the synthetic repositories, as it does for the code under test (see `guard`).
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .arg("-C")
         .arg(dir)
         .args([

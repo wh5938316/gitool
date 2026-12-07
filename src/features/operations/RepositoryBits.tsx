@@ -1,0 +1,90 @@
+import { useQueryClient } from "@tanstack/react-query"
+import { CloudDownloadIcon, GitPullRequestIcon } from "lucide-react"
+
+import { Button } from "@/components/ui/button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useStoreSelector } from "@/features/diff/store"
+import { useLastFetched } from "@/features/operations/queries"
+import { cancelFetch, fetchNow, fetching } from "@/features/operations/runner"
+import { exactTime } from "@/features/sessions/model"
+import { relativeTime } from "@/features/tasks/model"
+import { useNow } from "@/features/tasks/use-now"
+import type { RepositoryPullRequests } from "@/lib/bindings/RepositoryPullRequests"
+
+/**
+ * Fetch, in a repository's top bar: runs at once (no confirmation), says when the remotes
+ * were last fetched on hover, and stops the fetch when clicked while it runs.
+ */
+export function FetchButton({ repositoryId }: { repositoryId: number }) {
+  const client = useQueryClient()
+  const running = useStoreSelector(fetching, (map) => map.has(repositoryId))
+  const last = useLastFetched(repositoryId)
+  const now = useNow()
+  const lastFetched = last.data ?? null
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-action="fetch"
+            data-fetching={running}
+            data-last-fetched={lastFetched ?? ""}
+            onClick={() => {
+              if (running) cancelFetch(repositoryId)
+              else void fetchNow(client, repositoryId)
+            }}
+          />
+        }
+      >
+        <CloudDownloadIcon className={running ? "animate-pulse" : undefined} />
+        {running ? "Fetching…" : "Fetch"}
+      </TooltipTrigger>
+      <TooltipContent side="bottom" data-fetch-tooltip>
+        {running ? (
+          "Fetching every remote; click to stop"
+        ) : lastFetched === null ? (
+          "Fetch every remote. Not fetched yet"
+        ) : (
+          <span className="flex flex-col">
+            <span>Fetch every remote. Last fetched {relativeTime(lastFetched / 1000, now)}</span>
+            <span className="text-muted-foreground">{exactTime(lastFetched)}</span>
+          </span>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/**
+ * Why a repository on GitHub shows no pull requests (no gh, not logged in, no network), as a
+ * faint mark in its top bar with the reason on hover. Nothing for a repository that is not on
+ * GitHub, or whose pull requests were read.
+ */
+export function PullRequestsNote({ read }: { read: RepositoryPullRequests | undefined }) {
+  if (read === undefined || read.github === null || read.problem === null) return null
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            data-pull-requests-problem={read.problem}
+            aria-label="Pull requests could not be read"
+            className="flex shrink-0 items-center gap-1 rounded-xs text-cap text-faint"
+          />
+        }
+      >
+        <GitPullRequestIcon className="size-3" />
+        <span className="line-through decoration-faint">PRs</span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" className="max-w-96">
+        <span className="flex flex-col">
+          <span>Pull requests of {read.github} could not be read:</span>
+          <span className="text-muted-foreground">{read.problem}</span>
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  )
+}

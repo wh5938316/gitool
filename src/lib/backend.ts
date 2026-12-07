@@ -6,13 +6,21 @@ import type { ChangeBatch } from "@/lib/bindings/ChangeBatch"
 import type { ChangedFile } from "@/lib/bindings/ChangedFile"
 import type { DiffTarget } from "@/lib/bindings/DiffTarget"
 import type { LocationStatus } from "@/lib/bindings/LocationStatus"
+import type { Operation } from "@/lib/bindings/Operation"
 import type { PatchStreamSummary } from "@/lib/bindings/PatchStreamSummary"
+import type { Preview } from "@/lib/bindings/Preview"
+import type { PreviewAnswer } from "@/lib/bindings/PreviewAnswer"
+import type { RefreshReason } from "@/lib/bindings/RefreshReason"
 import type { Repository } from "@/lib/bindings/Repository"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
+import type { RepositoryPullRequests } from "@/lib/bindings/RepositoryPullRequests"
 import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
+import type { RunEvent } from "@/lib/bindings/RunEvent"
+import type { RunResult } from "@/lib/bindings/RunResult"
 import type { ScanStatus } from "@/lib/bindings/ScanStatus"
 import type { SessionRoot } from "@/lib/bindings/SessionRoot"
 import type { SessionRoots } from "@/lib/bindings/SessionRoots"
+import type { Snapshot } from "@/lib/bindings/Snapshot"
 import type { TaskNote } from "@/lib/bindings/TaskNote"
 import type { TaskStatus } from "@/lib/bindings/TaskStatus"
 import type { Tool } from "@/lib/bindings/Tool"
@@ -209,6 +217,63 @@ export const backend = {
    */
   sessionRootsSet: (roots: Array<SessionRoot> | null) =>
     invoke<SessionRoots>("session_roots_set", { roots }),
+
+  /**
+   * What each operation would do in a repository, or why it cannot, side by side: the
+   * actions of a task's menu, asked when the menu opens. Reads only.
+   */
+  operationPreviews: (repositoryId: number, operations: Array<Operation>) =>
+    invoke<Array<PreviewAnswer>>("operation_previews", { id: repositoryId, operations }),
+
+  /** What one operation would do, to confirm; for a pull request, with the form given. */
+  operationPreview: (repositoryId: number, operation: Operation) =>
+    invoke<Preview>("operation_preview", { id: repositoryId, operation }),
+
+  /**
+   * Runs an operation confirmed from `preview`; refuses when the repository no longer is as
+   * the preview saw it. `onEvent` hears each command start, print and end as it happens.
+   * `run` is the caller's own number for this run, for `operationCancel`.
+   */
+  operationRun: (
+    repositoryId: number,
+    run: number,
+    operation: Operation,
+    expected: Snapshot,
+    onEvent: (event: RunEvent) => void
+  ) => {
+    const channel = new Channel<RunEvent>()
+    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- a Tauri Channel is not an EventTarget
+    channel.onmessage = onEvent
+    return invoke<RunResult>("operation_run", {
+      id: repositoryId,
+      run,
+      operation,
+      expected,
+      onEvent: channel,
+    })
+  },
+
+  /** Stops run `run` at its network step (fetch, push); does nothing once it is over. */
+  operationCancel: (run: number) => invoke<null>("operation_cancel", { run }),
+
+  /** When the repository's remotes were last fetched, by anyone (ms since 1970), or null. */
+  repoLastFetched: (repositoryId: number) =>
+    invoke<number | null>("repo_last_fetched", { id: repositoryId }),
+
+  /**
+   * The repository's pull requests, read again with gh when `reason` calls for it: always
+   * after an operation or when asked, on opening and on focus only when the last read is a
+   * few minutes old. A repository with no remote on github.com never runs gh.
+   */
+  pullRequestsRefresh: (repositoryId: number, reason: RefreshReason) =>
+    invoke<RepositoryPullRequests>("pull_requests_refresh", { id: repositoryId, reason }),
+
+  /**
+   * Opens a pull request (by number, as last read) in the browser and resolves with its
+   * address; only https addresses. In a self-test nothing opens: the address comes back.
+   */
+  pullRequestOpen: (repositoryId: number, number: number) =>
+    invoke<string>("pull_request_open", { id: repositoryId, number }),
 
   /** Puts `text` on the clipboard; works whether or not the window has focus. */
   clipboardWrite: (text: string) => invoke<null>("clipboard_write", { text }),

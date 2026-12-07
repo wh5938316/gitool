@@ -179,7 +179,7 @@ pub struct ScanSummary {
     pub duration_ms: f64,
     /// One entry per source, in a fixed order: Claude Code, Claude Code Desktop, Codex.
     pub sources: Vec<SourceScan>,
-    /// Sessions new to the index.
+    /// Sessions new to the index, child threads not counted (as in `sessions_total`).
     pub sessions_new: u32,
     /// Sessions in the index after the scan, child threads not counted.
     pub sessions_total: u32,

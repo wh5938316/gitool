@@ -4,6 +4,7 @@ import type { AnyRouter } from "@tanstack/react-router"
 import { parseDiffBenchArgs } from "@/bench/diff-bench"
 import { diffRouteProbe, probeDiffRoute } from "@/bench/diff-view-check"
 import { judgeRun, trackedChecks } from "@/bench/frames"
+import { type OperationsArgs, runOperationsCheck } from "@/bench/operations-check"
 import { PageEvents, earlyEvents } from "@/bench/page-events"
 import { type SessionsArgs, runSessionsCheck } from "@/bench/sessions-check"
 import { type SessionsUiArgs, runSessionsUiCheck } from "@/bench/sessions-ui-check"
@@ -190,6 +191,12 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const manifest = { ...args, phase } as SessionsArgs
       await backend.selftestReport(await runSessionsCheck(manifest))
+    } else if (config.mode === "operations") {
+      // Fetch, pull, push, merge and pull requests on screen (bench/operations-selftest.mjs),
+      // offline, against synthetic repositories and a fake gh.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
+      const args = asRecord(config.args) as OperationsArgs
+      await backend.selftestReport(await runOperationsCheck(router, queryClient, args))
     } else if (config.mode === "sessions-ui") {
       // The session pages on screen (bench/sessions-ui-selftest.mjs), against synthetic agent
       // folders and a repository with thousands of sessions.

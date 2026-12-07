@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { ArrowLeftIcon, CopyIcon, PanelRightIcon, RefreshCwIcon, SearchXIcon } from "lucide-react"
 import { useCallback, useMemo, useRef, useState } from "react"
@@ -8,7 +9,7 @@ import { Dot } from "@/components/status"
 import { copyAndAnnounce } from "@/components/status-pill"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -18,6 +19,9 @@ import { formatCount } from "@/features/diff/format"
 import { messageOf } from "@/features/diff/load"
 import type { DiffViewHandle } from "@/features/diff/session"
 import type { DiffSource } from "@/features/diff/source"
+import { OperationItems } from "@/features/operations/OperationItems"
+import { PullRequestMark } from "@/features/operations/PullRequestMark"
+import { refreshPullRequests, usePullRequests } from "@/features/operations/queries"
 import { useLocationStatus, useOverview, useTaskNotes } from "@/features/repos/queries"
 import { ScrollEnds } from "@/features/scroll/ScrollEnds"
 import { type SessionTarget, groupFor, shapeKey } from "@/features/sessions/model"
@@ -106,12 +110,15 @@ function DetailTopBar({
   title,
   isBase,
   actions,
+  marks,
 }: {
   repositoryId: number
   repositoryName: string
   title: string
   isBase: boolean
   actions?: React.ReactNode
+  /** Shown after the title: the task's pull request. */
+  marks?: React.ReactNode
 }) {
   return (
     <TopBar actions={actions} className="pl-2.5">
@@ -150,6 +157,7 @@ function DetailTopBar({
           </Tooltip>
         </h1>
         {isBase && <Badge variant="secondary">base</Badge>}
+        {marks}
       </nav>
     </TopBar>
   )
@@ -161,6 +169,14 @@ function DetailTopBar({
  */
 export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props) {
   const overview = useOverview(repositoryId)
+  // Only for a repository in the list whose folder is there (see `usePullRequests`).
+  const pulls = usePullRequests(
+    repositoryId,
+    overview.data !== undefined &&
+      overview.data.repository.archivedAt === null &&
+      !overview.data.repository.missing
+  )
+  const client = useQueryClient()
   const notes = useTaskNotes(repositoryId)
   const colorScheme = useDocumentColorScheme()
   const now = useNow()
@@ -252,6 +268,18 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
   const menuItems = (
     <>
       {row !== undefined && (
+        <>
+          <OperationItems
+            repositoryId={repositoryId}
+            branch={row.branch.name}
+            into={overview.data.base?.branchName}
+            pullRequest={row.branch.pullRequest}
+            onGitHub={pulls.data === undefined ? undefined : pulls.data.github !== null}
+          />
+          <DropdownMenuSeparator />
+        </>
+      )}
+      {row !== undefined && (
         <DropdownMenuItem
           data-action="copy-branch"
           onClick={() => {
@@ -283,6 +311,11 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
         repositoryName={repository.name}
         title={title}
         isBase={row?.isBase === true}
+        marks={
+          row?.branch.pullRequest !== null && row?.branch.pullRequest !== undefined ? (
+            <PullRequestMark repositoryId={repositoryId} pull={row.branch.pullRequest} />
+          ) : undefined
+        }
         actions={
           <>
             {row !== undefined && (
@@ -316,6 +349,7 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
                     onClick={() => {
                       void overview.refetch()
                       void view.current?.reload()
+                      void refreshPullRequests(client, repositoryId, "manual")
                     }}
                   />
                 }

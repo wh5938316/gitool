@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use crate::tools;
+use crate::{guard, tools};
 
 /// Why a git call did not produce a usable answer.
 #[derive(Debug, thiserror::Error)]
@@ -75,8 +75,29 @@ pub(crate) enum Pathspecs {
 }
 
 fn command_with(repo: &Path, pathspecs: Pathspecs) -> Result<Command, GitError> {
-    let environment = tools::current();
-    let mut command = match &environment {
+    command_in(tools::current().as_deref(), repo, pathspecs)
+}
+
+/// Variables that would point git at another repository, index or object store than the
+/// folder it is given (a process started from a git hook has some of them). Never passed on.
+const LOCATING_VARIABLES: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+];
+
+/// The `git` program in `environment` (`None`: this process's own, as in tests), set up as
+/// every git process gitool starts is: the tool environment's PATH, the offline guard (see
+/// `guard`), no inherited repository location, never a terminal prompt, stdin closed, and
+/// `--no-optional-locks`, which keeps a read from writing the index (and so from tripping an
+/// agent's commit or the watcher).
+fn base_command(environment: Option<&tools::ToolEnvironment>) -> Result<Command, GitError> {
+    let mut command = match environment {
         Some(environment) => {
             let mut command =
                 Command::new(environment.git_program().map_err(GitError::Unavailable)?);
@@ -85,7 +106,37 @@ fn command_with(repo: &Path, pathspecs: Pathspecs) -> Result<Command, GitError> 
         }
         None => Command::new("git"),
     };
-    command.arg("--no-optional-locks");
+    for name in LOCATING_VARIABLES {
+        command.env_remove(name);
+    }
+    guard::apply_git(&mut command);
+    command
+        .arg("--no-optional-locks")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null());
+    Ok(command)
+}
+
+/// A git command for one step of an operation (see `operations`), run in `folder`. Unlike
+/// the reads it has neither `--literal-pathspecs` nor `-c core.quotePath=false`: git passes
+/// both on to the hooks it runs (`GIT_LITERAL_PATHSPECS`, `GIT_CONFIG_PARAMETERS`), and a
+/// hook's own `git diff -- '*.ts'` must mean what it means anywhere else.
+pub(crate) fn step_command(
+    environment: Option<&tools::ToolEnvironment>,
+    folder: &Path,
+) -> Result<Command, GitError> {
+    let mut command = base_command(environment)?;
+    command.arg("-C").arg(folder);
+    Ok(command)
+}
+
+/// A `git` command that reads `repo`, in `environment` (see [`base_command`]).
+pub(crate) fn command_in(
+    environment: Option<&tools::ToolEnvironment>,
+    repo: &Path,
+    pathspecs: Pathspecs,
+) -> Result<Command, GitError> {
+    let mut command = base_command(environment)?;
     if pathspecs == Pathspecs::Literal {
         // Paths given after `--` are file names, never glob patterns: a file called
         // `*.ts` must not select every TypeScript file.
@@ -95,9 +146,7 @@ fn command_with(repo: &Path, pathspecs: Pathspecs) -> Result<Command, GitError> 
         .arg("-C")
         .arg(repo)
         // Paths as they are, not octal-escaped, so non-ASCII file names stay readable.
-        .args(["-c", "core.quotePath=false"])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null());
+        .args(["-c", "core.quotePath=false"]);
     Ok(command)
 }
 
@@ -111,6 +160,33 @@ pub(crate) fn output(repo: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
         return Err(failed(args, &output.status, &output.stderr));
     }
     Ok(output.stdout)
+}
+
+/// Runs `git <args>` in `repo` within `environment` (see [`command_in`]) and returns its
+/// stdout.
+pub(crate) fn output_in(
+    environment: Option<&tools::ToolEnvironment>,
+    repo: &Path,
+    args: &[&str],
+) -> Result<Vec<u8>, GitError> {
+    let output = status_in(environment, repo, args)?;
+    if !output.status.success() {
+        return Err(failed(args, &output.status, &output.stderr));
+    }
+    Ok(output.stdout)
+}
+
+/// Runs `git <args>` in `repo` within `environment`, whatever its exit status: for commands
+/// whose status is the answer (`merge-base --is-ancestor`).
+pub(crate) fn status_in(
+    environment: Option<&tools::ToolEnvironment>,
+    repo: &Path,
+    args: &[&str],
+) -> Result<Output, GitError> {
+    command_in(environment, repo, Pathspecs::Literal)?
+        .args(args)
+        .output()
+        .map_err(GitError::Spawn)
 }
 
 /// Runs `git <args>` in `repo` with `input` on its stdin and returns its stdout.

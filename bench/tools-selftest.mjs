@@ -39,6 +39,7 @@ import {
 } from "node:fs"
 import { join, resolve } from "node:path"
 
+import { FAKE_GH_VERSION, writeFakeGh } from "./fake-gh.mjs"
 import { VOID_EXIT, failedBeforeVoid, launchApp, voidLine, voidReason } from "./launch.mjs"
 
 /** One launch. */
@@ -134,6 +135,9 @@ writeFileSync(wrapper, `#!/bin/sh\necho "$1" >> '${log}'\nexec '${expectedGit}' 
 chmodSync(wrapper, 0o755)
 const notExecutable = join(dir, "not-executable")
 writeFileSync(notExecutable, "#!/bin/sh\necho 'git version 1.0.0'\n")
+// Offline, a self-test runs only a gh under the temporary folder (gitool_core::guard): the
+// one on PATH is refused, and this one is chosen in Settings to see gh work.
+const fakeGh = writeFakeGh(join(dir, "fake-gh"))
 
 const dataDir = join(dir, "selftest-data")
 const fallbackDataDir = join(dir, "fallback-data")
@@ -165,6 +169,7 @@ const args = {
   expectedGit,
   wrapper,
   notExecutable,
+  fakeGh: { path: fakeGh, version: FAKE_GH_VERSION },
   slowShell: { delayMs: SLOW_SHELL_MS, gitA: slow.a.git, gitB: slow.b.git, gitC: slow.c.git },
 }
 

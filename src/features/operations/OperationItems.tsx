@@ -1,0 +1,124 @@
+import {
+  ArrowDownToLineIcon,
+  ArrowUpFromLineIcon,
+  ExternalLinkIcon,
+  GitMergeIcon,
+  GitPullRequestCreateIcon,
+  LinkIcon,
+} from "lucide-react"
+
+import { copyAndAnnounce } from "@/components/status-pill"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import {
+  MENU_KINDS,
+  type MenuKind,
+  isOpen,
+  menuLabel,
+  operationFor,
+} from "@/features/operations/model"
+import { openPullRequest } from "@/features/operations/PullRequestMark"
+import { useMenuPreviews } from "@/features/operations/queries"
+import { openOperation } from "@/features/operations/runner"
+import type { PreviewAnswer } from "@/lib/bindings/PreviewAnswer"
+import type { PullRequest } from "@/lib/bindings/PullRequest"
+import { cn } from "@/lib/utils"
+
+const ICONS: Record<MenuKind, typeof GitMergeIcon> = {
+  pull: ArrowDownToLineIcon,
+  push: ArrowUpFromLineIcon,
+  merge: GitMergeIcon,
+  openPullRequest: GitPullRequestCreateIcon,
+}
+
+/** The second line of an action: why it cannot run, or what it would do; "…" while asked. */
+function detailOf(answer: PreviewAnswer | undefined, pending: boolean) {
+  if (pending) return { available: undefined, text: "Checking…" }
+  if (answer === undefined) return { available: false, text: "" }
+  if (answer.error !== null) return { available: false, text: answer.error }
+  const preview = answer.preview
+  if (preview === null) return { available: false, text: "" }
+  const blocker = preview.blockers[0]
+  if (blocker !== undefined) return { available: false, text: blocker }
+  return { available: true, text: preview.summary[0] ?? "" }
+}
+
+/**
+ * Pull, Push, Merge into <branch>… and Open pull request… for a task's menu (or, when its
+ * pull request is open, Open on GitHub and Copy link). What each would do is asked when the
+ * menu opens, in one call; each item has two lines from the start, so nothing moves when the
+ * answers come. One that cannot run is drawn disabled with the reason on its second line,
+ * and still opens its dialog, where the whole reason is.
+ */
+export function OperationItems({
+  repositoryId,
+  branch,
+  into,
+  pullRequest,
+  onGitHub,
+}: {
+  repositoryId: number
+  branch: string
+  /** The local branch a merge goes into (the base branch without its remote). */
+  into: string | undefined
+  pullRequest: PullRequest | null
+  /** Whether the repository is on GitHub; unknown (undefined) until its pull requests were asked. */
+  onGitHub: boolean | undefined
+}) {
+  const open = isOpen(pullRequest) ? pullRequest : null
+  // No "Open pull request…" where there can be none: off GitHub, or when one is open.
+  const kinds = MENU_KINDS.filter(
+    (kind) => kind !== "openPullRequest" || (onGitHub !== false && open === null)
+  )
+  const previews = useMenuPreviews(repositoryId, branch, kinds)
+  return (
+    <>
+      {kinds.map((kind, index) => {
+        const Icon = ICONS[kind]
+        const detail = detailOf(previews.data?.[index], previews.isPending)
+        return (
+          <DropdownMenuItem
+            key={kind}
+            data-action={`operation-${kind}`}
+            data-available={detail.available === undefined ? "" : String(detail.available)}
+            className="h-auto min-h-10 items-start py-1.5"
+            onClick={() => {
+              openOperation(repositoryId, operationFor(kind, branch))
+            }}
+          >
+            <Icon className={cn("mt-0.5", detail.available === false && "text-faint!")} />
+            <span className="flex min-w-0 flex-col">
+              <span className={cn(detail.available === false && "text-faint")}>
+                {menuLabel(kind, into)}
+              </span>
+              <span data-action-detail className="max-w-64 truncate text-cap text-muted-foreground">
+                {detail.text}
+              </span>
+            </span>
+          </DropdownMenuItem>
+        )
+      })}
+      {open !== null && (
+        <>
+          <DropdownMenuItem
+            data-action="pull-request-open"
+            onClick={() => {
+              void openPullRequest(repositoryId, open)
+            }}
+          >
+            <ExternalLinkIcon />
+            Open #{open.number} on GitHub
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            data-action="pull-request-copy-link"
+            onClick={() => {
+              void copyAndAnnounce(open.url, "the link")
+            }}
+          >
+            <LinkIcon />
+            Copy link
+          </DropdownMenuItem>
+        </>
+      )}
+    </>
+  )
+}

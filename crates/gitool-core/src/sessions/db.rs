@@ -287,7 +287,9 @@ pub(crate) fn apply(
             Outcome::Session(delta) => {
                 let (id, new) = upsert_session(&transaction, delta, now)?;
                 result.session = Some(id);
-                result.new_session = new;
+                // Counted as `sessions_total` counts: a thread another thread started is
+                // indexed but is not a session anyone sees.
+                result.new_session = new && !delta.codex.as_ref().is_some_and(|codex| codex.child);
             }
             Outcome::Touch { session, at } => {
                 touch(&transaction, *session, *at)?;

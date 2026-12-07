@@ -9,6 +9,8 @@ import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
 import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
+import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
+import type { RepositoryPullRequests } from "@/lib/bindings/RepositoryPullRequests"
 import type { SessionRoot } from "@/lib/bindings/SessionRoot"
 import type { TaskStatus } from "@/lib/bindings/TaskStatus"
 
@@ -23,9 +25,10 @@ export type ShotsArgs = {
    * `states`: the runner moved one repository away and broke another: missing, error,
    * archive. Ends by choosing a git that the runner then deletes. `git-missing`: the page
    * that says so, and Settings with the problem. `sessions`: a database of its own and
-   * bench/make-sessions-sample.mjs: the session pages.
+   * bench/make-sessions-sample.mjs: the session pages. `operations`: a database of its own
+   * and bench/make-operations-sample.mjs: the actions' menus, dialogs and marks.
    */
-  phase: "main" | "states" | "git-missing" | "sessions"
+  phase: "main" | "states" | "git-missing" | "sessions" | "operations"
   /** Empty synthetic session folders, in use from the start of the first three phases. */
   sessionRoots: Array<SessionRoot>
   /** `sessions`: bench/make-sessions-sample.mjs's manifest, and the synthetic home folder. */
@@ -45,6 +48,10 @@ export type ShotsArgs = {
   brokenRepository: string
   /** A git wrapper chosen at the end of `states`, deleted before `git-missing`. */
   wrapper: string
+  /** A fake gh under the temporary folder (bench/fake-gh.mjs): Settings shows gh working. */
+  fakeGh: string
+  /** `operations`: the sample's repositories and its fake gh, and one whose list is broken. */
+  operations?: { app: string; hub: string; gh: string; brokenGh: string }
 }
 
 type Shot = { file: string; scheme: string; page: string; state: string }
@@ -196,6 +203,9 @@ async function mainPhase(router: AnyRouter, queryClient: QueryClient, args: Shot
     "A note as long as the name, to see it wrap in the card and the drawer without pushing anything out of the window",
     "inProgress"
   )
+  // Settings shows gh working: a fake one under the temporary folder (the real one is
+  // refused offline).
+  await within("choosing gh", backend.toolPathSet("gh", args.fakeGh), WAIT_MS)
   // Added behind the pages' backs: what they read is read again.
   await queryClient.invalidateQueries()
 
@@ -209,6 +219,14 @@ async function mainPhase(router: AnyRouter, queryClient: QueryClient, args: Shot
 
 const taskRow = (branch: string) => `[data-task-row="${attr(branch)}"]`
 
+/** The open menu's actions know what they would do (none is "Checking…" any more). */
+async function actionsAsked() {
+  await waitFor(
+    "the menu's actions to be asked",
+    () => one('[role=menu][data-open] [data-action^="operation-"][data-available=""]') === null
+  )
+}
+
 async function tasksPages(router: AnyRouter, args: ShotsArgs, sample: number) {
   log(`${scheme}: task list`)
   await go(router, "/repos/$repoId", { repoId: String(sample) })
@@ -218,6 +236,7 @@ async function tasksPages(router: AnyRouter, args: ShotsArgs, sample: number) {
   log(`${scheme}: a row's menu`)
   press(await element("the row's menu button", `${taskRow("feat/login")} [data-row-menu]`))
   await element("the row's menu", "[role=menu]")
+  await actionsAsked()
   await snap("tasks", "row-menu")
   // A submenu opens on hover (or on the right arrow key).
   const submenu = await element("the status submenu", '[role=menu] [data-action="task-status"]')
@@ -237,6 +256,7 @@ async function tasksPages(router: AnyRouter, args: ShotsArgs, sample: number) {
   log(`${scheme}: a right-click`)
   rightClick(await element("a row", taskRow("fix/conflict")))
   await element("the row's context menu", "[role=menu]")
+  await actionsAsked()
   await snap("tasks", "context-menu")
   await closePopups()
 
@@ -720,6 +740,171 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
   }
 }
 
+const dialogOf = (selector: string) => `[data-dialog="operation"] ${selector}`
+
+/** Opens `branch`'s menu, waits for its actions, and picks `action`. */
+async function pickFromMenu(branch: string, action: string) {
+  await closePopups()
+  press(await element(`${branch}'s menu button`, `${taskRow(branch)} [data-row-menu]`))
+  await element(`${branch}'s menu`, "[role=menu][data-open]")
+  await actionsAsked()
+  press(await element(action, `[role=menu][data-open] [data-action="${action}"]`))
+}
+
+/** Waits for the dialog's preview; unfolds the commands when asked. */
+async function dialogReady(what: string, unfold = false) {
+  await waitFor(
+    `the ${what} dialog`,
+    () => one('[data-dialog="operation"][data-reading="false"]') !== null
+  )
+  if (unfold) {
+    press(await element("the commands' fold", dialogOf('[data-fold-toggle="commands"]')))
+    await sleep(400)
+  }
+}
+
+async function closeDialog() {
+  const close =
+    one(dialogOf('[data-action="operation-close"]')) ??
+    one(dialogOf('[data-action="operation-cancel"]'))
+  close?.click()
+  await waitFor("the dialog to close", () => one('[data-dialog="operation"]') === null)
+}
+
+async function operationsPhase(router: AnyRouter, queryClient: QueryClient, args: ShotsArgs) {
+  const sample = args.operations
+  if (sample === undefined) throw new Error("no operations sample")
+  await within("choosing gh", backend.toolPathSet("gh", sample.gh), WAIT_MS)
+  const app = (await within("adding app", backend.repoAdd(sample.app), WAIT_MS)).repository.id
+  const hub = (await within("adding hub", backend.repoAdd(sample.hub), WAIT_MS)).repository.id
+  await queryClient.invalidateQueries()
+  for (const next of ["light", "dark"] as const) {
+    await drawIn(next)
+    log(`${scheme}: app's tasks`)
+    await go(router, "/repos/$repoId", { repoId: String(app) })
+    await element("the task list", taskRow("feat/conflict"))
+    await snap("operations", "app-tasks")
+    hover(await element("Fetch", '[data-action="fetch"]'))
+    await element("Fetch's tooltip", "[data-fetch-tooltip]")
+    await snap("operations", "fetch-tooltip")
+    leave(await element("Fetch", '[data-action="fetch"]'))
+    await closePopups()
+
+    log(`${scheme}: what a task's actions would do`)
+    press(await element("the menu button", `${taskRow("feat/conflict")} [data-row-menu]`))
+    await element("the menu", "[role=menu][data-open]")
+    await snap("operations", "menu-checking")
+    await actionsAsked()
+    await snap("operations", "menu-unavailable")
+    press(await element("Merge", '[role=menu][data-open] [data-action="operation-merge"]'))
+    await dialogReady("conflicting merge")
+    await snap("operations", "merge-conflicts")
+    await closeDialog()
+
+    await pickFromMenu("feat/clean", "operation-merge")
+    await dialogReady("merge", true)
+    await snap("operations", "merge-confirm")
+    await closeDialog()
+
+    await pickFromMenu("feat/new", "operation-push")
+    await dialogReady("first push", true)
+    await snap("operations", "first-push")
+    await closeDialog()
+
+    await pickFromMenu("main", "operation-pull")
+    await dialogReady("pull")
+    await snap("operations", "pull-in-folder")
+    await closeDialog()
+
+    log(`${scheme}: a run, cancelled`)
+    await pickFromMenu("feat/slow", "operation-push")
+    await dialogReady("slow push")
+    press(await element("Push", dialogOf('[data-action="operation-confirm"]')))
+    await element("Cancel", dialogOf('[data-action="operation-stop"]'))
+    await element("the output's last line", dialogOf("[data-fold-summary]"))
+    await snap("operations", "running")
+    press(await element("the output's fold", dialogOf('[data-fold-toggle="output"]')))
+    await sleep(400)
+    await snap("operations", "running-output")
+    press(await element("Cancel", dialogOf('[data-action="operation-stop"]')))
+    await element("the cancelled run", dialogOf('[data-outcome="cancelled"]'))
+    await snap("operations", "cancelled")
+    await closeDialog()
+
+    log(`${scheme}: a push that cannot sign in`)
+    await pickFromMenu("feat/creds", "operation-push")
+    await dialogReady("push")
+    press(await element("Push", dialogOf('[data-action="operation-confirm"]')))
+    await element("the failure", dialogOf('[data-outcome="failed"]'))
+    await snap("operations", "sign-in-failed")
+    await closeDialog()
+
+    log(`${scheme}: hub's tasks and pull requests`)
+    await go(router, "/repos/$repoId", { repoId: String(hub) })
+    await element("the task list", taskRow("feat/open-pr"))
+    if (
+      !(await pollUntil(
+        () => one(`${taskRow("feat/open-pr")} [data-pull-request]`) !== null,
+        WAIT_MS
+      ))
+    ) {
+      const read = queryClient.getQueryData<RepositoryPullRequests>(queryKeys.pullRequests(hub))
+      const overview = queryClient.getQueryData<RepositoryOverview>(queryKeys.overview(hub))
+      throw new Error(
+        `no pull request marks: read ${JSON.stringify(read === undefined ? null : { github: read.github, pulls: read.pulls.length, problem: read.problem })}, overview ${JSON.stringify(overview?.branches.map((branch) => [branch.name, branch.pullRequest?.number ?? null]))}`
+      )
+    }
+    await snap("operations", "hub-tasks")
+    hover(await element("a mark", `${taskRow("feat/pr-merged")} [data-pull-request]`))
+    await element("its tooltip", "[data-slot=tooltip-content]")
+    await snap("operations", "pull-request-tooltip")
+    leave(await element("a mark", `${taskRow("feat/pr-merged")} [data-pull-request]`))
+    await closePopups()
+    press(await element("the menu button", `${taskRow("feat/open-pr")} [data-row-menu]`))
+    await element("the menu", "[role=menu][data-open]")
+    await actionsAsked()
+    await snap("operations", "menu-open-pull-request")
+    await closePopups()
+    await pickFromMenu("feat/ready", "operation-openPullRequest")
+    await dialogReady("pull request", true)
+    await snap("operations", "pull-request-form")
+    await closeDialog()
+
+    log(`${scheme}: a fetch that fails`)
+    press(await element("Fetch", '[data-action="fetch"]'))
+    await element("the failed fetch", dialogOf('[data-outcome="failed"]'))
+    await snap("operations", "fetch-failed")
+    await closeDialog()
+
+    log(`${scheme}: the task page`)
+    await go(router, "/repos/$repoId/task", { repoId: String(hub) }, { branch: "feat/open-pr" })
+    await element("the task page's mark", "[data-top-bar] [data-pull-request]")
+    await snap("operations", "task-page")
+    press(await element("the page's menu", "[data-top-bar] [data-row-menu]"))
+    await element("its menu", "[role=menu][data-open]")
+    await actionsAsked()
+    await snap("operations", "task-page-menu")
+    await closePopups()
+  }
+
+  log("pull requests that cannot be read")
+  await within("choosing a broken gh", backend.toolPathSet("gh", sample.brokenGh), WAIT_MS)
+  for (const next of ["light", "dark"] as const) {
+    await drawIn(next)
+    await go(router, "/repos/$repoId", { repoId: String(hub) })
+    const refresh = await element("Refresh", '[data-action="refresh"]')
+    // Disabled while the overview is read (choosing gh has everything read again).
+    await waitFor("Refresh to be enabled", () => !refresh.hasAttribute("disabled"))
+    press(refresh)
+    const note = await element("the quiet note", "[data-pull-requests-problem]")
+    hover(note)
+    await element("its tooltip", "[data-slot=tooltip-content]")
+    await snap("operations", "pull-requests-problem")
+    leave(note)
+    await closePopups()
+  }
+}
+
 export async function runShotsCheck(
   router: AnyRouter,
   queryClient: QueryClient,
@@ -727,7 +912,9 @@ export async function runShotsCheck(
 ): Promise<Report> {
   const report: Report = { check: "shots", phase: args.phase, shots, findings }
   step = "starting"
-  const first = { main: 0, states: 40, "git-missing": 60, sessions: 80 }[args.phase]
+  const first = { main: 0, states: 40, "git-missing": 60, sessions: 80, operations: 120 }[
+    args.phase
+  ]
   counters.light = first
   counters.dark = first
   // No animation in pictures: every transition ends at once (index.css).
@@ -738,6 +925,7 @@ export async function runShotsCheck(
     if (args.phase === "main") await mainPhase(router, queryClient, args)
     else if (args.phase === "states") await statesPhase(router, queryClient, args)
     else if (args.phase === "git-missing") await gitMissingPhase(router, args)
+    else if (args.phase === "operations") await operationsPhase(router, queryClient, args)
     else await sessionsPhase(router, queryClient, args)
   }
   // No named checks: a picture is taken or the phase stops.

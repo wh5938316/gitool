@@ -53,7 +53,7 @@ pub fn locations(repo: &Path) -> Result<Vec<Location>, GitError> {
 /// Reads `git worktree list --porcelain -z`: one NUL-terminated `key value` field per
 /// attribute, and an empty field after each worktree. Unknown attributes are skipped,
 /// so a newer git that reports more does not break this.
-fn parse_worktree_list(raw: &[u8]) -> Result<Vec<Location>, GitError> {
+pub(crate) fn parse_worktree_list(raw: &[u8]) -> Result<Vec<Location>, GitError> {
     let mut locations: Vec<Location> = Vec::new();
     let mut current: Option<Location> = None;
     for field in raw.split(|byte| *byte == 0) {

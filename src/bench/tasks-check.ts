@@ -315,7 +315,8 @@ async function mainPhase(
       location: expected.location ?? "",
       ahead: String(expected.againstBase.ahead),
       behind: String(expected.againstBase.behind),
-      merged: String(expected.merged ?? expected.againstBase.ahead === 0),
+      // Merged only where the manifest says so: having nothing the base lacks is not enough.
+      merged: String(expected.merged ?? false),
       upstream:
         expected.upstream === undefined
           ? ""

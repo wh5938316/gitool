@@ -12,8 +12,8 @@ changes (new files included), its staged changes and what its branch committed s
 left the base. What is on screen follows changes made outside the app (see "Watching"
 below). Each task also says which agent sessions worked on it (see "Agent sessions" below):
 how many and when the last was active on its row, the sessions themselves in a drawer, and
-every session of a repository on a page of its own. Not yet: fetch, pull, merge, pull
-requests.
+every session of a repository on a page of its own. Fetch, pull, push, merge and opening a
+pull request exist in the core (see "Operations" below); the page does not offer them yet.
 
 Archiving a repository (Archive, in its row's menu in the sidebar) takes it out of the
 sidebar: it moves to the archive (the entry at the bottom of the sidebar), keeps its notes
@@ -184,6 +184,109 @@ project folder holds the transcript (where `claude --resume` looks). When that d
 gone the command is still given, with `directoryExists` false: any other directory could
 resume the agent in the wrong checkout.
 
+## Operations
+
+Fetch, pull, push, merge and opening a pull request are in `gitool-core` (`operations`): a
+small fixed set with typed parameters, so that the page and later an embedded agent call the
+same thing. Each has three steps.
+
+- **Preview** reads and never writes: `git status` runs with `--no-optional-locks` (no index
+  refresh, no lock an agent committing in that folder could trip over), and the merge
+  prediction (`git merge-tree --write-tree`) writes its trees into a throwaway object directory
+  under the system's temporary folder, with the repository's objects as an alternate, so
+  nothing is left in the repository and the watcher sees nothing. It returns a title naming
+  the branch and the folder ("Merge feat/login into main, in app"), what will happen in plain
+  words, the exact commands (as a person would type them, without the options every git call
+  shares), what stands in the way (the operation is then unavailable), warnings, the files a
+  merge would conflict on, and the snapshot it read.
+- **Confirm** is the page's (fetch skips it).
+- **Run** takes the snapshot back, reads again and refuses, running nothing, when anything
+  differs (the page previews again). Only one operation runs per repository at a time. Each
+  command's output is passed on line by line (a progress line ending in a carriage return
+  marked as such). A run ends done, refused, failed or cancelled, with git's or gh's own
+  words kept. Steps that use the network can be cancelled; every step is stopped after 300 s
+  (SIGTERM to its whole process group, SIGKILL 3 s later).
+
+Nothing waits for a person: every command runs in a session of its own (no terminal, so ssh,
+gpg's pinentry and hooks cannot open one) with stdin closed (the pull request's description is
+the only input), and with `GIT_TERMINAL_PROMPT=0`, `GIT_ASKPASS=` (empty: no askpass program),
+`SSH_ASKPASS_REQUIRE=never`, `GCM_INTERACTIVE=never`, `GIT_EDITOR=false`,
+`GIT_SEQUENCE_EDITOR=false`, `GIT_MERGE_AUTOEDIT=no`, `GIT_PAGER=cat`, `PAGER=cat`, no
+`GPG_TTY`. gh also gets `GH_PROMPT_DISABLED=1`, `GH_NO_UPDATE_NOTIFIER=1`,
+`GH_NO_EXTENSION_UPDATE_NOTIFIER=1`, `GH_SPINNER_DISABLED=1`, `GH_TELEMETRY=false`,
+`DO_NOT_TRACK=1`, `NO_COLOR=1`, `CLICOLOR=0`, `GH_PAGER=cat`, `GH_EDITOR=false`, and never
+an inherited `GH_HOST`, `GH_REPO`, `GH_FORCE_TTY`, `GH_DEBUG`. Hooks run as git runs them,
+with the same PATH as every other git call, and their output is part of the stream. A commit
+signing program runs as configured; one that hangs is stopped with the step.
+
+What each runs (every git step also gets `--no-optional-locks -C <folder>` and the environment
+above, but not the reads' `--literal-pathspecs` and `-c core.quotePath=false`, which git would
+pass on to hooks):
+
+| Operation                      | Commands                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fetch (repository)             | `git fetch --all --prune --no-prune-tags --no-recurse-submodules --progress`, in the main checkout                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Pull (branch with an upstream) | `git fetch --no-prune --no-prune-tags --no-recurse-submodules <remote> refs/heads/<x>` (not for a local upstream); then, only if that shows a fast-forward: `git -c branch.<b>.mergeOptions= merge --ff-only --no-squash --no-autostash --no-overwrite-ignore refs/remotes/<remote>/<x>` in the folder where the branch is checked out, or `git fetch --no-prune --no-prune-tags --no-write-fetch-head . refs/remotes/<remote>/<x>:refs/heads/<b>` when it is checked out nowhere (FETCH_HEAD stays: it says when the remotes were last fetched). Diverged: says so, nothing else changes. Never a merge commit, never a rebase |
+| Push                           | `git push --porcelain --progress --no-follow-tags --recurse-submodules=no [--set-upstream] <remote> refs/heads/<b>:refs/heads/<b>`: to the upstream when the branch follows its own name there; otherwise it is a first push (also for a branch made with `git switch -c feat/x origin/main`, which follows `origin/main`, and for one following a local branch): to `branch.<b>.pushRemote`, `remote.pushDefault`, `origin` or the only remote, under its own name, and afterwards it follows `<remote>/<b>`. Never forced; nothing goes to the branch it followed before                                                      |
+| Merge                          | `git -c branch.<into>.mergeOptions= merge --no-ff --commit --no-squash --no-edit --no-autostash --no-overwrite-ignore --strategy=ort --no-strategy-option -m "Merge branch '<b>' into <into>" refs/heads/<b>`, in the folder where `<into>` is checked out. `<into>` is the local branch named like the base (`origin/main` → `main`, `origin/release/2.0` → `release/2.0`). Not offered when that folder has uncommitted changes to tracked files or something under way, or when conflicts are predicted (the files are listed). A merge that fails is aborted (`git merge --abort`) and the folder checked to be as it was   |
+| Open a pull request            | the push above when the branch is not pushed or has unpushed commits, then `gh pr create --repo=github.com/<owner>/<name> --base=<base> --head=<x> --title=<title> --body-file=- [--draft]` with the description on stdin                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+Pull request state is `gh pr list --repo=github.com/<owner>/<name> --state=all --limit=200
+--json=number,state,isDraft,title,headRefName,headRefOid,baseRefName,url,isCrossRepository,updatedAt`
+for the repository of `origin` (or the first other remote) on github.com, kept in memory only.
+It is asked for when the page opens a repository (unless read in the last 5 minutes), after an
+operation, on a manual refresh, and on focus when older than 5 minutes. A branch's pull request
+is the newest one from the same repository (never a fork's) whose head is the branch's name
+(a branch is only ever pushed under its own name), open before merged before closed. A pull request is opened in the browser by its number: the core
+looks up the URL gh gave and refuses anything that is not https.
+
+**Merged.** A task reads as merged when its pull request was merged and the branch has not
+moved since (its tip is the pull request's head commit), or when the base has every commit of
+it and it had commits of its own: its tip came in through a merge commit (`git name-rev` names
+it with a `^` from the base), or this clone's reflog shows it moved after it was created (it
+was committed to, then fast-forward merged). A branch created at a commit of the base and never
+committed to is not merged. Limits: a fast-forward merged branch without a reflog (expired, or
+made by `git fetch`) reads as not merged, as does one checked out from a teammate's branch and
+fast-forward merged without a commit here; a branch created at another task's tip that later
+came in through a merge reads as merged, and so does one moved by hand onto a commit of the
+base. The base's local copy is never "merged".
+
+**On screen.** The repository's top bar has **Fetch**: it runs at once, without asking; its
+tooltip says when the remotes were last fetched (the newest `FETCH_HEAD` of the repository's
+checkouts, so a fetch from a terminal or by an agent counts too); clicked while it runs, it
+stops the fetch. Done, the status pill says so; a failure opens the dialog below with git's
+words. A task row shows its pull request as a small mark (`#12`, its state as an icon, the
+title on hover; a click opens it on GitHub) and `↑n ↓m` only when the branch was pushed and
+differs from its upstream. A branch that does not follow its own name on a remote (made with
+`git switch -c feat/x origin/main`, it follows `origin/main`) is "not pushed yet" and shows no
+counts: its distance from `origin/main` is already how far it is ahead of the base. The row's
+menu (and the task page's "…") has **Pull**, **Push**, **Merge into `<branch>`…** and, in a
+repository on GitHub, **Open pull request…**, or **Open #n on GitHub** and **Copy link** when
+its pull request is open. What each would do is asked in one call when the menu opens; each
+item has a second line from the start ("Checking…", then what it would do or why it cannot),
+so nothing moves when the answers come, and one that cannot run is drawn faint with the reason
+and still opens its dialog, where the whole reason is. The dialog's title names the branch and
+the folder ("Merge feat/login into main, in app", never "the base"); then what will happen,
+warnings, what stands in the way, the conflicting files, and the commands a fold away. While it
+runs, the output is a fold away with its last line showing, and network steps have Cancel.
+Done, the dialog closes and the status pill says what happened; refused, failed or cancelled,
+it stays with git's or gh's words (copyable, paths shown short) and Try again. When a network
+step fails because git could not sign in (it cannot ask for a password, a passphrase or a new
+host key without a terminal), the dialog says to run the shown command once in a terminal and
+then try again, with a button that copies it with a `cd` to its folder; for gh not logged in,
+the command is `gh auth login`. A repository on GitHub whose pull requests cannot be read (no
+gh, not logged in, no network) shows a faint struck-out "PRs" in its top bar, the reason on
+hover; nothing else changes, and a repository not on GitHub never runs gh.
+
+**Offline mode.** In `gitool-core`'s tests and in every self-test (any process with
+`GITOOL_SELFTEST` set), every git command gets `GIT_ALLOW_PROTOCOL=file` (git refuses https,
+ssh and git transports before connecting; local bare repositories still work as remotes) and
+leaves out the global and system git configuration (`GIT_CONFIG_GLOBAL=/dev/null`,
+`GIT_CONFIG_NOSYSTEM=1`), a gh that does not live under the system's temporary folder (or
+`/tmp`) is refused before it starts (`--version` included), and an operation refuses to change a
+repository outside those folders. Tests use local bare repositories as remotes and a fake gh
+script; no test has run a real push or a real `gh pr create`.
+
 ## Data
 
 - git state is read live on every view, whenever the window regains focus and whenever the
@@ -251,9 +354,21 @@ Every result carries `display`: where the window was (`placement`, `activated`),
 display's name, scale factor, size in points and pixels, whether it is built in, and
 whether the window lies wholly inside its free area.
 
+**Displays.** Before every launch, `bench/launch.mjs` (which every runner goes through, the
+diff benchmark and the `sessions` runner included) asks macOS whether the lid is open
+(`ioreg`) and how many displays are online (`system_profiler`; mirrored displays count as
+one), and launches nothing unless the lid is open and at least two displays are online.
+Otherwise the runner ends at once, before the launch, with `<name>: NOT LAUNCHED (<why>)` and
+exit code 5, which is neither a pass nor a failure; a question macOS does not answer refuses
+too. `GITOOL_SELFTEST_ONE_DISPLAY_OK=1` lets any one display do, lid open or not: set it only
+when the owner has said that one display is fine (the window then comes to the front and takes
+the keyboard). A check without a runner of its own goes through the same gate with
+`node bench/launch.mjs <check>`; starting the binary directly, as below, is not gated.
+
 ```sh
-GITOOL_SELFTEST=ping ./target/release/gitool     # page-to-Rust round trip
-GITOOL_SELFTEST=frames ./target/release/gitool   # is the window getting animation frames
+node bench/launch.mjs ping                       # page-to-Rust round trip, gated
+node bench/launch.mjs frames                     # is the window getting animation frames
+GITOOL_SELFTEST=ping ./target/release/gitool     # the same, not gated
 ```
 
 ```sh
@@ -291,8 +406,9 @@ the check has a limit and names what it waited for when it runs out; each launch
 # the first waits for it, the next show the repository before it answers (with the PATH
 # remembered from before), a different answer is taken over and read with once, the same
 # answer reads nothing again, a remembered PATH without git waits instead of saying git is
-# missing, and a shell that fails keeps the remembered PATH. Prints no PATH; says when the
-# login shell's git is the bare PATH's too.
+# missing, and a shell that fails keeps the remembered PATH. The gh on PATH is refused
+# (offline mode); a fake gh under the scratch folder is chosen in Settings and works. Prints no
+# PATH; says when the login shell's git is the bare PATH's too.
 node bench/tools-selftest.mjs /tmp/gitool-tools
 
 # watching: the page asks, the runner changes the sample from outside (edits, a new file, a
@@ -320,15 +436,37 @@ node bench/watch-selftest.mjs /tmp/gitool-watch
 # the wheel only while it overflows, a row of Settings opening on a click, typing that moves
 # nothing. The runner adds and deletes a branch when the page asks (`ui-cue`).
 node bench/ui-selftest.mjs /tmp/gitool-ui
+
+# the operations on screen, offline, on a sample made afresh every run (under the temporary
+# folder, or the runner stops: gitool refuses to change a repository anywhere else in a
+# self-test): two repositories, one with a local bare remote and someone else pushing to it,
+# one named as acme/hub on github.com that pushes to a local bare repository, and a fake gh
+# (bench/fake-gh.mjs) chosen in Settings. Fetch (and its time), pull in a folder and on a ref
+# alone, push, a first push of a task made from origin/main (it then follows its own name;
+# the remote's main untouched), merge into main and push main (the task then reads merged),
+# a merge predicted to conflict, a push that cannot sign in (a pre-push hook prints git's
+# words), a push cancelled while it hangs, a task merged by a merge commit, one whose pull
+# request was merged, one moved after that, a just-created branch (not merged), pull request
+# marks, open and copy, opening a pull request through its form, a fetch that fails, the task
+# page; pull requests not read again on refreshes or focus. Afterwards the runner checks the
+# remotes, what gh was asked and the description it got on stdin.
+node bench/operations-selftest.mjs /tmp/gitool-operations
+
+# the same operations without a window: previews and runs every one on the sample (and
+# changes it: make it again before the self-test)
+node bench/make-operations-sample.mjs /tmp/gitool-operations
+cargo run -p gitool-core --example operations -- /tmp/gitool-operations
 ```
 
 Scripted events are not a person's: the side buttons, ⌘[ and the wheel are events the page
 makes for itself, so the check shows what the page does with them, not that WebKit delivers
 them (see docs/ui-magpie-reference.md for what has to be tried by hand).
 
-### PASS, FAIL, INCOMPLETE, VOID
+### PASS, FAIL, INCOMPLETE, VOID, NOT LAUNCHED
 
-Every runner ends with one of four words. `PASS`: every check held. `FAIL`: a check did not
+Every runner ends with one of these words. `NOT LAUNCHED` (exit 5): the display check above
+refused, so nothing was opened and nothing judged; run it again when the lid is open and two
+displays are online. Otherwise one of four. `PASS`: every check held. `FAIL`: a check did not
 hold, or the run stopped on an error, and the report says which check or which step.
 `INCOMPLETE` (watch, tasks): the run went through but a part that needs something it did
 not have (the window drawn for a scroll position) is listed as `skipped`. `VOID`: the window
@@ -370,7 +508,11 @@ the last scan and the defaults), and saves a picture of each from the window's o
 capture: no Screen Recording permission, and an unfocused window works). The session folders
 in Settings are synthetic in every launch: empty ones in the first three, and in the session
 pages' launch the sample's, with a synthetic home folder so the defaults pictured are
-synthetic too. Neither `:hover`
+synthetic too. gh in Settings is a fake one under the temporary folder (the real one is refused
+offline). A last launch pictures the operations on bench/make-operations-sample.mjs: menus
+while asking and answered, the dialogs (conflicts, merge, first push, pull, running, output,
+cancelled, sign-in failure, pull request form, failed fetch), pull request marks and the quiet
+note when they cannot be read. Neither `:hover`
 nor keyboard focus can be produced from the page (the window is not the key window, and
 WebKit does not count a script's focus as the keyboard's), so the pictures show what open
 menus reveal, never a focus ring; the snapshot also leaves out the blur behind popovers. It writes the pictures, `index.json` and an

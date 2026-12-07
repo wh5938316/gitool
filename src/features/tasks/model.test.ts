@@ -42,8 +42,9 @@ const branch = (name: string, path: string | null = null): Branch => ({
   tipTime: 1_780_000_000,
   tipSubject: `work on ${name}`,
   upstream: null,
-  againstBase: { ahead: 1, behind: 0, merged: false },
+  againstBase: { ahead: 1, behind: 0, merged: false, mergedBy: null },
   location: path,
+  pullRequest: null,
 })
 
 const overview: RepositoryOverview = {
@@ -76,6 +77,14 @@ const overview: RepositoryOverview = {
   ],
   gitMs: 3,
 }
+
+/** A comparison with the base; merged ones are merged by the base. */
+const against = (ahead: number, behind: number, merged: boolean) => ({
+  ahead,
+  behind,
+  merged,
+  mergedBy: merged ? ("base" as const) : null,
+})
 
 describe("buildTaskList", () => {
   const notes = [
@@ -161,19 +170,28 @@ describe("labels", () => {
   })
 
   it("describes a branch against the base", () => {
-    expect(describeAgainstBase({ ahead: 0, behind: 0, merged: true })).toBe("even with base")
-    expect(describeAgainstBase({ ahead: 0, behind: 2, merged: true })).toBe("merged · 2 behind")
-    expect(describeAgainstBase({ ahead: 2, behind: 3, merged: false })).toBe("2 ahead, 3 behind")
-    expect(describeAgainstBase({ ahead: 1, behind: 0, merged: false })).toBe("1 ahead")
+    expect(describeAgainstBase(against(0, 0, true))).toBe("even with base")
+    expect(describeAgainstBase(against(0, 2, true))).toBe("merged · 2 behind")
+    // Created at an older commit of the base and never committed to: not merged.
+    expect(describeAgainstBase(against(0, 2, false))).toBe("2 behind")
+    expect(describeAgainstBase(against(2, 3, false))).toBe("2 ahead, 3 behind")
+    expect(describeAgainstBase(against(1, 0, false))).toBe("1 ahead")
     expect(describeAgainstBase(null)).toBe("")
   })
 
-  it("describes the upstream", () => {
-    expect(describeUpstream(null)).toBe("no upstream")
-    const upstream = { name: "origin/x", ahead: 1, behind: 1, gone: false }
-    expect(describeUpstream(upstream)).toBe("1 to push, 1 to pull")
-    expect(describeUpstream({ ...upstream, ahead: 0, behind: 0 })).toBe("up to date")
-    expect(describeUpstream({ ...upstream, gone: true })).toBe("upstream gone")
+  it("describes the upstream, and a branch not pushed yet", () => {
+    const upstream = { name: "origin/x", ahead: 1, behind: 1, gone: false, ownName: true }
+    const on = (value: typeof upstream | null) => ({ ...branch("x"), upstream: value })
+    expect(describeUpstream(on(null))).toBe("not pushed yet")
+    expect(describeUpstream(on(upstream))).toBe("1 to push, 1 to pull")
+    expect(describeUpstream(on({ ...upstream, ahead: 0, behind: 0 }))).toBe("up to date")
+    expect(describeUpstream(on({ ...upstream, gone: true }))).toBe(
+      "origin/x is gone from the remote"
+    )
+    // Made with `git switch -c x origin/main`: its upstream is the base.
+    expect(describeUpstream(on({ ...upstream, name: "origin/main", ownName: false }))).toBe(
+      "not pushed yet; follows origin/main until its first push"
+    )
   })
 
   it("says how long ago", () => {

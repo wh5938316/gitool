@@ -47,6 +47,8 @@ export type ToolsArgs = {
   wrapper: string
   /** A file that is not executable. */
   notExecutable: string
+  /** A fake gh under the temporary folder (bench/fake-gh.mjs), chosen in `resolve`. */
+  fakeGh: { path: string; version: string }
   /** The remember phases: the git wrapper on each PATH the fake shell gives. */
   slowShell?: { delayMs: number; gitA: string; gitB: string; gitC: string }
 }
@@ -119,17 +121,24 @@ async function registered(repo: string) {
   return added.repository
 }
 
-async function resolvePhase(router: AnyRouter, args: ToolsArgs, checks: Checks, report: Report) {
+async function resolvePhase(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  args: ToolsArgs,
+  checks: Checks,
+  report: Report
+) {
   log("the environment")
   const tools = await ask("the environment", backend.toolsInfo())
   report["tools"] = summary(tools)
   checks["pathFromTheLoginShell"] = tools.pathSource.kind === "loginShell"
   checks["gitIsTheLoginShellsGit"] = tools.git.path === args.expectedGit
   checks["gitReportsAVersion"] = (tools.git.version ?? "") !== "" && tools.git.problem === null
-  // gh is not needed yet: found or "not found", never an error.
-  checks["ghFoundOrNotFound"] =
-    (tools.gh.path !== null && tools.gh.problem === null) ||
-    (tools.gh.path === null && tools.gh.problem === "not found")
+  // A self-test runs offline: a gh outside the temporary folder is refused even for its
+  // version (gitool_core::guard), so it shows as not found or as refused, never as usable.
+  checks["ghNotFoundOrRefusedOffline"] =
+    (tools.gh.path === null && tools.gh.problem === "not found") ||
+    (tools.gh.problem ?? "").includes("offline mode")
 
   log("reading a repository")
   const repository = await registered(args.repo)
@@ -141,6 +150,17 @@ async function resolvePhase(router: AnyRouter, args: ToolsArgs, checks: Checks, 
   }
   checks["overviewReads"] = overview.branches.length > 0 && overview.locations.length > 0
 
+  log("choosing gh")
+  // The gh on PATH is refused offline; a gh under the temporary folder works.
+  const withGh = await ask("choosing the fake gh", backend.toolPathSet("gh", args.fakeGh.path))
+  checks["ghWorks"] =
+    withGh.gh.path === args.fakeGh.path &&
+    withGh.gh.version === args.fakeGh.version &&
+    withGh.gh.problem === null
+  // Chosen behind the page's back (Settings' own field updates this itself): the tools are
+  // kept until something changes them, so they are put in as the backend answered.
+  queryClient.setQueryData(queryKeys.tools, withGh)
+
   log("the settings page")
   await within("the navigation to /settings", router.navigate({ to: "/settings" }), UI_MS)
   await shown("Settings to show git", () => gitRow()?.dataset["toolVersion"] !== undefined)
@@ -148,9 +168,13 @@ async function resolvePhase(router: AnyRouter, args: ToolsArgs, checks: Checks, 
   checks["settingsShowsGit"] =
     gitRow()?.dataset["toolPath"] === args.expectedGit &&
     gitRow()?.dataset["toolVersion"] === tools.git.version
-  checks["settingsShowsGh"] =
-    one('[data-tool="gh"] [data-tool-state="ok"]') !== null ||
-    one('[data-tool="gh"] [data-tool-state="not-found"]') !== null
+  // The page may still show what it read before gh was chosen: wait for the new answer.
+  checks["settingsShowsGh"] = await pollUntil(
+    () =>
+      one('[data-tool="gh"] [data-tool-state="ok"]') !== null &&
+      one('[data-tool="gh"]')?.dataset["toolVersion"] === args.fakeGh.version,
+    UI_MS
+  )
   // git's path shown short (with the folders above it), whole on hover, copied on click.
   const gitPath = await checkPathLabel(
     one(`[data-tool="git"] [data-tool-state="ok"] [data-path-label]`),
@@ -403,7 +427,7 @@ export async function runToolsCheck(
     // the defaults are this person's own, so point it at none before Settings is opened.
     await backend.sessionRootsSet([])
     return args.phase === "resolve"
-      ? resolvePhase(router, args, checks, report)
+      ? resolvePhase(router, queryClient, args, checks, report)
       : args.phase === "missing"
         ? missingPhase(router, args, checks, report)
         : args.phase === "fallback"

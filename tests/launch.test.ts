@@ -3,11 +3,19 @@ import { PassThrough } from "node:stream"
 import { describe, expect, it } from "vitest"
 
 import {
+  NOT_LAUNCHED_EXIT,
+  ONE_DISPLAY_ENV,
   RESULT_MARKER,
+  VOID_EXIT,
+  displayVerdict,
   eachLine,
   failedBeforeVoid,
   findReport,
   frozenVoid,
+  gateLaunch,
+  launchApp,
+  parseClamshell,
+  parseDisplays,
   voidReason,
 } from "../bench/launch.mjs"
 
@@ -105,5 +113,157 @@ describe("a launch during which the machine slept", () => {
     expect(pass["frozen"]).toEqual(frozen)
     const page = { void: { reason: "no animation frame for 6 s", step: "s", failedBefore: ["x"] } }
     expect(failedBeforeVoid(frozenVoid(page, frozen, "step"))).toEqual(["x"])
+  })
+})
+
+/** A system_profiler report with one entry per display, as `[online, mirrored]`. */
+function profilerReport(displays: ReadonlyArray<[boolean, boolean]>): string {
+  return JSON.stringify({
+    SPDisplaysDataType: [
+      {
+        _name: "Synthetic GPU",
+        spdisplays_ndrvs: displays.map(([online, mirrored], index) => ({
+          _name: `Display ${index}`,
+          spdisplays_mirror: mirrored ? "spdisplays_on" : "spdisplays_off",
+          ...(online ? { spdisplays_online: "spdisplays_yes" } : {}),
+        })),
+      },
+      { _name: "A GPU with nothing attached" },
+    ],
+  })
+}
+
+/** The verdict without the owner's override. */
+const refused = (probe: Parameters<typeof displayVerdict>[0]) => displayVerdict(probe, {})
+
+/** Stands in for process.exit: records the code and stops the caller, as exit would. */
+function stoppingExit() {
+  const codes: Array<number> = []
+  const exit = (code: number): never => {
+    codes.push(code)
+    throw new Error(`exit ${code}`)
+  }
+  return { codes, exit }
+}
+
+describe("the display gate", () => {
+  const twoOpen = { lid: "open", online: 2, mirrored: false } as const
+
+  it("reads the lid from ioreg", () => {
+    expect(parseClamshell('  | "AppleClamshellState" = No\n')).toBe("open")
+    expect(parseClamshell('"AppleClamshellCausesSleep" = No\n"AppleClamshellState" = Yes')).toBe(
+      "closed"
+    )
+    expect(parseClamshell("+-o Root  <class IORegistryEntry>\n")).toBeUndefined()
+  })
+
+  it("counts only displays that say they are online", () => {
+    expect(
+      parseDisplays(
+        profilerReport([
+          [true, false],
+          [true, false],
+        ])
+      )
+    ).toEqual({
+      online: 2,
+      mirrored: false,
+    })
+    expect(
+      parseDisplays(
+        profilerReport([
+          [true, false],
+          [false, false],
+        ])
+      )
+    ).toEqual({
+      online: 1,
+      mirrored: false,
+    })
+    expect(
+      parseDisplays(
+        profilerReport([
+          [true, true],
+          [true, true],
+        ])
+      )?.mirrored
+    ).toBe(true)
+    expect(parseDisplays("not json")).toBeUndefined()
+    expect(parseDisplays("{}")).toBeUndefined()
+  })
+
+  it("launches with the lid open and two displays, and refuses everything else", () => {
+    expect(displayVerdict(twoOpen, {}).launch).toBe(true)
+    const closed = refused({ ...twoOpen, lid: "closed" })
+    expect(closed.launch).toBe(false)
+    expect(closed.reason).toMatch(/^the lid is closed; set GITOOL_SELFTEST_ONE_DISPLAY_OK=1/)
+    expect(refused({ ...twoOpen, online: 1 }).reason).toMatch(/^1 display is online/)
+    expect(refused({ ...twoOpen, mirrored: true }).reason).toMatch(/mirror each other/)
+    expect(refused({ online: 2 }).reason).toMatch(/no lid was found/)
+    expect(refused({ problem: "ioreg failed" })).toEqual({ launch: false, reason: "ioreg failed" })
+    expect(refused(undefined).launch).toBe(false)
+  })
+
+  it("lets the owner's override allow one display, but not none", () => {
+    const override = { [ONE_DISPLAY_ENV]: "1" }
+    expect(displayVerdict({ lid: "closed", online: 1 }, override).launch).toBe(true)
+    expect(displayVerdict({ online: 1 }, override).launch).toBe(true)
+    expect(displayVerdict({ lid: "open", online: 0 }, override).launch).toBe(false)
+    expect(displayVerdict({ problem: "no answer" }, override).launch).toBe(false)
+    // Only "1" counts: a stray value is not the owner's word.
+    expect(displayVerdict({ lid: "open", online: 1 }, { [ONE_DISPLAY_ENV]: "yes" }).launch).toBe(
+      false
+    )
+  })
+
+  it("ends the runner, unlaunched, with its own exit code and outcome line", () => {
+    const { codes, exit } = stoppingExit()
+    const lines: Array<string> = []
+    expect(() =>
+      gateLaunch({
+        name: "shots self-test",
+        probe: () => ({ lid: "open", online: 1 }),
+        env: {},
+        exit,
+        log: (line) => lines.push(line),
+      })
+    ).toThrow("exit 5")
+    expect(codes).toEqual([NOT_LAUNCHED_EXIT])
+    expect(NOT_LAUNCHED_EXIT).not.toBe(VOID_EXIT)
+    expect([0, 1, 2, 3, 4]).not.toContain(NOT_LAUNCHED_EXIT)
+    expect(lines).toEqual([expect.stringMatching(/^shots self-test: NOT LAUNCHED \(1 display/)])
+    const verdict = gateLaunch({ name: "x", probe: () => twoOpen, env: {}, exit, log: () => {} })
+    expect(verdict.launch).toBe(true)
+    expect(codes).toEqual([NOT_LAUNCHED_EXIT])
+  })
+
+  it("asks before every launch and starts nothing when refused", async () => {
+    let asked = 0
+    let spawned = 0
+    const { codes, exit } = stoppingExit()
+    const launch = () =>
+      launchApp({
+        app: "/nonexistent/gitool-launch-test",
+        env: {},
+        check: "ping",
+        echo: false,
+        onSpawn: () => {
+          spawned += 1
+        },
+        gate: {
+          probe: () => {
+            asked += 1
+            return { lid: "closed", online: 1 }
+          },
+          env: {},
+          exit,
+          log: () => {},
+        },
+      })
+    await expect(launch()).rejects.toThrow("exit 5")
+    await expect(launch()).rejects.toThrow("exit 5")
+    expect(asked).toBe(2)
+    expect(spawned).toBe(0)
+    expect(codes).toEqual([NOT_LAUNCHED_EXIT, NOT_LAUNCHED_EXIT])
   })
 })

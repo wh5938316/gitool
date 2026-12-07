@@ -1,0 +1,612 @@
+import type { QueryClient } from "@tanstack/react-query"
+import type { AnyRouter } from "@tanstack/react-router"
+
+import { judgeRun, trackedChecks } from "@/bench/frames"
+import { hover, key as pressKey, leave, press } from "@/bench/pointer"
+import { pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { replaceClipboard } from "@/features/paths/clipboard"
+import { queryKeys } from "@/features/repos/query"
+import { backend } from "@/lib/backend"
+import type { RepositoryPullRequests } from "@/lib/bindings/RepositoryPullRequests"
+
+/** What bench/make-operations-sample.mjs built, from its manifest.json. */
+export type OperationsArgs = {
+  root: string
+  app: string
+  hub: string
+  gh: string
+  appFolder: string
+  pullRequests: { open: number; merged: number; moved: number; created: number }
+  createdUrl: string
+  conflictFile: string
+  /** The description typed into the pull request form; the runner compares gh's stdin. */
+  body: string
+}
+
+type Checks = Record<string, boolean>
+type Report = Record<string, unknown>
+
+const RUN_MS = 300_000
+const CALL_MS = 20_000
+const UI_MS = 15_000
+
+let step = "starting"
+let timeouts: Array<string> = []
+
+function log(next: string) {
+  step = next
+  void backend.selftestLog(`operations +${(performance.now() / 1000).toFixed(1)}s: ${next}`)
+}
+
+const ask = <T>(what: string, promise: Promise<T>) => within(what, promise, CALL_MS)
+
+async function eventually(
+  what: string,
+  condition: () => Promise<boolean> | boolean,
+  ms = UI_MS
+): Promise<boolean> {
+  const held = await pollUntil(condition, ms)
+  if (!held) timeouts.push(`${what} (${seconds(ms)})`)
+  return held
+}
+
+async function required(what: string, condition: () => Promise<boolean> | boolean, ms = UI_MS) {
+  if (!(await eventually(what, condition, ms)))
+    throw new Error(`timed out after ${seconds(ms)} waiting for ${what}`)
+}
+
+const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)]
+const one = (selector: string) => document.querySelector<HTMLElement>(selector)
+const attr = (value: string) => CSS.escape(value)
+const row = (branch: string) => one(`[data-task-row="${attr(branch)}"]`)
+const rowData = (branch: string, name: string) => row(branch)?.dataset[name]
+const dialog = () => one('[data-dialog="operation"]')
+const dialogText = () => dialog()?.textContent ?? ""
+const pill = () => one("[data-status-pill]")
+const openMenuItem = (action: string) =>
+  one(`[role="menu"][data-open] [data-action="${attr(action)}"]`)
+const openMenu = () => one('[role="menu"][data-open]')
+// Its layout height: an opening transform does not change it.
+const menuHeight = () => openMenu()?.offsetHeight ?? 0
+
+/** The word "base" in a dialog: the confirmation names branches and folders instead. */
+const saysBase = (text: string) => /\bbase\b/i.test(text)
+
+async function noMenuOpen() {
+  if (openMenu() !== null) pressKey("Escape")
+  await required("the open menu to close", () => one('[role="menu"]') === null, 5000)
+}
+
+async function noDialog() {
+  if (dialog() !== null) {
+    const close =
+      one('[data-dialog="operation"] [data-action="operation-close"]') ??
+      one('[data-dialog="operation"] [data-action="operation-cancel"]')
+    close?.click()
+  }
+  await required("the dialog to close", () => dialog() === null, 5000)
+}
+
+/** Opens `branch`'s "…" menu and waits for what its actions would do. */
+async function openRowMenu(branch: string) {
+  await noMenuOpen()
+  const button = row(branch)?.querySelector<HTMLElement>("[data-row-menu]")
+  if (button == null) throw new Error(`the ${branch} row has no menu button`)
+  press(button)
+  await required(`the menu of ${branch}`, () => openMenu() !== null)
+}
+
+const actionsReady = () =>
+  all('[role="menu"][data-open] [data-action^="operation-"][data-available]').every(
+    (item) => item.dataset["available"] !== ""
+  )
+
+/** Picks `action` from `branch`'s menu once the menu knows what each action would do. */
+async function fromRowMenu(branch: string, action: string) {
+  await openRowMenu(branch)
+  await required(`the actions of ${branch} to be asked`, actionsReady)
+  const item = openMenuItem(action)
+  if (item === null) throw new Error(`the menu of ${branch} has no ${action}`)
+  press(item)
+}
+
+/** Waits for the dialog's preview, opens its commands, and reports what it says. */
+async function readDialog(what: string) {
+  await required(
+    `the ${what} dialog's preview`,
+    () =>
+      one('[data-dialog="operation"] [data-summary]') !== null ||
+      one('[data-dialog="operation"] [data-blocker]') !== null
+  )
+  await required(`the ${what} preview to settle`, () => dialog()?.dataset["reading"] === "false")
+  // No commands when nothing would run (a merge predicted to conflict).
+  const commandsFold = one('[data-dialog="operation"] [data-fold="commands"]')
+  const foldedAtFirst = commandsFold?.dataset["foldOpen"] === "false"
+  if (commandsFold !== null) {
+    one('[data-dialog="operation"] [data-fold-toggle="commands"]')?.click()
+    await eventually(
+      "the commands to unfold",
+      () => one('[data-dialog="operation"] [data-fold="commands"]')?.dataset["foldOpen"] === "true"
+    )
+  }
+  return {
+    title: one("[data-operation-title]")?.textContent ?? "",
+    text: dialogText(),
+    steps: all("[data-dialog='operation'] [data-step-display]").map(
+      (element) => element.textContent
+    ),
+    blockers: all("[data-dialog='operation'] [data-blocker]").map((element) => element.textContent),
+    warnings: all("[data-dialog='operation'] [data-warning]").map((element) => element.textContent),
+    conflicts: all("[data-dialog='operation'] [data-conflict]").map(
+      (element) => element.dataset["conflict"] ?? ""
+    ),
+    confirmEnabled:
+      one('[data-dialog="operation"] [data-action="operation-confirm"]')?.hasAttribute(
+        "disabled"
+      ) === false,
+    foldedAtFirst,
+  }
+}
+
+/** Presses the dialog's yes and waits for the pill saying it was done. */
+async function confirmAndWaitDone(what: string, pillText: string): Promise<boolean> {
+  one('[data-dialog="operation"] [data-action="operation-confirm"]')?.click()
+  return eventually(
+    `${what} to be done`,
+    () => dialog() === null && pill()?.textContent.includes(pillText) === true,
+    60_000
+  )
+}
+
+async function goToRepository(router: AnyRouter, id: number) {
+  await within(
+    "the navigation to the repository",
+    router.navigate({ to: "/repos/$repoId", params: { repoId: String(id) } }),
+    UI_MS
+  )
+  await required("the task list", () => one("[data-task-row]") !== null)
+}
+
+async function appPhase(
+  router: AnyRouter,
+  args: OperationsArgs,
+  app: number,
+  checks: Checks,
+  report: Report,
+  copied: Array<string>
+) {
+  await goToRepository(router, app)
+  log("app: rows")
+  await required("main to show how far behind it is", () => rowData("main", "pushPull") === "0,2")
+  checks["mergedByAMergeCommitReadsMerged"] =
+    rowData("feat/merged", "merged") === "true" &&
+    rowData("feat/merged", "mergedBy") === "base" &&
+    row("feat/merged")?.querySelector("[data-against-base]") !== null
+  checks["aJustCreatedBranchIsNotMerged"] =
+    rowData("fresh", "merged") === "false" &&
+    row("fresh")?.querySelector("[data-against-base]") === null
+  checks["upstreamCountsShowOnlyWhenApart"] =
+    rowData("feat/clean", "pushPull") === "1,0" &&
+    rowData("feat/behind", "pushPull") === "0,1" &&
+    rowData("feat/merged", "pushPull") === "" &&
+    row("feat/merged")?.querySelector("[data-push-pull-mark]") === null
+  // Made from origin/main: its upstream is the base, so no "1 to push" on the row.
+  checks["aTaskNotPushedYetShowsNoUpstreamCounts"] =
+    rowData("feat/new", "ownUpstream") === "false" &&
+    rowData("feat/new", "pushPull") === "" &&
+    row("feat/new")?.querySelector("[data-push-pull-mark]") === null
+  checks["noPullRequestBitsWithoutGitHub"] =
+    one("[data-pull-request]") === null && one("[data-pull-requests-problem]") === null
+  report["appRows"] = Object.fromEntries(
+    all("[data-task-row]").map((element) => [
+      element.dataset["taskRow"],
+      `${element.dataset["merged"] ?? ""}|${element.dataset["pushPull"] ?? ""}`,
+    ])
+  )
+
+  log("app: fetch")
+  const fetchButton = one('[data-action="fetch"]')
+  if (fetchButton === null) throw new Error("the top bar has no Fetch")
+  // The sample was fetched when it was made: the time is known once it was read.
+  await eventually("the last fetch time", () => (fetchButton.dataset["lastFetched"] ?? "") !== "")
+  const before = Number(fetchButton.dataset["lastFetched"] ?? "0")
+  hover(fetchButton)
+  checks["fetchSaysWhenItLastRan"] =
+    before > 0 &&
+    (await eventually(
+      "the Fetch tooltip",
+      () => one("[data-fetch-tooltip]")?.textContent.includes("Last fetched") === true
+    ))
+  leave(fetchButton)
+  press(fetchButton)
+  checks["fetchRunsAtOnceAndSaysSo"] = await eventually(
+    "the fetch to be done",
+    () => pill()?.textContent.includes("Fetched every remote") === true && dialog() === null,
+    60_000
+  )
+  checks["fetchBringsWhatIsNew"] = await eventually(
+    "main to be 3 behind after the fetch",
+    () => rowData("main", "pushPull") === "0,3"
+  )
+  checks["fetchTimeMoves"] = await eventually(
+    "the last fetch time to move",
+    () => Number(one('[data-action="fetch"]')?.dataset["lastFetched"] ?? "0") > before
+  )
+
+  log("app: the menu of a task")
+  await openRowMenu("feat/conflict")
+  const items = () => all('[role="menu"][data-open] [data-action^="operation-"]')
+  const atOpen = { height: menuHeight(), items: items().length }
+  await required("the actions of feat/conflict to be asked", actionsReady)
+  await sleep(300)
+  const answered = { height: menuHeight(), items: items().length }
+  report["menu"] = { atOpen, answered }
+  // Off GitHub there is no "Open pull request…": three actions.
+  checks["menuHoldsStillWhenTheAnswersCome"] =
+    atOpen.items === 3 && answered.items === 3 && Math.abs(atOpen.height - answered.height) < 1
+  checks["noPullRequestActionOffGitHub"] = openMenuItem("operation-openPullRequest") === null
+  const item = (action: string) => openMenuItem(action)
+  const detail = (action: string) =>
+    item(action)?.querySelector("[data-action-detail]")?.textContent ?? ""
+  report["conflictMenu"] = Object.fromEntries(
+    ["pull", "push", "merge", "openPullRequest"].map((kind) => [
+      kind,
+      `${item(`operation-${kind}`)?.dataset["available"] ?? ""}: ${detail(`operation-${kind}`)}`,
+    ])
+  )
+  checks["mergeNamesTheBranchItGoesInto"] =
+    item("operation-merge")?.textContent.includes("Merge into main…") === true
+  checks["unavailableActionsSayWhy"] =
+    item("operation-merge")?.dataset["available"] === "false" &&
+    /conflict/.test(detail("operation-merge")) &&
+    item("operation-pull")?.dataset["available"] === "false" &&
+    /diverged/.test(detail("operation-pull")) &&
+    item("operation-push")?.dataset["available"] === "true"
+  const merge = item("operation-merge")
+  if (merge !== null) press(merge)
+  const conflict = await readDialog("conflicting merge")
+  report["conflictDialog"] = conflict
+  checks["predictedConflictsAreListedAndTheMergeCannotRun"] =
+    conflict.title === `Merge feat/conflict into main, in ${args.appFolder}` &&
+    conflict.conflicts.includes(args.conflictFile) &&
+    conflict.blockers.length > 0 &&
+    !conflict.confirmEnabled
+  await noDialog()
+
+  log("app: pull main, in its folder")
+  await fromRowMenu("main", "operation-pull")
+  const pullMain = await readDialog("pull")
+  report["pullMain"] = pullMain
+  checks["commandsAreAFoldAway"] = pullMain.foldedAtFirst
+  checks["pullNamesBranchAndFolder"] =
+    pullMain.title === `Pull main, in ${args.appFolder}` && !saysBase(pullMain.text)
+  checks["pullFastForwardsInTheFolder"] =
+    pullMain.confirmEnabled &&
+    pullMain.steps.some((display) => display.includes("merge --ff-only")) &&
+    (await confirmAndWaitDone("pulling main", "main moved forward to origin/main")) &&
+    (await eventually("main to be even", () => rowData("main", "pushPull") === ""))
+
+  log("app: pull a branch checked out nowhere")
+  await fromRowMenu("feat/behind", "operation-pull")
+  const pullBehind = await readDialog("pull")
+  checks["pullMovesABranchCheckedOutNowhere"] =
+    pullBehind.steps.some((display) => display.includes("--no-write-fetch-head .")) &&
+    (await confirmAndWaitDone("pulling feat/behind", "feat/behind moved forward")) &&
+    (await eventually("feat/behind to be even", () => rowData("feat/behind", "pushPull") === ""))
+
+  log("app: push")
+  await fromRowMenu("feat/clean", "operation-push")
+  const push = await readDialog("push")
+  report["push"] = push
+  checks["pushSendsWhatIsNotPushed"] =
+    push.title === "Push feat/clean to origin/feat/clean" &&
+    push.steps.length === 1 &&
+    push.steps.every((display) => !display.includes("--force")) &&
+    (await confirmAndWaitDone("pushing feat/clean", "Pushed feat/clean")) &&
+    (await eventually("feat/clean to be even", () => rowData("feat/clean", "pushPull") === ""))
+
+  log("app: the first push of a task made from origin/main")
+  await fromRowMenu("feat/new", "operation-push")
+  const first = await readDialog("first push")
+  report["firstPush"] = first
+  checks["aFirstPushSaysWhatTheBranchWillFollow"] =
+    first.title === "Push feat/new to origin/feat/new" &&
+    first.text.includes(
+      "feat/new follows origin/main now; after this push it follows origin/feat/new"
+    ) &&
+    first.steps.some((display) =>
+      display.includes("--set-upstream origin refs/heads/feat/new:refs/heads/feat/new")
+    )
+  checks["aFirstPushMakesTheBranchFollowItsOwnName"] =
+    (await confirmAndWaitDone("pushing feat/new", "Pushed feat/new")) &&
+    (await eventually(
+      "feat/new to follow its own name",
+      () => rowData("feat/new", "ownUpstream") === "true"
+    ))
+
+  log("app: merge, then push main")
+  await fromRowMenu("feat/clean", "operation-merge")
+  const mergeClean = await readDialog("merge")
+  report["merge"] = mergeClean
+  checks["mergeConfirmationNamesBranchAndFolderNeverBase"] =
+    mergeClean.title === `Merge feat/clean into main, in ${args.appFolder}` &&
+    mergeClean.text.includes("with a merge commit") &&
+    !saysBase(mergeClean.text)
+  checks["mergeRuns"] = await confirmAndWaitDone(
+    "merging feat/clean",
+    "Merged feat/clean into main"
+  )
+  await required("main to have something to push", () =>
+    /^[1-9]\d*,0$/.test(rowData("main", "pushPull") ?? "")
+  )
+  await fromRowMenu("main", "operation-push")
+  await readDialog("push main")
+  checks["aMergedTaskReadsMergedOnceItsMergeIsPushed"] =
+    (await confirmAndWaitDone("pushing main", "Pushed main")) &&
+    (await eventually(
+      "feat/clean to read merged",
+      () =>
+        rowData("feat/clean", "merged") === "true" && rowData("feat/clean", "mergedBy") === "base"
+    ))
+
+  log("app: a push that cannot sign in")
+  await fromRowMenu("feat/creds", "operation-push")
+  await readDialog("push without credentials")
+  one('[data-dialog="operation"] [data-action="operation-confirm"]')?.click()
+  await required(
+    "the push to fail",
+    () => one('[data-dialog="operation"] [data-outcome="failed"]') !== null,
+    60_000
+  )
+  const failed = dialogText()
+  report["signIn"] = failed
+  checks["aFailureStaysWithGitsWords"] =
+    dialog()?.dataset["phase"] === "ended" &&
+    one("[data-run-details]")?.textContent.includes("terminal prompts disabled") === true
+  checks["lackingCredentialsSaysToRunTheCommandInATerminal"] =
+    failed.includes("Run the command below once in a terminal, then try again") &&
+    one("[data-sign-in-display]")?.textContent.startsWith("git push ") === true
+  one('[data-action="copy-sign-in"]')?.click()
+  checks["theSignInCommandCopiesWithItsFolder"] = await eventually(
+    "the command copied",
+    () =>
+      copied.at(-1)?.startsWith(`cd ${args.app} && git push `) === true ||
+      copied.at(-1)?.startsWith(`cd '${args.app}' && git push `) === true
+  )
+  one('[data-action="copy-words"]')?.click()
+  checks["gitsWordsCopy"] = await eventually(
+    "git's words copied",
+    () => copied.at(-1)?.includes("terminal prompts disabled") === true
+  )
+  checks["noWholePathInTheDialog"] = !failed.includes(args.app)
+  await noDialog()
+
+  log("app: cancelling a push")
+  await fromRowMenu("feat/slow", "operation-push")
+  await readDialog("slow push")
+  one('[data-dialog="operation"] [data-action="operation-confirm"]')?.click()
+  await required(
+    "Cancel while it runs",
+    () => one('[data-dialog="operation"] [data-action="operation-stop"]') !== null
+  )
+  checks["outputIsAFoldAwayWhileRunning"] = await eventually(
+    "the output's last line",
+    () =>
+      one('[data-dialog="operation"] [data-fold="output"]')?.dataset["foldOpen"] === "false" &&
+      one("[data-fold-summary]")?.textContent.includes("waiting for the remote") === true
+  )
+  one('[data-dialog="operation"] [data-action="operation-stop"]')?.click()
+  checks["cancelStopsANetworkStep"] = await eventually(
+    "the push to stop",
+    () => one('[data-dialog="operation"] [data-outcome="cancelled"]') !== null,
+    20_000
+  )
+  await noDialog()
+
+  log("app: what diverged")
+  await openRowMenu("feat/diverged")
+  await required("the actions of feat/diverged", actionsReady)
+  checks["divergedCanNeitherPullNorPush"] =
+    openMenuItem("operation-pull")?.dataset["available"] === "false" &&
+    openMenuItem("operation-push")?.dataset["available"] === "false"
+  await noMenuOpen()
+}
+
+async function hubPhase(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  args: OperationsArgs,
+  hub: number,
+  checks: Checks,
+  report: Report,
+  copied: Array<string>
+) {
+  await goToRepository(router, hub)
+  log("hub: pull requests on the rows")
+  const mark = (branch: string) => row(branch)?.querySelector<HTMLElement>("[data-pull-request]")
+  await required("the pull request marks", () => mark("feat/open-pr") != null)
+  report["hubRows"] = Object.fromEntries(
+    all("[data-task-row]").map((element) => [
+      element.dataset["taskRow"],
+      `${element.dataset["merged"] ?? ""}|${element.dataset["mergedBy"] ?? ""}|${
+        element.querySelector<HTMLElement>("[data-pull-request]")?.dataset["pullRequestState"] ?? ""
+      }`,
+    ])
+  )
+  checks["anOpenPullRequestShowsOnItsRow"] =
+    mark("feat/open-pr")?.dataset["pullRequest"] === String(args.pullRequests.open) &&
+    mark("feat/open-pr")?.dataset["pullRequestState"] === "open"
+  checks["aMergedPullRequestReadsMerged"] =
+    mark("feat/pr-merged")?.dataset["pullRequestState"] === "merged" &&
+    rowData("feat/pr-merged", "merged") === "true" &&
+    rowData("feat/pr-merged", "mergedBy") === "pullRequest" &&
+    row("feat/pr-merged")?.querySelector("[data-against-base]") !== null
+  checks["aBranchMovedAfterItsMergedPullRequestIsNotMerged"] =
+    mark("feat/pr-moved")?.dataset["pullRequestState"] === "merged" &&
+    rowData("feat/pr-moved", "merged") === "false"
+  checks["noProblemWhenPullRequestsWereRead"] = one("[data-pull-requests-problem]") === null
+
+  log("hub: pull requests are not read again on every refresh")
+  const readAt = () =>
+    queryClient.getQueryData<RepositoryPullRequests>(queryKeys.pullRequests(hub))?.readAt
+  const firstRead = readAt()
+  for (let round = 0; round < 3; round += 1) {
+    await queryClient.refetchQueries({ queryKey: queryKeys.overview(hub) })
+    window.dispatchEvent(new Event("focus"))
+    await sleep(300)
+  }
+  checks["pullRequestsAreNotReadOnEveryRefresh"] = firstRead !== undefined && readAt() === firstRead
+
+  log("hub: an open pull request")
+  await openRowMenu("feat/open-pr")
+  checks["anOpenPullRequestIsOpenedNotOpenedTwice"] =
+    openMenuItem("pull-request-open") !== null &&
+    openMenuItem("pull-request-copy-link") !== null &&
+    openMenuItem("operation-openPullRequest") === null
+  const copyLink = openMenuItem("pull-request-copy-link")
+  if (copyLink !== null) press(copyLink)
+  checks["copyLinkCopiesTheAddress"] = await eventually(
+    "the link copied",
+    () => copied.at(-1) === `https://github.com/acme/hub/pull/${args.pullRequests.open}`
+  )
+  await openRowMenu("feat/open-pr")
+  const openItem = openMenuItem("pull-request-open")
+  if (openItem !== null) press(openItem)
+  checks["openOnGitHubOpensIt"] = await eventually(
+    "the pull request opened",
+    () => pill()?.textContent.includes(`Opened #${args.pullRequests.open} on GitHub`) === true
+  )
+  const merged = mark("feat/pr-merged")
+  if (merged != null) press(merged)
+  checks["thePullRequestMarkOpensIt"] = await eventually(
+    "the merged pull request opened",
+    () => pill()?.textContent.includes(`Opened #${args.pullRequests.merged} on GitHub`) === true
+  )
+
+  log("hub: opening a pull request")
+  await fromRowMenu("feat/ready", "operation-openPullRequest")
+  await required("the form", () => one("[data-pull-request-form]") !== null)
+  const title = one('[data-field="title"]')
+  const body = one('[data-field="body"]')
+  checks["theFormStartsFromTheLastCommit"] =
+    title instanceof HTMLInputElement && title.value === "Add the ready feature"
+  if (title instanceof HTMLInputElement) typeInto(title, "Ready, for review")
+  if (body instanceof HTMLTextAreaElement) typeInto(body, args.body)
+  checks["theCommandFollowsTheForm"] = await eventually("the preview of the edited form", () =>
+    all("[data-dialog='operation'] [data-step-display]").some((element) =>
+      element.textContent.includes("'--title=Ready, for review'")
+    )
+  )
+  const ready = await readDialog("pull request")
+  report["pullRequest"] = ready
+  checks["openingAPullRequestPushesFirst"] =
+    ready.steps.length === 2 &&
+    ready.steps[0]?.startsWith("git push ") === true &&
+    ready.steps[1]?.startsWith("gh pr create ") === true &&
+    !saysBase(ready.text.replace(/--base=/g, ""))
+  checks["aPullRequestOpens"] = await confirmAndWaitDone(
+    "opening the pull request",
+    `Opened pull request #${args.pullRequests.created}`
+  )
+  checks["itsMarkShowsAfterwards"] = await eventually(
+    "the new pull request's mark",
+    () => mark("feat/ready")?.dataset["pullRequest"] === String(args.pullRequests.created)
+  )
+
+  log("hub: a fetch that fails")
+  one('[data-action="fetch"]')?.click()
+  await required(
+    "the failed fetch's dialog",
+    () => one('[data-dialog="operation"] [data-outcome="failed"]') !== null,
+    60_000
+  )
+  report["failedFetch"] = one("[data-run-details]")?.textContent ?? ""
+  checks["aFailedFetchShowsGitsWords"] =
+    one("[data-run-details]")?.textContent.includes("not allowed") === true
+  await noDialog()
+
+  log("hub: the task page")
+  await within(
+    "the navigation to the task page",
+    router.navigate({
+      to: "/repos/$repoId/task",
+      params: { repoId: String(hub) },
+      search: { branch: "feat/open-pr" },
+    }),
+    UI_MS
+  )
+  await required("the task page", () => one('[data-state="ready"]') !== null)
+  checks["theTaskPageShowsThePullRequest"] = await eventually(
+    "the task page's mark",
+    () =>
+      one(`[data-top-bar] [data-pull-request="${args.pullRequests.open}"]`) !== null ||
+      one(`[data-pull-request="${args.pullRequests.open}"]`) !== null
+  )
+  const pageMenu = one("[data-top-bar] [data-row-menu]")
+  if (pageMenu !== null) press(pageMenu)
+  checks["theTaskPageMenuHasTheActions"] = await eventually(
+    "the task page's actions",
+    () => openMenuItem("operation-pull") !== null && openMenuItem("pull-request-open") !== null
+  )
+  await noMenuOpen()
+}
+
+/** Types into a field so that React sees it. */
+function typeInto(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  input.focus()
+  input.select()
+  // Deprecated, but the one way for a script to type with real input events.
+  document.execCommand("insertText", false, value)
+  if (input.value !== value) {
+    const prototype =
+      input instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype
+    Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+}
+
+/**
+ * The self-test of the operations on screen, against bench/make-operations-sample.mjs:
+ * fetch, pull, push, merge and pull requests through the menus and dialogs a person uses,
+ * with a fake gh chosen in Settings. Never writes the real clipboard; opens no browser.
+ */
+export async function runOperationsCheck(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  args: OperationsArgs
+): Promise<Report> {
+  const { checks, decidedAt } = trackedChecks()
+  const report: Report = { check: "operations", visibility: document.visibilityState, checks }
+  step = "starting"
+  timeouts = []
+  const copied: Array<string> = []
+  replaceClipboard(async (text) => {
+    copied.push(text)
+  })
+  const run = async () => {
+    log("choosing the fake gh")
+    const tools = await ask("choosing gh", backend.toolPathSet("gh", args.gh))
+    checks["theFakeGhIsUsable"] = tools.gh.path === args.gh && tools.gh.problem === null
+    const app = (await ask("adding app", backend.repoAdd(args.app))).repository.id
+    const hub = (await ask("adding hub", backend.repoAdd(args.hub))).repository.id
+    await appPhase(router, args, app, checks, report, copied)
+    await hubPhase(router, queryClient, args, hub, checks, report, copied)
+  }
+  try {
+    await judgeRun({
+      report,
+      checks,
+      decidedAt,
+      step: () => step,
+      run,
+      what: "the operations check to finish",
+      limitMs: RUN_MS,
+    })
+  } finally {
+    replaceClipboard(undefined)
+  }
+  if (timeouts.length > 0) report["timeouts"] = timeouts
+  return report
+}

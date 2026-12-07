@@ -19,4 +19,11 @@ behind: number,
 /**
  * The upstream is configured but no longer exists (deleted on the remote and pruned).
  */
-gone: boolean, };
+gone: boolean, 
+/**
+ * The upstream is the branch's own name on a remote: the branch has been pushed. A
+ * branch made with `git switch -c feat/x origin/main` follows `origin/main` instead and
+ * counts as not pushed yet (its first push makes it follow `origin/feat/x`), and so does
+ * one following a local branch. See [`follows_own_name`].
+ */
+ownName: boolean, };

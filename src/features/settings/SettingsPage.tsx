@@ -179,7 +179,9 @@ function ToolRow({ tool, status }: { tool: Tool; status: ToolStatus }) {
           <div className="mt-0.5 text-cap text-pretty text-muted-foreground">
             {notFound ? (
               <span data-tool-state="not-found">
-                Not found on PATH.{tool === "gh" && " Not needed yet; pull requests will use it."}
+                Not found on PATH.
+                {tool === "gh" &&
+                  " Pull requests need it: their state on task rows, and opening one."}
               </span>
             ) : manual ? (
               "Chosen by hand."

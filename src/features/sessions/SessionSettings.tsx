@@ -133,10 +133,9 @@ function ScanRow({ status, now }: { status: ScanStatus | null; now: number }) {
     ) : (
       <>
         <TimeAgo ms={last.startedAt} now={now} what="Started" />:{" "}
-        {/* The index's count leaves out threads started by another; the scan's own does not,
-            so the new can outnumber the whole. */}
+        {/* Both counts leave out threads started by another thread (see ScanSummary). */}
         {plural(last.sessionsTotal, "session", "sessions")} in the index; this scan added{" "}
-        {formatCount(last.sessionsNew)}, counting threads started by another; took{" "}
+        {formatCount(last.sessionsNew)} and took{" "}
         {last.durationMs < 1000
           ? `${Math.round(last.durationMs)} ms`
           : `${(last.durationMs / 1000).toFixed(1)} s`}

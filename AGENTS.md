@@ -16,6 +16,8 @@
 - **启动时的后台工作不能等 `AppState` 共享的数据库锁**：添加仓库会持锁跑 git，而 git 在等环境解析完成，互相等就会卡到超时。
 - **agent 会话目录只读**（`~/.claude`、`~/.codex`、Desktop 的 `claude-code-sessions` 等扫描根）：扫描器绝不往里写。测试、自测、样本一律用手写合成的目录树放在系统临时目录，靠可配置的扫描根指过去；自测模式下索引器不会自己扫描（`Schedule::manual()`），自测必须先 `sessionRootsSet` 再 `sessionScan`。会打开设置页的自测也要先 `sessionRootsSet`（合成目录或空数组）：设置页会查每个扫描根是否存在，而默认的扫描根是本人的目录。在真实目录上测性能只能用 `examples/sessions.rs scan`，数据库放临时目录、跑完删除，只输出汇总数字；它的输出和扫描摘要（`ScanSummary`）都只有计数，不要往里加路径、id、标题或错误原文。
 - **会话的归属不入库**：会话属于哪个仓库、任务、位置，每次查询时对着 `git worktree list` 和分支列表现算（`sessions::for_repository`），库里只存扫到的事实和手动绑定。
+- **改仓库的操作只有一个入口**：fetch、pull、push、合并、开 PR 一律经 `operations::preview`（只读）和 `operations::run`。`run` 接收预览时读到的快照，执行前重读一遍，有任何不同就拒绝。每一步的命令用 `git::step_command` 加 `prompt_free` 构造（没有终端、不等编辑器和提示），gh 一律经 `github::gh_command`。预览显示的命令和执行的命令出自同一个 `plan()`。不要在别处拼会写仓库或联网的命令，也不要加任何形式的强推。
+- **测试和自测是离线的**（`guard.rs`）：`cargo test` 和带 `GITOOL_SELFTEST` 的进程里，git 只允许 `file` 协议、不读全局和系统配置，不在临时目录下的 gh 一律不运行，改仓库的操作拒绝临时目录以外的仓库。样本放在系统临时目录，远端用本地裸仓库，gh 用 `bench/fake-gh.mjs`；每个样本仓库要自己配提交身份。不要为了让某个测试通过去放宽这道护栏，也不要查询真实仓库来了解 gh 的输出，看 `--help` 和手册。
 - **扫描状态只订阅一次**：`sessionScanSubscribe` 只在 `src/features/sessions/scan-status.ts` 里调用，后端只保留一个订阅通道，第二个订阅会顶掉第一个；别处用 `onScanStatus` 或 `useScanStatus`。会话查询的键带着分支和检出的指纹（`shapeKey`），分支或 worktree 变了才重取，改文件不会。
 - **打开目录只认会话的 key**：`session_open_folder` 不收路径，目录在核心 crate 里按 key 解析（`sessions::session_folder`），页面因此没法让应用打开任意目录。`opener.rs` 用绝对路径调 `/usr/bin/open`，属于上面“用绝对路径调的系统程序”那一类例外。自测里它什么都不打开，只把目录交回来供检查。
 - **大数据不走 JSON**：补丁这类内容用 `tauri::ipc::Response`（原始字节）或 `Channel` 流式传。
@@ -43,7 +45,7 @@
 ```sh
 pnpm check                              # 格式、lint、类型、前端测试、Rust fmt/clippy/测试
 pnpm tauri build --no-bundle
-GITOOL_SELFTEST=ping ./target/release/gitool
+node bench/launch.mjs ping
 ```
 
 三条都通过才算完成。
@@ -53,9 +55,10 @@ GITOOL_SELFTEST=ping ./target/release/gitool
 - 改动之后，相关的自测各跑**一遍**。重复跑只用于追一个偶发失败或定位性能差异，查清就停，汇报里写明跑了几遍、为什么。
 - 基准只在 diff 的加载、渲染或滚动相关代码变了的时候跑，跑一遍，没达标才再跑。怀疑变慢时，用两个构建交替着比，不要拿单独的一遍下结论：同一个构建在忙的机器上 p95 会在 18 到 22 ms 之间摆动。
 - 每次运行的原始输出连同时间、负载、对应的构建留在临时目录里并在汇报中列出，主会话读日志验收，不再整套重跑。
+- 整套自测现在包括：`ping`、`operations`、`tasks`、`ui`、`tools`、`sessions`、`sessions-ui`、`watch`（各自的 runner 在 `bench/`），加上截图。
 - 改了界面时先跑截图、自己看过、修完看得见的毛病，再跑那一遍整套自测。做会话页面时是整套跑完才看截图，看出三处毛病后整套又跑了一遍。
 - 自测的结论有四种：PASS、FAIL、VOID、INCOMPLETE。VOID 是窗口没被绘制或机器睡过，什么都没法判断（runner 退出码 3，直接启动应用时是 4）；它不算通过也不算失败，条件恢复后重跑那一遍。VOID 之前已经失败的检查仍算 FAIL。`bench/run.mjs` 在产品视图没达标时退出码是 1。
-- 只有一块屏幕时不要启动任何自测窗口（包括 `ping`），除非负责人明确说可以：那时窗口会置顶并抢走键盘焦点（下一段说的是应用在单屏时的行为，不是说可以随时这么跑）。每次启动前确认开着盖且接着两块屏幕；条件不满足就交回主会话，不要空等。
+- 只有一块屏幕时不要启动任何自测窗口（包括 `ping`），除非负责人明确说可以：那时窗口会置顶并抢走键盘焦点（下一段说的是应用在单屏时的行为，不是说可以随时这么跑）。`bench/launch.mjs` 在每一次启动前自己查：开着盖且至少两块屏幕在线才启动，查不出来也不启动，这时 runner 打印 `NOT LAUNCHED` 并以退出码 5 结束，不算通过也不算失败。所以自测一律经 runner 或 `node bench/launch.mjs <模式>` 启动，不要直接运行二进制（那样绕过了这道检查）。`GITOOL_SELFTEST_ONE_DISPLAY_OK=1` 只有负责人说了一块屏幕也行时才能设。没启动就交回主会话，不要空等。
 
 自测窗口必须被绘制，被遮挡的窗口拿不到动画帧：MacBook 同时接着别的显示器时，窗口放在自带屏幕上并置顶，不激活应用、不抢键盘焦点；只有一块屏幕时置顶到最前并获得焦点。`GITOOL_SELFTEST_DISPLAY` 可以改选显示器（见 `README.md`），每个自测结果里都带 `display`。页面里的报错通过 `backend.selftestLog` 打到 stderr。
 
@@ -72,12 +75,18 @@ GITOOL_SELFTEST=ping ./target/release/gitool
 - 基准只测过单栏视图、1280×768。
 - 登录 shell 只在启动时问一次。之后改了 shell 配置里的 PATH，或新装了 git/gh，要重启应用，或在设置里手动指定路径。启动时先用上次记住的 PATH（存在本机数据库里），shell 的回答不同才换上并整页重读一次；`tools::settle` 和设置页改路径共用一把写锁，不要绕开它直接 `tools::install`。
 - 会话索引：Codex 由别的线程启动的子线程（subagent、guardian_review，本机约占 Codex 记录的 94%）入库但不在查询里出现，以后要显示只需改查询，不用重扫。归不到任何已登记仓库的会话目前没有命令能列出来，所以手动改绑只能从某个仓库的会话列表里发起。Claude Code 的恢复目录取"项目文件夹名与之对应的那个 cwd"，没有用真实的 `claude --resume` 验证过。首次扫描在开发机上约 30 s（读 6.6 GB，CPU 约 5.5 s，限速一半），之后每次约 60 ms。
+- 操作（拉取、推送、合并、开 PR）：
+  - 没有被任何测试执行过的：真的推送、真的 `gh pr create`、解析真的 `gh pr list` 输出（字段取自 `--help`，假 gh 和解析代码出自同一个作者）、真的凭证失败时的提示（关键词按 git 和 ssh 的常见输出写的）、在真实的联网步骤上点取消。第一次要在可以丢弃的仓库上试。
+  - 合并不能取消，运行中对话框也不能关。hook 挂住时，对话框会停在那里直到 300 秒的时限。
+  - 钥匙串、1Password、pinentry 这类图形授权窗口仍然可能弹出，最多等到时限。
+  - “已合并”的局限：快进合并、而本机没有这个分支的 reflog 时（过期了，或分支是取来的）显示未合并；从别的任务的 tip 新建的分支，在那个任务经合并提交进了基线之后会显示已合并；PR 只查最近 200 个。400 个分支都是快进合入时，这项判断让总览多花约 70 ms。
+  - 跟随本地分支的分支，第一次推送后改为跟随远端的同名分支，原来的跟随关系就没有了。
+  - 行菜单打开时一次取回几个操作的预览，要多久没有测过。
+  - TanStack Query 的 `invalidateQueries` 在这个查询的第一次读取还没结束时不会再读一遍，刚做完操作的状态因此可能显示不出来；`src/features/operations/queries.ts` 的 `readOverviewAgain` 先等正在进行的读取结束再重读，别处遇到同样情况照这样做。
 - 会话页面：
   - 一个仓库的完整会话列表一次用 JSON 传回，2,000 条约 1.5 MB（合成样本上首屏 77 ms），列表开着时每次扫描结束都会重取。变慢时改成按组取或传原始字节。
-  - 扫描摘要的 `sessions_new` 把 Codex 子线程也算进去，`sessions_total` 不算，设置页因此会写出“索引里 16 个，这次新增 17 个”。真实机器上子线程占 Codex 记录的大半，差距会更大；要在核心里把子线程从 `sessions_new` 里拿掉。
-  - 打开目录只把 `.app` 结尾的目录改成在 Finder 里选中。其他会被 `open` 交给某个应用的包目录（比如 `.xcodeproj`）没有处理。
+  - 打开目录时，一组已知的包扩展名（`.app`、`.xcodeproj` 等）和带 `Contents/Info.plist` 的目录改成在 Finder 里选中；不在这个名单里的包仍会被 `open` 交给对应的应用。
   - 没有人见过的：真的在 Finder 里打开目录、“Choose…” 选择器、扫描进行中的进度（样本扫描只要 2 到 3 ms）。2,000 条列表只测了首屏时间和 DOM 大小，滚动的帧时间没有测。
-- 开窗口前“开着盖、接着两块屏幕”的检查现在由调用的人在每个 runner 启动前做一次，不在 `bench/launch.mjs` 里；一个 runner 内部的多次启动（截图要启动 4 次）之间不会再查。
 - FSEvents 在极大量写入时可能丢事件（rescan）。丢在工作区里时按所在目录整体判断（被忽略的目录照样不刷新）；丢在仓库之外的上级目录时，相关仓库整体刷新一次。watch 自测里 2 万个被忽略文件的写入有时会触发 rescan，原因多为 "user dropped"（应用这边消费事件跟不上，不是内核丢的），每次上报刷新一次，一次突发里最多见过 2 次；消费端为什么跟不上还没查。
 
 ## 参考资料

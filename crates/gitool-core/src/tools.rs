@@ -292,6 +292,14 @@ impl ToolEnvironment {
         program_of(&self.git, Tool::Git)
     }
 
+    /// The gh to run, or why there is none.
+    ///
+    /// # Errors
+    /// Fails when gh was not found on PATH or the path chosen by hand cannot be used.
+    pub fn gh_program(&self) -> Result<&Path, String> {
+        program_of(&self.gh, Tool::Gh)
+    }
+
     /// The paths chosen by hand.
     #[must_use]
     pub fn manual(&self) -> &ManualPaths {
@@ -493,6 +501,13 @@ fn version_of(
     environment: &ToolEnvironment,
 ) -> Result<String, ToolError> {
     let shown = program.display().to_string();
+    if tool == Tool::Gh {
+        // Offline mode (tests, self-tests) runs no real gh at all, not even this.
+        crate::guard::check_gh(program).map_err(|reason| ToolError::Run {
+            path: shown.clone(),
+            reason,
+        })?;
+    }
     let mut command = Command::new(program);
     command
         .arg("--version")
@@ -500,6 +515,9 @@ fn version_of(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     environment.apply(&mut command);
+    if tool == Tool::Gh {
+        crate::github::quiet_gh(&mut command);
+    }
     let mut child = command.spawn().map_err(|error| ToolError::Run {
         path: shown.clone(),
         reason: error.to_string(),

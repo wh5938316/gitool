@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
   ArchiveIcon,
@@ -40,6 +41,11 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { messageOf } from "@/features/diff/load"
+import { pushPull } from "@/features/operations/model"
+import { OperationItems } from "@/features/operations/OperationItems"
+import { PullRequestMark } from "@/features/operations/PullRequestMark"
+import { refreshPullRequests, usePullRequests } from "@/features/operations/queries"
+import { FetchButton, PullRequestsNote } from "@/features/operations/RepositoryBits"
 import { PathLabel, PathTooltip } from "@/features/paths/PathLabel"
 import {
   useOverview,
@@ -115,6 +121,8 @@ function TaskListRow({
   row,
   repository,
   baseName,
+  into,
+  onGitHub,
   now,
   sessions,
   showSessions,
@@ -124,6 +132,10 @@ function TaskListRow({
   row: TaskRow
   repository: Repository
   baseName: string | undefined
+  /** The local branch a merge goes into. */
+  into: string | undefined
+  /** Whether the repository is on GitHub, once known. */
+  onGitHub: boolean | undefined
   now: number
   /** The sessions that worked on it (counts only). */
   sessions: SessionGroup | undefined
@@ -135,6 +147,7 @@ function TaskListRow({
   const { branch, location } = row
   const against = branch.againstBase
   const status = row.note?.status ?? null
+  const apart = pushPull(branch.upstream)
   const items = (
     <>
       <DropdownMenuItem
@@ -161,6 +174,14 @@ function TaskListRow({
         </DropdownMenuItem>
       )}
       <StatusSubmenu row={row} repositoryId={repository.id} />
+      <DropdownMenuSeparator />
+      <OperationItems
+        repositoryId={repository.id}
+        branch={branch.name}
+        into={into}
+        pullRequest={branch.pullRequest}
+        onGitHub={onGitHub}
+      />
       <DropdownMenuSeparator />
       <DropdownMenuItem
         data-action="copy-branch"
@@ -197,6 +218,9 @@ function TaskListRow({
           data-ahead={against?.ahead ?? ""}
           data-behind={against?.behind ?? ""}
           data-merged={against?.merged ?? ""}
+          data-merged-by={against?.mergedBy ?? ""}
+          data-push-pull={apart === null ? "" : `${apart.ahead},${apart.behind}`}
+          data-own-upstream={branch.upstream?.ownName ?? ""}
           data-upstream={
             branch.upstream === null ? "" : `${branch.upstream.ahead},${branch.upstream.behind}`
           }
@@ -223,6 +247,33 @@ function TaskListRow({
           <Badge variant="ok" data-against-base>
             merged
           </Badge>
+        )}
+        {branch.pullRequest !== null && (
+          <PullRequestMark repositoryId={repository.id} pull={branch.pullRequest} />
+        )}
+        {apart !== null && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  data-push-pull-mark
+                  className="flex shrink-0 items-center gap-1 text-cap text-muted-foreground tabular-nums"
+                />
+              }
+            >
+              {apart.ahead > 0 && <span>↑{apart.ahead}</span>}
+              {apart.behind > 0 && <span>↓{apart.behind}</span>}
+            </TooltipTrigger>
+            <TooltipContent>
+              {[
+                apart.ahead > 0 ? `${apart.ahead} to push` : "",
+                apart.behind > 0 ? `${apart.behind} to pull` : "",
+              ]
+                .filter((part) => part !== "")
+                .join(", ")}{" "}
+              · {branch.upstream?.name}
+            </TooltipContent>
+          </Tooltip>
         )}
       </div>
       {showSessions && (
@@ -487,6 +538,14 @@ function SessionLeftovers({
 /** The tasks of one repository: one row per branch, and the checkouts no row owns. */
 export function TaskList({ repositoryId }: { repositoryId: number }) {
   const overview = useOverview(repositoryId)
+  // Only for a repository in the list whose folder is there (see `usePullRequests`).
+  const pulls = usePullRequests(
+    repositoryId,
+    overview.data !== undefined &&
+      overview.data.repository.archivedAt === null &&
+      !overview.data.repository.missing
+  )
+  const client = useQueryClient()
   const notes = useTaskNotes(repositoryId)
   const now = useNow()
   const [details, setDetails] = useState<string>()
@@ -531,6 +590,7 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
       <TopBar
         actions={
           <>
+            <FetchButton repositoryId={repository.id} />
             {counts.data !== undefined && counts.data.total > 0 && (
               <Tooltip>
                 <TooltipTrigger
@@ -566,6 +626,7 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
                     disabled={overview.isFetching}
                     onClick={() => {
                       void overview.refetch()
+                      void refreshPullRequests(client, repository.id, "manual")
                     }}
                   />
                 }
@@ -584,6 +645,7 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
             {base === null ? "no base branch" : `compared with ${base.name}`}
           </span>
         </span>
+        <PullRequestsNote read={pulls.data} />
       </TopBar>
       <PageView data-state="ready">
         {notes.isError && (
@@ -612,6 +674,8 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
                   row={row}
                   repository={repository}
                   baseName={base?.name}
+                  into={base?.branchName}
+                  onGitHub={pulls.data === undefined ? undefined : pulls.data.github !== null}
                   now={now}
                   sessions={taskSessions.get(row.branch.name)}
                   showSessions={showSessions}

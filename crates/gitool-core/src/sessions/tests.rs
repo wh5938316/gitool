@@ -297,9 +297,9 @@ fn a_scan_reads_every_source_and_counts_what_it_cannot_use() {
         "the rollout whose first line is not complete"
     );
     assert_eq!(cx.skipped.bad_lines, 1);
-    // s-a, s-desk-only, t-1, t-2, t-4 (t-3 is a child thread).
+    // s-a, s-desk-only, t-1, t-2, t-4 (t-3 is a child thread, counted in neither).
     assert_eq!(summary.sessions_total, 5);
-    assert_eq!(summary.sessions_new, 6);
+    assert_eq!(summary.sessions_new, 5);
 
     // Only the head of a compressed rollout was read, not the whole file.
     let place_count = count(&store, "SELECT COUNT(*) FROM session_places");

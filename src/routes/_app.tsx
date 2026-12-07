@@ -1,5 +1,6 @@
 import { Outlet, createFileRoute, useRouterState } from "@tanstack/react-router"
 
+import { OperationDialog } from "@/features/operations/OperationDialog"
 import { Sidebar } from "@/features/repos/Sidebar"
 import { GitMissing } from "@/features/settings/GitMissing"
 import { usable, useTools } from "@/features/settings/queries"
@@ -27,6 +28,7 @@ function AppShell() {
       <main className="flex min-w-0 flex-1 flex-col">
         {missing ? <GitMissing tools={tools.data} /> : <Outlet />}
       </main>
+      <OperationDialog />
     </div>
   )
 }

@@ -41,8 +41,23 @@ fn main() {
         locations.len(),
         base.as_ref().map(|base| &base.name)
     );
+    let contained = branches
+        .iter()
+        .filter(|branch| {
+            branch
+                .against_base
+                .is_some_and(|against| against.ahead == 0)
+        })
+        .count();
+    let merged = branches
+        .iter()
+        .filter(|branch| branch.against_base.is_some_and(|against| against.merged))
+        .count();
     println!(
-        "worktree list {locations_ms:.1} ms, base {base_ms:.1} ms, for-each-ref {branches_ms:.1} ms"
+        "{contained} contained in the base (ahead 0, the base's local copy included), {merged} of them read as merged"
+    );
+    println!(
+        "worktree list {locations_ms:.1} ms, base {base_ms:.1} ms, branches (listing and merged) {branches_ms:.1} ms"
     );
     for location in locations
         .iter()

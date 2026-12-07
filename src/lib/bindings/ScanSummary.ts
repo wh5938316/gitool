@@ -14,7 +14,7 @@ startedAt: number, durationMs: number,
  */
 sources: Array<SourceScan>, 
 /**
- * Sessions new to the index.
+ * Sessions new to the index, child threads not counted (as in `sessions_total`).
  */
 sessionsNew: number, 
 /**

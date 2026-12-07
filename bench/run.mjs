@@ -18,7 +18,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
-import { eachLine, findReport } from "./launch.mjs"
+import { eachLine, findReport, gateLaunch } from "./launch.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const app = join(root, "target/release/gitool")
@@ -60,6 +60,8 @@ const dataDir = join(tmpdir(), "gitool-bench-data")
 
 function runOne(config) {
   const { name: _name, ...args } = config
+  // Before every launch: with the lid closed or one display the runner ends here, unlaunched.
+  gateLaunch({ name: "diff benchmark" })
   return new Promise((done) => {
     const child = spawn(app, [], {
       env: {
