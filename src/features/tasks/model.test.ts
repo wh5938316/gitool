@@ -7,6 +7,8 @@ import {
   describeUpstream,
   findTask,
   hasChanges,
+  changeTotal,
+  describeCounts,
   locationLabel,
   relativeTime,
   statusLabel,
@@ -130,15 +132,22 @@ describe("buildTaskList", () => {
 
 describe("labels", () => {
   it("names locations", () => {
-    expect(locationLabel(location("/r/main", { isMain: true }), "/r/main")).toBe("main checkout")
-    expect(locationLabel(location("/r/x.git", { isMain: true, bare: true }), "/r/x.git")).toBe(
+    expect(locationLabel(location("/r/main", { isMain: true }))).toBe("main checkout")
+    expect(locationLabel(location("/r/x.git", { isMain: true, bare: true }))).toBe(
       "bare repository"
     )
-    expect(locationLabel(location("/r/main/.claude/worktrees/a"), "/r/main")).toBe(
-      ".claude/worktrees/a"
+    // Inside the main checkout too: the last folder only, the whole path on hover.
+    expect(locationLabel(location("/r/main/.claude/worktrees/a"))).toBe("a")
+    expect(locationLabel(location("/r/wt/login"))).toBe("login")
+    expect(locationLabel(location("/r/main-other/"))).toBe("main-other")
+  })
+
+  it("describes counts in one line, and totals them", () => {
+    expect(describeCounts({ staged: 2, unstaged: 1, untracked: 3, conflicted: 0 })).toBe(
+      "2 staged · 1 unstaged · 3 untracked"
     )
-    expect(locationLabel(location("/r/wt/login"), "/r/main")).toBe("login")
-    expect(locationLabel(location("/r/main-other"), "/r/main")).toBe("main-other")
+    expect(describeCounts({ staged: 0, unstaged: 0, untracked: 0, conflicted: 0 })).toBe("clean")
+    expect(changeTotal({ staged: 2, unstaged: 1, untracked: 3, conflicted: 1 })).toBe(7)
   })
 
   it("lists only the non-zero counts", () => {

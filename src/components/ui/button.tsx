@@ -2,36 +2,45 @@ import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
+/**
+ * Magpie's buttons: a quiet text button (`ghost`), a bordered action button (`outline`),
+ * the accent-filled primary (`default`), a danger button that turns red only on hover
+ * (`destructive`), and square icon buttons. Focus is the app's outline ring (index.css).
+ */
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button mp-press inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap outline-none select-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/80",
+        default: "bg-tint font-medium text-tint-fg hover:brightness-108",
         outline:
-          "border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
-        secondary:
-          "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
+          "border border-line bg-card text-fg-2 shadow-[0_1px_1px_rgba(0,0,0,0.04)] hover:border-muted-foreground hover:bg-card-2 hover:text-fg aria-expanded:bg-card-2 aria-expanded:text-fg",
+        secondary: "bg-pill text-fg-2 hover:bg-pill-hover hover:text-fg",
         ghost:
-          "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
-        destructive:
-          "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
-        link: "text-primary underline-offset-4 hover:underline",
+          "text-ctl hover:bg-pill hover:text-fg aria-expanded:bg-pill aria-expanded:text-fg data-popup-open:bg-pill data-popup-open:text-fg",
+        destructive: "text-err hover:bg-err-soft",
+        danger: "bg-err font-medium text-white hover:brightness-108 dark:text-[#2a1215]",
+        link: "text-tint underline-offset-2 hover:underline",
       },
       size: {
-        default:
-          "h-8 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
-        xs: "h-6 gap-1 rounded-[min(var(--radius-md),10px)] px-2 text-xs in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-7 gap-1 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-9 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
-        icon: "size-8",
-        "icon-xs":
-          "size-6 rounded-[min(var(--radius-md),10px)] in-data-[slot=button-group]:rounded-lg [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm":
-          "size-7 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg",
-        "icon-lg": "size-9",
+        default: "h-[27px] rounded-md px-2.5 text-xs",
+        xs: "h-[22px] gap-1 rounded-md px-1.5 text-cap [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-6 gap-1 rounded-md px-2 text-xs [&_svg:not([class*='size-'])]:size-3",
+        lg: "h-8 rounded-lg px-3 text-sm",
+        icon: "mp-press-icon size-[26px] rounded-lg [&_svg:not([class*='size-'])]:size-4",
+        "icon-xs": "mp-press-icon size-5 rounded-md [&_svg:not([class*='size-'])]:size-3",
+        "icon-sm": "mp-press-icon size-6 rounded-md",
+        "icon-lg": "mp-press-icon size-8 rounded-lg [&_svg:not([class*='size-'])]:size-4",
       },
     },
+    compoundVariants: [
+      // An icon button is quiet until hovered: muted, then the text colour on a pill.
+      {
+        variant: "ghost",
+        size: ["icon", "icon-xs", "icon-sm", "icon-lg"],
+        className: "text-muted-foreground",
+      },
+    ],
     defaultVariants: {
       variant: "default",
       size: "default",

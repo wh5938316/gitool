@@ -1,0 +1,250 @@
+import { Link } from "@tanstack/react-router"
+import { FolderIcon, LockIcon } from "lucide-react"
+import type * as React from "react"
+
+import { Dot } from "@/components/status"
+import { Badge } from "@/components/ui/badge"
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { PathLabel } from "@/features/paths/PathLabel"
+import {
+  type TaskRow,
+  changeTotal,
+  describeAgainstBase,
+  describeCounts,
+  describeUpstream,
+  locationLabel,
+  relativeTime,
+  shortId,
+  statusLabel,
+} from "@/features/tasks/model"
+import { StatusMark } from "@/features/tasks/StatusMark"
+import type { LocationOverview } from "@/lib/bindings/LocationOverview"
+import type { StatusCounts } from "@/lib/bindings/StatusCounts"
+import { cn } from "@/lib/utils"
+
+/** The counts as the self-tests read them: staged,unstaged,untracked,conflicted. */
+export const countsAttribute = (counts: StatusCounts | null | undefined) =>
+  counts === null || counts === undefined
+    ? ""
+    : `${counts.staged},${counts.unstaged},${counts.untracked},${counts.conflicted}`
+
+/**
+ * Where a task is checked out, short: the main checkout by name, any other by its last
+ * folder; the whole path on hover, copied on click. A directory that is gone is struck
+ * through; a locked worktree has a lock whose tooltip says why.
+ */
+export function Where({
+  entry,
+  className,
+}: {
+  entry: LocationOverview | undefined
+  className?: string
+}) {
+  if (entry === undefined)
+    return <span className={cn("truncate text-xs text-faint", className)}>not checked out</span>
+  const { location } = entry
+  const gone = location.prunable !== null
+  return (
+    <span className={cn("flex min-w-0 items-center gap-1.5 text-xs text-fg-2", className)}>
+      <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      <PathLabel
+        path={location.path}
+        label={locationLabel(location)}
+        className={cn(gone && "text-muted-foreground line-through")}
+      />
+      {gone && (
+        <Badge variant="warn" data-badge="directory-missing">
+          missing
+        </Badge>
+      )}
+      {location.locked !== null && (
+        <Tooltip>
+          <TooltipTrigger
+            render={<span aria-label="Locked" className="inline-flex shrink-0 rounded-xs" />}
+          >
+            <LockIcon className="size-3 text-muted-foreground" />
+          </TooltipTrigger>
+          <TooltipContent>
+            {location.locked === "" ? "Locked" : `Locked: ${location.locked}`}
+          </TooltipContent>
+        </Tooltip>
+      )}
+    </span>
+  )
+}
+
+/**
+ * A location's uncommitted changes in one short word: how many files changed (the kinds
+ * in its tooltip), conflicts first and drawn as a failure, "clean", or why there is no
+ * count.
+ */
+export function ChangesSummary({ entry }: { entry: LocationOverview | undefined }) {
+  if (entry === undefined) return null
+  if (entry.statusError !== null)
+    return (
+      <Tooltip>
+        <TooltipTrigger render={<span className="flex items-center gap-1.5 text-xs text-err" />}>
+          <Dot tone="err" label="Error" />
+          status failed
+        </TooltipTrigger>
+        <TooltipContent className="max-w-96 whitespace-pre-wrap">
+          {entry.statusError}
+        </TooltipContent>
+      </Tooltip>
+    )
+  if (entry.counts === null) return <span className="text-xs text-faint">no working tree</span>
+  const total = changeTotal(entry.counts)
+  if (total === 0) return <span className="text-xs text-faint">clean</span>
+  const { conflicted } = entry.counts
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            data-changes={total}
+            className={cn(
+              "flex items-center gap-1.5 rounded-xs text-xs tabular-nums",
+              conflicted > 0 ? "font-medium text-err" : "text-fg-2"
+            )}
+          />
+        }
+      >
+        {conflicted > 0 && <Dot tone="err" label="Conflicts" />}
+        {conflicted > 0
+          ? `${conflicted} ${conflicted === 1 ? "conflict" : "conflicts"}`
+          : `${total} ${total === 1 ? "change" : "changes"}`}
+      </TooltipTrigger>
+      <TooltipContent>{describeCounts(entry.counts)}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** A line of facts: a muted label and its value, which wraps. */
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <>
+      <dt className="pt-px text-cap text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-xs [overflow-wrap:anywhere] text-fg-2">{children}</dd>
+    </>
+  )
+}
+
+/**
+ * What a task row keeps out of sight: how it stands against the base and its upstream,
+ * its last commit, where it is checked out (the whole path) and its note. Shown in the
+ * row's hover card and in the details drawer.
+ */
+export function TaskFacts({
+  row,
+  baseName,
+  now,
+  showNote = true,
+}: {
+  row: TaskRow
+  baseName: string | undefined
+  now: number
+  showNote?: boolean
+}) {
+  const { branch, location, note } = row
+  return (
+    <dl className="grid grid-cols-[fit-content(96px)_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5">
+      {location !== undefined && location.counts !== null && (
+        <Fact label="Changes">{describeCounts(location.counts)}</Fact>
+      )}
+      {!row.isBase && branch.againstBase !== null && (
+        <Fact label="Against base">
+          <span data-against-base-full>
+            {describeAgainstBase(branch.againstBase)}
+            {baseName !== undefined && <span className="text-muted-foreground"> · {baseName}</span>}
+          </span>
+        </Fact>
+      )}
+      <Fact label="Upstream">
+        {branch.upstream === null ? (
+          describeUpstream(null)
+        ) : (
+          <>
+            {describeUpstream(branch.upstream)}
+            <span className="text-muted-foreground"> · {branch.upstream.name}</span>
+          </>
+        )}
+      </Fact>
+      <Fact label="Last commit">
+        <span className="block text-fg">{branch.tipSubject}</span>
+        <span className="text-muted-foreground">
+          <code className="text-cap">{shortId(branch.tip)}</code> ·{" "}
+          {relativeTime(branch.tipTime, now)}
+        </span>
+      </Fact>
+      <Fact label="Checked out">
+        {location === undefined ? (
+          "nowhere"
+        ) : (
+          <>
+            <span className="block">{locationLabel(location.location)}</span>
+            <code className="text-cap text-muted-foreground" data-full-path>
+              {location.location.path}
+            </code>
+          </>
+        )}
+      </Fact>
+      {showNote && note !== undefined && note.description !== "" && (
+        <Fact label="Note">
+          <span className="whitespace-pre-wrap text-fg">{note.description}</span>
+        </Fact>
+      )}
+    </dl>
+  )
+}
+
+/**
+ * The task's name, opening its changes on click, with everything the row does not show in
+ * a card on hover or keyboard focus.
+ */
+export function TaskLink({
+  row,
+  repositoryId,
+  baseName,
+  now,
+  className,
+}: {
+  row: TaskRow
+  repositoryId: number
+  baseName: string | undefined
+  now: number
+  className?: string
+}) {
+  const { branch, note } = row
+  return (
+    <HoverCard>
+      <HoverCardTrigger
+        delay={500}
+        render={
+          <Link
+            to="/repos/$repoId/task"
+            params={{ repoId: String(repositoryId) }}
+            search={{ branch: branch.name }}
+            data-task-link={branch.name}
+            className={cn(
+              "min-w-0 truncate rounded-xs font-medium tracking-[-0.005em] text-fg decoration-faint underline-offset-[3px] outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tint",
+              className
+            )}
+          />
+        }
+      >
+        {branch.name}
+      </HoverCardTrigger>
+      <HoverCardContent className="w-96" data-task-card={branch.name}>
+        <div className="mb-2.5 flex flex-col gap-1.5 border-b border-line-2 pb-2.5">
+          <p className="text-sm font-semibold break-all text-fg">{branch.name}</p>
+          <p className="flex items-center gap-1.5 text-xs text-fg-2">
+            <StatusMark status={note?.status ?? null} />
+            {statusLabel(note?.status ?? null)}
+          </p>
+        </div>
+        <TaskFacts row={row} baseName={baseName} now={now} />
+      </HoverCardContent>
+    </HoverCard>
+  )
+}

@@ -639,6 +639,7 @@ pub fn run() {
             selftest::selftest_report,
             selftest::selftest_log,
             selftest::selftest_wait,
+            selftest::selftest_snapshot,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event

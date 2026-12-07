@@ -2,9 +2,11 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
 import { checkPathLabel, hoveredPath, pathsShownWhole } from "@/bench/paths-check"
+import { hover, key as pressKey, leave, press, rightClick } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { type FileEntry, entryFor } from "@/features/diff/state"
+import { replaceClipboard } from "@/features/paths/clipboard"
 import { answerFolderPicker } from "@/features/repos/folder-picker"
 import { queryKeys } from "@/features/repos/query"
 import { detailDiffView } from "@/features/tasks/detail-probe"
@@ -97,7 +99,9 @@ async function required(what: string, condition: () => Promise<boolean> | boolea
 const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)]
 const one = (selector: string) => document.querySelector<HTMLElement>(selector)
 const attr = (value: string) => CSS.escape(value)
-const asInput = (element: Element | null) => (element instanceof HTMLInputElement ? element : null)
+/** A text field: the note is a wrapping one-line text area, other fields are inputs. */
+const asInput = (element: Element | null) =>
+  element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element : null
 const asButton = (element: Element | null) =>
   element instanceof HTMLButtonElement ? element : null
 
@@ -122,11 +126,34 @@ async function addThroughSidebar(path: string) {
   answerFolderPicker(undefined)
 }
 
-/** Presses the archive button of the repository at `path` in the sidebar. */
-function archiveFromSidebar(path: string) {
-  const button = sidebarItem(path)?.querySelector('[data-action="archive-repository"]')
-  if (!(button instanceof HTMLButtonElement)) throw new Error(`no archive button for ${path}`)
-  button.click()
+/** The open menu's item for `action` (a closing menu stays in the DOM for a moment). */
+const openMenuItem = (action: string) =>
+  one(`[role="menu"][data-open] [data-action="${attr(action)}"]`)
+/** The actions of the open menu, in order. */
+const openMenuActions = () =>
+  all('[role="menu"][data-open] [data-action]').map((item) => item.dataset["action"] ?? "")
+
+/** Waits for every menu to be gone, so the next one opened is the only one. */
+async function noMenuOpen() {
+  if (one('[role="menu"][data-open]') !== null) pressKey("Escape")
+  await required("the open menu to close", () => one('[role="menu"]') === null, 3000)
+}
+
+/** Picks `action` from the "…" menu at the end of `row`, as a person would. */
+async function fromRowMenu(row: HTMLElement | null, action: string, what: string) {
+  await noMenuOpen()
+  const button = row?.querySelector<HTMLElement>("[data-row-menu]")
+  if (button == null) throw new Error(`${what} has no menu button`)
+  press(button)
+  await required(`the menu of ${what} to offer ${action}`, () => openMenuItem(action) !== null)
+  const item = openMenuItem(action)
+  if (item === null) throw new Error(`the menu of ${what} lost ${action}`)
+  press(item)
+}
+
+/** Archives the repository at `path` from its row's menu in the sidebar. */
+async function archiveFromSidebar(path: string) {
+  await fromRowMenu(sidebarItem(path), "archive-repository", `the sidebar row of ${path}`)
 }
 
 const countsText = (counts: StatusCounts | null) =>
@@ -138,7 +165,7 @@ const countsText = (counts: StatusCounts | null) =>
  * Replaces an input's text as typing would (so React sees it), then leaves the field.
  * Returns how the text got in, for the report.
  */
-function type(input: HTMLInputElement, value: string): string {
+function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): string {
   input.focus()
   input.select()
   // Deprecated, but the one way for a script to type so that the page gets real input
@@ -147,7 +174,11 @@ function type(input: HTMLInputElement, value: string): string {
   let how = "insertText"
   if (input.value !== value) {
     // What React listens to when it cannot: the native setter, then the input event.
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value)
+    const prototype =
+      input instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype
+    Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(input, value)
     input.dispatchEvent(new Event("input", { bubbles: true }))
     how = "value setter"
   }
@@ -157,26 +188,6 @@ function type(input: HTMLInputElement, value: string): string {
 
 /** The tab panel on screen (a closing one stays in the DOM, hidden, for a frame). */
 const shownPanel = () => all('[role="tabpanel"]').find((panel) => !panel.hidden)
-
-/** Presses `element` with the main mouse button: the events a real click sends, in order. */
-function press(element: HTMLElement) {
-  const rect = element.getBoundingClientRect()
-  const at = {
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-    button: 0,
-    clientX: rect.x + rect.width / 2,
-    clientY: rect.y + rect.height / 2,
-  }
-  const pointer = { ...at, pointerId: 1, pointerType: "mouse", isPrimary: true }
-  element.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, buttons: 1 }))
-  element.dispatchEvent(new MouseEvent("mousedown", { ...at, buttons: 1 }))
-  element.focus()
-  element.dispatchEvent(new PointerEvent("pointerup", pointer))
-  element.dispatchEvent(new MouseEvent("mouseup", at))
-  element.dispatchEvent(new MouseEvent("click", { ...at, detail: 1 }))
-}
 
 /** "<status> <path>", or "<status> <from> -> <to>" for a rename, sorted. */
 function describeFiles(files: ReadonlyArray<FileEntry>): Array<string> {
@@ -362,10 +373,17 @@ async function mainPhase(
   checks["pathTooltipShowsItUncut"] = header.tooltipShowsItUncut
   checks["pathLabelDoesNotMove"] = header.nothingMovesOnHoverOrCopy
 
-  log("notes")
-  const description = asInput(one('[data-note-description="feat/login"]'))
+  log("notes, in the task's drawer")
+  // The note and status are edited in the drawer the row's menu opens ("Details and note…").
+  await fromRowMenu(one('[data-task-row="feat/login"]'), "task-details", "the feat/login row")
+  const inDrawer = (selector: string) => one(`[data-drawer="task"] ${selector}`)
+  await required(
+    "the task's drawer",
+    () => inDrawer('[data-note-description="feat/login"]') !== null
+  )
+  const description = asInput(inDrawer('[data-note-description="feat/login"]'))
   if (description !== null) report["typing"] = type(description, "Login form, first pass")
-  const statusTrigger = one('[data-note-status="feat/login"]')
+  const statusTrigger = inDrawer('[data-note-status="feat/login"]')
   statusTrigger?.click()
   await eventually("the status options", () => all('[role="option"]').length > 0)
   all('[role="option"]')
@@ -377,10 +395,77 @@ async function mainPhase(
   })
   report["notes"] = await ask("the notes", backend.taskNotes(repository.id))
   checks["noteAndStatusAreSaved"] = saved
+  // In the list a status is a mark on the row, named for screen readers and on hover.
   checks["statusShowsInTheList"] = await eventually(
     "the status in the list",
-    () => statusTrigger?.textContent.includes("In progress") === true
+    () =>
+      one('[data-task-row="feat/login"] [data-task-status="inProgress"]')?.getAttribute(
+        "aria-label"
+      ) === "In progress" && statusTrigger?.textContent.includes("In progress") === true
   )
+  inDrawer('[data-slot="sheet-close"]')?.click()
+  checks["drawerCloses"] = await eventually(
+    "the drawer to close",
+    () => one('[data-drawer="task"]') === null,
+    5000
+  )
+
+  log("a row's menu: hidden until wanted, the same from its button and a right-click")
+  const agentRow = one('[data-task-row="agent/a"]')
+  const menuButton = agentRow?.querySelector<HTMLElement>("[data-row-menu]") ?? null
+  // Only an open menu can be produced from the page: not :hover, and not keyboard focus
+  // either (WebKit does not treat a script's focus as keyboard focus, and a window that is
+  // not the key window matches no :focus at all). Those two are left to a person.
+  const opacity = () => (menuButton === null ? "" : getComputedStyle(menuButton).opacity)
+  const hiddenAtRest = await eventually("the menu button to rest hidden", () => opacity() === "0")
+  await noMenuOpen()
+  if (menuButton !== null) press(menuButton)
+  await eventually("the row's menu", () => openMenuActions().length > 0)
+  const shownWhileOpen = await eventually("the menu button while open", () => opacity() === "1")
+  const fromButton = openMenuActions()
+  await noMenuOpen()
+  if (agentRow !== null) rightClick(agentRow)
+  await eventually("the row's right-click menu", () => openMenuActions().length > 0)
+  const fromRightClick = openMenuActions()
+  await noMenuOpen()
+  report["rowMenu"] = { fromButton, fromRightClick, hiddenAtRest, shownWhileOpen }
+  checks["rowMenuButtonHiddenUntilItsMenuOpens"] = hiddenAtRest && shownWhileOpen
+  checks["rightClickOpensTheRowMenu"] =
+    fromButton.length > 0 && JSON.stringify(fromRightClick) === JSON.stringify(fromButton)
+
+  log("copying from a row's menu")
+  const copied: Array<string> = []
+  replaceClipboard(async (text) => {
+    copied.push(text)
+  })
+  try {
+    await fromRowMenu(agentRow, "copy-branch", "the agent/a row")
+    checks["copyFromTheMenuSaysSo"] = await eventually(
+      "the branch name copied, and said so",
+      () =>
+        copied.at(-1) === "agent/a" &&
+        one('[data-status-pill="ok"]')?.textContent.includes("Copied the branch name") === true
+    )
+  } finally {
+    replaceClipboard(undefined)
+  }
+
+  log("the hover card: what the row keeps out of sight")
+  const loginLink = one('[data-task-link="feat/login"]')
+  const loginPath = manifest.branches["feat/login"]?.location ?? ""
+  if (loginLink !== null) hover(loginLink)
+  const card = () => one('[data-task-card="feat/login"]')
+  checks["hoverCardShowsTheRest"] = await eventually("the task's hover card", () => {
+    const shown = card()
+    return (
+      shown !== null &&
+      shown.querySelector("[data-full-path]")?.textContent === loginPath &&
+      /ahead|behind/.test(shown.querySelector("[data-against-base-full]")?.textContent ?? "") &&
+      shown.textContent.includes("Login form, first pass")
+    )
+  })
+  if (loginLink !== null) leave(loginLink)
+  await eventually("the hover card to close", () => card() === null, 5000)
 
   log("focus refetch")
   const key = queryKeys.overview(repository.id)
@@ -419,8 +504,9 @@ async function mainPhase(
   checks["untrackedBinaryShownAsBinary"] = unstaged.binary.every(
     (path) => entryFor(view.probe.state(), path)?.kind === "binary"
   )
+  // The detail's header shows the note as text (edited in its drawer).
   checks["noteShownInDetail"] =
-    asInput(one('[data-note-description="feat/login"]'))?.value === "Login form, first pass"
+    one("[data-note-text]")?.textContent.includes("Login form, first pass") === true
 
   log("detail: committed against the base")
   const unstagedView = view
@@ -579,7 +665,7 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
     )
 
   log("archiving the shown repository from the sidebar")
-  archiveFromSidebar(doomed.path)
+  await archiveFromSidebar(doomed.path)
   checks["archivingTakesItOutOfTheList"] = await eventually(
     "the archived repository to leave the sidebar",
     () => sidebarItem(doomed.path) === null
@@ -599,9 +685,7 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
   await required("the archive page to list it", () => archivedRow(doomed.path) !== null)
   checks["archiveSaysItIsMissing"] =
     archivedRow(doomed.path)?.textContent.includes("missing") === true
-  archivedRow(doomed.path)
-    ?.querySelector<HTMLButtonElement>('[data-action="restore-repository"]')
-    ?.click()
+  await fromRowMenu(archivedRow(doomed.path), "restore-repository", "the archived row")
   checks["restoringPutsItBack"] = await eventually(
     "the restored repository in the sidebar",
     () => sidebarItem(doomed.path) !== null && archiveLink()?.dataset["count"] === "0"
@@ -615,7 +699,7 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
   checks["restoringKeepsNotes"] = await doomedHasItsNote()
 
   log("archiving another repository")
-  archiveFromSidebar(repository.path)
+  await archiveFromSidebar(repository.path)
   checks["archivingAnotherRepositoryStaysOnThePage"] =
     (await eventually(
       "the sample to leave the sidebar",
@@ -638,7 +722,7 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
   )
 
   log("two archived repositories")
-  archiveFromSidebar(doomed.path)
+  await archiveFromSidebar(doomed.path)
   await required("the archive count to be 2", () => archiveLink()?.dataset["count"] === "2")
   archiveLink()?.click()
   await required("the archive page to list both", () => all("[data-archived-row]").length === 2)
@@ -678,9 +762,7 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
     "the archive page to list the missing repository",
     () => archivedRow(doomed.path) !== null
   )
-  archivedRow(doomed.path)
-    ?.querySelector<HTMLButtonElement>('[data-action="delete-repository"]')
-    ?.click()
+  await fromRowMenu(archivedRow(doomed.path), "delete-repository", "the archived row")
   await required("the delete dialog", () => one('[data-dialog="delete-repository"]') !== null)
   const dialog = one('[data-dialog="delete-repository"]')?.textContent ?? ""
   report["deleteDialog"] = dialog

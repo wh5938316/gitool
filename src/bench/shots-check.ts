@@ -1,0 +1,532 @@
+import type { QueryClient } from "@tanstack/react-query"
+import type { AnyRouter } from "@tanstack/react-router"
+
+import { hover, key, leave, press, rightClick } from "@/bench/pointer"
+import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { replaceClipboard } from "@/features/paths/clipboard"
+import { detailDiffView } from "@/features/tasks/detail-probe"
+import { backend } from "@/lib/backend"
+import type { TaskStatus } from "@/lib/bindings/TaskStatus"
+
+/**
+ * The `shots` self-test: walks the pages on a synthetic sample and saves a picture of the
+ * window's own web view for each page and each state shown on demand, in both colour
+ * schemes. Run by bench/shots.mjs, in three launches on one database (`phase`).
+ */
+export type ShotsArgs = {
+  /**
+   * `main`: an empty database: the home page, then every page with the sample registered.
+   * `states`: the runner moved one repository away and broke another: missing, error,
+   * archive. Ends by choosing a git that the runner then deletes. `git-missing`: the page
+   * that says so, and Settings with the problem.
+   */
+  phase: "main" | "states" | "git-missing"
+  /** bench/make-tasks-sample.mjs --long's manifest. */
+  repo: string
+  doomed: string
+  notARepository: string
+  long: { branch: string; worktree: string; repository: string }
+  /** A repository with no commits, and one the runner breaks before `states`. */
+  emptyRepository: string
+  brokenRepository: string
+  /** A git wrapper chosen at the end of `states`, deleted before `git-missing`. */
+  wrapper: string
+}
+
+type Shot = { file: string; scheme: string; page: string; state: string }
+type Report = Record<string, unknown>
+
+const PHASE_MS = 600_000
+const WAIT_MS = 10_000
+
+let step = "starting"
+function log(next: string) {
+  step = next
+  void backend.selftestLog(`shots +${(performance.now() / 1000).toFixed(1)}s: ${next}`)
+}
+
+const one = (selector: string) => document.querySelector<HTMLElement>(selector)
+const attr = (value: string) => CSS.escape(value)
+
+async function waitFor(what: string, condition: () => boolean, ms = WAIT_MS) {
+  if (!(await pollUntil(condition, ms)))
+    throw new Error(`timed out after ${seconds(ms)} waiting for ${what}`)
+}
+
+async function element(what: string, selector: string): Promise<HTMLElement> {
+  await waitFor(what, () => one(selector) !== null)
+  const found = one(selector)
+  if (found === null) throw new Error(`${what} went away`)
+  return found
+}
+
+/** Two animation frames and a little more: what was asked for is drawn. */
+async function settle(ms = 250) {
+  for (let frame = 0; frame < 2; frame += 1)
+    await within(
+      "an animation frame (is the window drawn?)",
+      new Promise((done) => requestAnimationFrame(done)),
+      3000
+    )
+  await document.fonts.ready
+  await sleep(ms)
+  // A popover caught mid-fade shows the page through it.
+  await animationsEnded()
+}
+
+/**
+ * The scheme to draw in, set on the document the way the ThemeProvider sets it (it only
+ * changes the class when the system's setting changes, which it does not during the run),
+ * and not stored: the app's saved theme is the person's.
+ */
+async function drawIn(next: "light" | "dark") {
+  // The ThemeProvider applies the saved theme once it has mounted, which may be after the
+  // check started: wait for that before changing it.
+  await waitFor("the theme to be applied", () =>
+    /\b(light|dark)\b/.test(document.documentElement.className)
+  )
+  scheme = next
+  applyScheme()
+  await settle(400)
+}
+
+function applyScheme() {
+  const root = document.documentElement
+  if (root.classList.contains(scheme)) return
+  root.classList.remove("light", "dark")
+  root.classList.add(scheme)
+}
+
+const shots: Array<Shot> = []
+/** What the pictures cannot show, read from the styles instead. */
+const findings: Record<string, unknown> = {}
+let scheme: "light" | "dark" = "light"
+/** Numbered per scheme, so a state has the same number in both. */
+const counters = { light: 0, dark: 0 }
+
+/** Saves a picture of the page as it is now, named after the page and the state. */
+async function snap(page: string, state: string) {
+  applyScheme()
+  await settle()
+  counters[scheme] += 1
+  const file = `${scheme}-${String(counters[scheme]).padStart(2, "0")}-${page}-${state}.png`
+  await within(`the snapshot ${file}`, backend.selftestSnapshot(file), 30_000)
+  shots.push({ file, scheme, page, state })
+  log(`saved ${file}`)
+}
+
+/** Closes whatever popup is open, by Escape, and waits for it to go. */
+async function closePopups() {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const open = one(
+      "[role=menu], [role=listbox], [data-slot=hover-card-content], [data-slot=tooltip-content]"
+    )
+    if (open === null && one("[data-drawer], [role=alertdialog], [role=dialog]") === null) return
+    key("Escape", open ?? document.activeElement ?? document.body)
+    await sleep(150)
+  }
+}
+
+async function go(
+  router: AnyRouter,
+  to: string,
+  params?: Record<string, string>,
+  search?: Record<string, string>
+) {
+  await within(`the navigation to ${to}`, router.navigate({ to, params, search }), WAIT_MS)
+}
+
+async function repositoryId(path: string): Promise<number> {
+  const found = (await backend.repoList()).find((repository) => repository.path === path)
+  if (found === undefined) throw new Error(`${path} is not registered`)
+  return found.id
+}
+
+/** The notes and statuses that make the list look lived in. */
+const NOTES: ReadonlyArray<[string, string, TaskStatus | null]> = [
+  [
+    "feat/login",
+    "Login form, first pass; waiting on the design review for the error states",
+    "inProgress",
+  ],
+  ["fix/conflict", "Blocked on the README wording", "blocked"],
+  ["agent/a", "", "inReview"],
+  ["idea/someday", "", "todo"],
+  ["chore/merged", "", "done"],
+]
+
+async function mainPhase(router: AnyRouter, queryClient: QueryClient, args: ShotsArgs) {
+  for (const next of ["light", "dark"] as const) {
+    await drawIn(next)
+    log(`${scheme}: home, nothing added`)
+    await go(router, "/")
+    await element("the empty home page", '[data-state="home"]')
+    await snap("home", "empty")
+  }
+
+  log("adding the sample")
+  for (const path of [
+    args.repo,
+    args.doomed,
+    args.long.repository,
+    args.emptyRepository,
+    args.brokenRepository,
+  ])
+    await within(`adding ${path}`, backend.repoAdd(path), WAIT_MS)
+  const sample = await repositoryId(args.repo)
+  for (const [branch, description, status] of NOTES)
+    await backend.taskNoteSet(sample, branch, description, status)
+  await backend.taskNoteSet(
+    await repositoryId(args.long.repository),
+    args.long.branch,
+    "A note as long as the name, to see it wrap in the card and the drawer without pushing anything out of the window",
+    "inProgress"
+  )
+  // Added behind the pages' backs: what they read is read again.
+  await queryClient.invalidateQueries()
+
+  for (const next of ["light", "dark"] as const) {
+    await drawIn(next)
+    await tasksPages(router, args, sample)
+    await detailPages(router, args, sample)
+    await otherPages(router, args, sample)
+  }
+}
+
+const taskRow = (branch: string) => `[data-task-row="${attr(branch)}"]`
+
+async function tasksPages(router: AnyRouter, args: ShotsArgs, sample: number) {
+  log(`${scheme}: task list`)
+  await go(router, "/repos/$repoId", { repoId: String(sample) })
+  await element("the task list", taskRow("feat/login"))
+  await snap("tasks", "default")
+
+  log(`${scheme}: a row's menu`)
+  press(await element("the row's menu button", `${taskRow("feat/login")} [data-row-menu]`))
+  await element("the row's menu", "[role=menu]")
+  await snap("tasks", "row-menu")
+  // A submenu opens on hover (or on the right arrow key).
+  const submenu = await element("the status submenu", '[role=menu] [data-action="task-status"]')
+  hover(submenu)
+  if (!(await pollUntil(() => document.querySelectorAll("[role=menu]").length > 1, 2000))) {
+    submenu.focus()
+    key("ArrowRight", submenu)
+  }
+  await waitFor(
+    "the status submenu to open",
+    () => document.querySelectorAll("[role=menu]").length > 1
+  )
+  await snap("tasks", "row-menu-status")
+  await closePopups()
+  await closePopups()
+
+  log(`${scheme}: a right-click`)
+  rightClick(await element("a row", taskRow("fix/conflict")))
+  await element("the row's context menu", "[role=menu]")
+  await snap("tasks", "context-menu")
+  await closePopups()
+
+  log(`${scheme}: a path's tooltip, and copying it`)
+  const label = await element(
+    "the location's path label",
+    `${taskRow("feat/login")} [data-path-label]`
+  )
+  hover(label)
+  await element("the path tooltip", "[data-path-full]")
+  await snap("tasks", "path-tooltip")
+  replaceClipboard(async () => {})
+  try {
+    label.click()
+    await waitFor("the copy feedback", () => label.dataset["copied"] === "copied")
+    await snap("tasks", "path-copied")
+  } finally {
+    replaceClipboard(undefined)
+  }
+  leave(label)
+  await waitFor(
+    "the tooltip to close",
+    () => one("[data-path-full]") === null && label.dataset["copied"] === "",
+    5000
+  )
+
+  log(`${scheme}: a task's hover card`)
+  const link = await element("the task link", '[data-task-link="feat/login"]')
+  hover(link)
+  const card = await element("the hover card", '[data-task-card="feat/login"]')
+  await snap("tasks", "hover-card")
+  // A snapshot shows no backdrop blur: record whether the card asks for one.
+  findings[`${scheme}PopoverBackdrop`] = {
+    backdropFilter: getComputedStyle(card).backdropFilter,
+    webkitBackdropFilter: getComputedStyle(card).getPropertyValue("-webkit-backdrop-filter"),
+    background: getComputedStyle(card).backgroundColor,
+  }
+  leave(link)
+  await closePopups()
+  await waitFor("the hover card to close", () => one("[data-task-card]") === null, 5000)
+
+  log(`${scheme}: the details drawer`)
+  press(await element("the row's menu button", `${taskRow("feat/login")} [data-row-menu]`))
+  press(await element("the details item", '[role=menu] [data-action="task-details"]'))
+  await element("the drawer", '[data-drawer="task"]')
+  await snap("tasks", "drawer")
+  press(await element("the drawer's status", '[data-drawer="task"] [data-note-status]'))
+  await element("the status options", "[role=option]")
+  await snap("tasks", "drawer-status-select")
+  await closePopups()
+  await closePopups()
+  await waitFor("the drawer to close", () => one("[data-drawer]") === null, 5000)
+
+  log(`${scheme}: an explanation behind (i)`)
+  const info = await element("the (i) of other checkouts", "[data-info-tip]")
+  hover(info)
+  await element("its tooltip", "[data-slot=tooltip-content]")
+  await snap("tasks", "info-tip")
+  leave(info)
+  await closePopups()
+
+  log(`${scheme}: long names`)
+  await go(router, "/repos/$repoId", { repoId: String(sample) })
+  const longRow = await element("the long branch's row", taskRow(args.long.branch))
+  longRow.scrollIntoView({ block: "center" })
+  const longLink = await element(
+    "the long branch's link",
+    `[data-task-link="${attr(args.long.branch)}"]`
+  )
+  hover(longLink)
+  await element("the long branch's hover card", "[data-task-card]")
+  await snap("tasks", "long-hover-card")
+  leave(longLink)
+  await closePopups()
+  await go(router, "/repos/$repoId", { repoId: String(await repositoryId(args.long.repository)) })
+  await element("the long repository's list", "[data-task-row]")
+  await snap("tasks", "long-repository")
+
+  log(`${scheme}: a repository with no commits`)
+  await go(router, "/repos/$repoId", { repoId: String(await repositoryId(args.emptyRepository)) })
+  await element("the empty list", '[data-state="empty"]')
+  await snap("tasks", "empty")
+
+  log(`${scheme}: the sidebar's menu, and copying from it`)
+  const sidebarMenu = await element(
+    "the sidebar row's menu button",
+    `aside [data-repository-path="${attr(args.repo)}"] [data-row-menu]`
+  )
+  press(sidebarMenu)
+  await element("the sidebar row's menu", "[role=menu]")
+  await snap("sidebar", "row-menu")
+  replaceClipboard(async () => {})
+  try {
+    press(await element("Copy path", '[role=menu] [data-action="copy-repository-path"]'))
+    await element("the status pill", "[data-status-pill]")
+    await snap("sidebar", "copied-status")
+  } finally {
+    replaceClipboard(undefined)
+  }
+  await waitFor("the status pill to go", () => one("[data-status-pill]") === null, 5000)
+}
+
+async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) {
+  log(`${scheme}: a task's changes`)
+  const previous = detailDiffView.get()
+  await go(router, "/repos/$repoId/task", { repoId: String(sample) }, { branch: "feat/login" })
+  await waitFor(
+    "the diff view",
+    () => detailDiffView.get() !== null && detailDiffView.get() !== previous
+  )
+  await within(
+    "the diff to load",
+    detailDiffView.get()?.probe.loaded() ?? Promise.resolve(),
+    30_000
+  )
+  await waitFor("the diff's lines", () => one("[data-file-row]") !== null)
+  await sleep(800)
+  await snap("detail", "unstaged")
+
+  log(`${scheme}: the committed tab`)
+  const before = detailDiffView.get()
+  press(await element("the committed tab", '[data-tab="committed"]'))
+  await waitFor(
+    "the committed diff",
+    () => detailDiffView.get() !== before && detailDiffView.get() !== null
+  )
+  await within(
+    "the committed diff to load",
+    detailDiffView.get()?.probe.loaded() ?? Promise.resolve(),
+    30_000
+  )
+  await sleep(800)
+  await snap("detail", "committed")
+
+  log(`${scheme}: the drawer on a task's page`)
+  press(await element("the details button", '[data-action="task-details"]'))
+  await element("the drawer", '[data-drawer="task"]')
+  await snap("detail", "drawer")
+  await closePopups()
+  await waitFor("the drawer to close", () => one("[data-drawer]") === null, 5000)
+
+  log(`${scheme}: the page's menu`)
+  press(await element("the page's menu button", "[data-top-bar] [data-row-menu]"))
+  await element("the page's menu", "[role=menu]")
+  await snap("detail", "menu")
+  await closePopups()
+
+  log(`${scheme}: a task with conflicts`)
+  const conflictBefore = detailDiffView.get()
+  await go(router, "/repos/$repoId/task", { repoId: String(sample) }, { branch: "fix/conflict" })
+  await waitFor(
+    "the conflict's diff",
+    () => detailDiffView.get() !== conflictBefore && detailDiffView.get() !== null
+  )
+  await within(
+    "the conflict's diff to load",
+    detailDiffView.get()?.probe.loaded() ?? Promise.resolve(),
+    30_000
+  )
+  await element("the conflicts line", "[data-conflicts]")
+  await sleep(800)
+  await snap("detail", "conflict")
+}
+
+async function otherPages(router: AnyRouter, args: ShotsArgs, _sample: number) {
+  log(`${scheme}: a diff git cannot read`)
+  await go(router, "/diff", undefined, { repo: args.notARepository })
+  await element("the failure", '[data-diff-state="failed"] [data-error-notice]')
+  await snap("diff", "error")
+  press(
+    await element("its details toggle", '[data-diff-state="failed"] [data-error-details-toggle]')
+  )
+  await sleep(300)
+  await snap("diff", "error-details")
+
+  log(`${scheme}: Settings`)
+  await go(router, "/settings")
+  await element("git's row", '[data-tool="git"] [data-tool-state="ok"]')
+  await snap("settings", "default")
+  press(await element("PATH's fold", "[data-path-details] [data-fold-toggle]"))
+  await sleep(400)
+  await snap("settings", "path-folders")
+  press(await element("PATH's fold", "[data-path-details] [data-fold-toggle]"))
+  press(await element("git's fold", '[data-tool-choose="git"] [data-fold-toggle]'))
+  const input = await element("git's path field", '[data-tool-input="git"]')
+  if (!(input instanceof HTMLInputElement)) throw new Error("git's path field is not an input")
+  input.focus()
+  document.execCommand("insertText", false, "/nonexistent/tools/git")
+  await sleep(100)
+  input.form?.requestSubmit()
+  await element("the refusal", '[data-tool-error="git"]')
+  await snap("settings", "choose-git-refused")
+
+  log(`${scheme}: an empty archive`)
+  await go(router, "/archive")
+  await element("the empty archive", '[data-state="empty"]')
+  await snap("archive", "empty")
+}
+
+async function statesPhase(router: AnyRouter, queryClient: QueryClient, args: ShotsArgs) {
+  let archived = false
+  // Their ids, read while both are in the list: archived ones leave it.
+  const doomed = await repositoryId(args.doomed)
+  const broken = await repositoryId(args.brokenRepository)
+  const long = await repositoryId(args.long.repository)
+  for (const next of ["light", "dark"] as const) {
+    await drawIn(next)
+    log(`${scheme}: a missing repository`)
+    await go(router, "/repos/$repoId", { repoId: String(doomed) })
+    await element("the missing page", '[data-state="missing"]')
+    await snap("tasks", "missing")
+
+    log(`${scheme}: a repository git cannot read`)
+    await go(router, "/repos/$repoId", { repoId: String(broken) })
+    await element("the error page", '[data-state="error"] [data-error-notice]')
+    await snap("tasks", "error")
+    press(await element("its details toggle", '[data-state="error"] [data-error-details-toggle]'))
+    await sleep(300)
+    await snap("tasks", "error-details")
+
+    if (!archived) {
+      log("archiving two repositories")
+      await backend.repoArchive(long)
+      await sleep(1100)
+      await backend.repoArchive(doomed)
+      await queryClient.invalidateQueries()
+      archived = true
+    }
+    log(`${scheme}: the archive`)
+    await go(router, "/archive")
+    await element("the archive", "[data-archived-row]")
+    await snap("archive", "default")
+    press(
+      await element(
+        "a row's menu button",
+        `[data-archived-row="${attr(args.doomed)}"] [data-row-menu]`
+      )
+    )
+    await element("the row's menu", "[role=menu]")
+    await snap("archive", "row-menu")
+    press(await element("Delete permanently", '[role=menu] [data-action="delete-repository"]'))
+    await element("the confirmation", '[data-dialog="delete-repository"]')
+    await snap("archive", "delete-dialog")
+    await closePopups()
+    await waitFor(
+      "the confirmation to close",
+      () => one('[data-dialog="delete-repository"]') === null,
+      5000
+    )
+  }
+  log("choosing a git that will be gone at the next launch")
+  await backend.toolPathSet("git", args.wrapper)
+}
+
+async function gitMissingPhase(router: AnyRouter, args: ShotsArgs) {
+  for (const next of ["light", "dark"] as const) {
+    await drawIn(next)
+    log(`${scheme}: git is missing`)
+    await go(router, "/repos/$repoId", { repoId: String(await repositoryId(args.repo)) })
+    await element("the git-missing page", '[data-state="git-missing"]')
+    await snap("git-missing", "default")
+    await go(router, "/settings")
+    await element("git's problem", '[data-tool="git"] [data-tool-state="problem"]')
+    await snap("settings", "git-problem")
+    log(`${scheme}: the watcher's problems`)
+    const problems = await element("the watcher's problems", "[data-watch-problems]")
+    press(await element("their toggle", "[data-watch-problems] [data-fold-toggle]"))
+    await waitFor("the problems to open", () => problems.getBoundingClientRect().height > 40)
+    // Their paths are shown short like every path: none of the missing folders whole.
+    findings[`${scheme}WatchProblemsShowWholePaths`] = [
+      args.repo,
+      args.doomed,
+      args.emptyRepository,
+      args.brokenRepository,
+    ].filter((path) => document.body.innerText.includes(path))
+    await snap("settings", "watch-problems")
+  }
+}
+
+export async function runShotsCheck(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  args: ShotsArgs
+): Promise<Report> {
+  const report: Report = { check: "shots", phase: args.phase, shots, findings }
+  step = "starting"
+  const first = { main: 0, states: 40, "git-missing": 60 }[args.phase]
+  counters.light = first
+  counters.dark = first
+  // No animation in pictures: every transition ends at once (index.css).
+  document.documentElement.dataset["motion"] = "reduce"
+  const run =
+    args.phase === "main"
+      ? mainPhase(router, queryClient, args)
+      : args.phase === "states"
+        ? statesPhase(router, queryClient, args)
+        : gitMissingPhase(router, args)
+  try {
+    await within(`the ${args.phase} phase to finish`, run, PHASE_MS)
+  } catch (error) {
+    report["error"] =
+      `stopped at "${step}": ${error instanceof Error ? error.message : String(error)}`
+  }
+  report["viewport"] = `${window.innerWidth}x${window.innerHeight}`
+  report["hasFocus"] = document.hasFocus()
+  return report
+}

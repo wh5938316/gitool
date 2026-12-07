@@ -68,12 +68,14 @@ export function findTask(
   return { row: undefined, location }
 }
 
-/** How a location is named in the list: relative to the main checkout when inside it. */
-export function locationLabel(location: Location, mainPath: string | undefined): string {
+/**
+ * How a location is named: the main checkout by what it is, any other by its last folder
+ * (a worktree inside the main checkout too); the whole path is one hover away.
+ */
+export function locationLabel(location: Location): string {
   if (location.isMain) return location.bare ? "bare repository" : "main checkout"
-  if (mainPath !== undefined && location.path.startsWith(`${mainPath}/`))
-    return location.path.slice(mainPath.length + 1)
-  return location.path.slice(location.path.lastIndexOf("/") + 1)
+  const parts = location.path.split("/").filter((part) => part !== "")
+  return parts.at(-1) ?? location.path
 }
 
 export type CountPart = { kind: keyof StatusCounts; count: number; label: string }
@@ -90,6 +92,17 @@ export function countParts(counts: StatusCounts): Array<CountPart> {
   return (["conflicted", "staged", "unstaged", "untracked"] as const)
     .filter((kind) => counts[kind] > 0)
     .map((kind) => ({ kind, count: counts[kind], label: `${counts[kind]} ${COUNT_WORDS[kind]}` }))
+}
+
+/** "2 staged · 1 unstaged · 3 untracked", or "clean". */
+export function describeCounts(counts: StatusCounts): string {
+  const parts = countParts(counts)
+  return parts.length === 0 ? "clean" : parts.map((part) => part.label).join(" · ")
+}
+
+/** How many files have uncommitted changes of any kind. */
+export function changeTotal(counts: StatusCounts): number {
+  return counts.staged + counts.unstaged + counts.untracked + counts.conflicted
 }
 
 export function hasChanges(counts: StatusCounts | null): boolean {

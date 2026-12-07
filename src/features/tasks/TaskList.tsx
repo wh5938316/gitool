@@ -1,251 +1,378 @@
 import { Link } from "@tanstack/react-router"
-import { RefreshCwIcon } from "lucide-react"
-import { useMemo } from "react"
+import {
+  ArchiveIcon,
+  CopyIcon,
+  FileDiffIcon,
+  FolderIcon,
+  FolderXIcon,
+  GitBranchIcon,
+  PanelRightIcon,
+  RefreshCwIcon,
+} from "lucide-react"
+import { useMemo, useState } from "react"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { ErrorNotice } from "@/components/error-notice"
+import { InfoTip } from "@/components/info-tip"
+import {
+  EmptyState,
+  ListCard,
+  PageTitle,
+  PageView,
+  ROW,
+  RowSub,
+  SectionHead,
+  TopBar,
+} from "@/components/page"
+import { MenuRow } from "@/components/row-menu"
+import { copyAndAnnounce } from "@/components/status-pill"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { messageOf } from "@/features/diff/load"
-import { PathLabel } from "@/features/paths/PathLabel"
-import { useOverview, useTaskNotes } from "@/features/repos/queries"
+import { PathLabel, PathTooltip } from "@/features/paths/PathLabel"
 import {
+  useOverview,
+  useRepositories,
+  useSetTaskNote,
+  useTaskNotes,
+} from "@/features/repos/queries"
+import {
+  TASK_STATUSES,
   type TaskRow,
   buildTaskList,
-  countParts,
-  describeAgainstBase,
-  describeUpstream,
   locationLabel,
-  relativeTime,
   shortId,
+  statusLabel,
 } from "@/features/tasks/model"
-import { TaskDescriptionInput, TaskStatusSelect } from "@/features/tasks/TaskNoteEditor"
+import { StatusMark } from "@/features/tasks/StatusMark"
+import { ChangesSummary, TaskLink, Where, countsAttribute } from "@/features/tasks/TaskBits"
+import { TaskDrawer } from "@/features/tasks/TaskDrawer"
 import { useNow } from "@/features/tasks/use-now"
 import type { LocationOverview } from "@/lib/bindings/LocationOverview"
 import type { Repository } from "@/lib/bindings/Repository"
-import type { StatusCounts } from "@/lib/bindings/StatusCounts"
+import type { TaskStatus } from "@/lib/bindings/TaskStatus"
 import { cn } from "@/lib/utils"
 
-const countsAttribute = (counts: StatusCounts | null | undefined) =>
-  counts === null || counts === undefined
-    ? ""
-    : `${counts.staged},${counts.unstaged},${counts.untracked},${counts.conflicted}`
+const NO_STATUS = "none"
 
-/** Uncommitted-change counts of a location, or why there are none. */
-export function LocationCounts({ entry }: { entry: LocationOverview | undefined }) {
-  if (entry === undefined) return null
-  if (entry.statusError !== null)
-    return (
-      <span className="text-xs text-destructive" title={entry.statusError}>
-        status failed
-      </span>
-    )
-  if (entry.counts === null) return <span className="text-xs text-muted-foreground">—</span>
-  const parts = countParts(entry.counts)
-  if (parts.length === 0) return <span className="text-xs text-muted-foreground">clean</span>
+/** The status submenu of a task's menu: the statuses as radio items, saved on pick. */
+function StatusSubmenu({ row, repositoryId }: { row: TaskRow; repositoryId: number }) {
+  const save = useSetTaskNote(repositoryId, row.branch.name)
   return (
-    <span className="flex flex-wrap gap-1">
-      {parts.map((part) => (
-        <Badge
-          key={part.kind}
-          variant={part.kind === "conflicted" ? "destructive" : "secondary"}
-          data-count={part.kind}
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger data-action="task-status">
+        <StatusMark status={row.note?.status ?? null} />
+        Status
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent>
+        <DropdownMenuRadioGroup
+          value={row.note?.status ?? NO_STATUS}
+          onValueChange={(value: TaskStatus | typeof NO_STATUS) => {
+            save.mutate({ status: value === NO_STATUS ? null : value })
+          }}
         >
-          {part.label}
-        </Badge>
-      ))}
-    </span>
+          {[{ value: NO_STATUS, label: "No status" } as const, ...TASK_STATUSES].map((item) => (
+            <DropdownMenuRadioItem key={item.value} value={item.value} closeOnClick>
+              <StatusMark status={item.value === NO_STATUS ? null : item.value} />
+              {item.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   )
 }
 
-function Where({ entry, mainPath }: { entry: LocationOverview | undefined; mainPath: string }) {
-  if (entry === undefined)
-    return <span className="text-xs text-muted-foreground">not checked out</span>
-  const { location } = entry
-  return (
-    <span className="flex min-w-0 items-center gap-1 text-xs">
-      <PathLabel
-        path={location.path}
-        label={locationLabel(location, mainPath)}
-        className={cn(location.prunable !== null && "line-through")}
-      />
-      {location.prunable !== null && <Badge variant="outline">directory missing</Badge>}
-      {location.locked !== null && <Badge variant="outline">locked</Badge>}
-    </span>
-  )
-}
-
-function TaskTableRow({
+/** One task: its status, its name (details on hover), where it is, what changed; the rest in its menu. */
+function TaskListRow({
   row,
   repository,
+  baseName,
   now,
+  onDetails,
 }: {
   row: TaskRow
   repository: Repository
+  baseName: string | undefined
   now: number
+  onDetails: () => void
 }) {
   const { branch, location } = row
   const against = branch.againstBase
-  return (
-    <TableRow
-      data-task-row={branch.name}
-      data-location-path={location?.location.path ?? ""}
-      data-ahead={against?.ahead ?? ""}
-      data-behind={against?.behind ?? ""}
-      data-merged={against?.merged ?? ""}
-      data-upstream={
-        branch.upstream === null ? "" : `${branch.upstream.ahead},${branch.upstream.behind}`
-      }
-      data-counts={countsAttribute(location?.counts)}
-    >
-      <TableCell className="max-w-72">
-        <div className="flex items-center gap-1.5">
+  const status = row.note?.status ?? null
+  const items = (
+    <>
+      <DropdownMenuItem
+        data-action="open-task"
+        render={
           <Link
             to="/repos/$repoId/task"
             params={{ repoId: String(repository.id) }}
             search={{ branch: branch.name }}
-            className="truncate font-medium hover:underline"
-            data-task-link={branch.name}
-          >
-            {branch.name}
-          </Link>
-          {row.isBase && <Badge variant="outline">base</Badge>}
-        </div>
-        <div className="truncate text-xs text-muted-foreground" title={branch.tipSubject}>
-          {branch.tipSubject}
-        </div>
-      </TableCell>
-      <TableCell className="max-w-48">
-        <Where entry={location} mainPath={repository.path} />
-      </TableCell>
-      <TableCell>
-        <LocationCounts entry={location} />
-      </TableCell>
-      <TableCell className="text-xs">
-        <div data-against-base>{row.isBase ? "" : describeAgainstBase(against)}</div>
-        <div className="text-muted-foreground" title={branch.upstream?.name}>
-          {describeUpstream(branch.upstream)}
-        </div>
-      </TableCell>
-      <TableCell className="text-xs text-muted-foreground" title={shortId(branch.tip)}>
-        {relativeTime(branch.tipTime, now)}
-      </TableCell>
-      <TableCell>
-        <TaskStatusSelect repositoryId={repository.id} branch={branch.name} note={row.note} />
-      </TableCell>
-      <TableCell className="min-w-48">
-        <TaskDescriptionInput repositoryId={repository.id} branch={branch.name} note={row.note} />
-      </TableCell>
-    </TableRow>
+          />
+        }
+      >
+        <FileDiffIcon />
+        Open changes
+      </DropdownMenuItem>
+      <DropdownMenuItem data-action="task-details" onClick={onDetails}>
+        <PanelRightIcon />
+        Details and note…
+      </DropdownMenuItem>
+      <StatusSubmenu row={row} repositoryId={repository.id} />
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        data-action="copy-branch"
+        onClick={() => {
+          void copyAndAnnounce(branch.name, "the branch name")
+        }}
+      >
+        <CopyIcon />
+        Copy branch name
+      </DropdownMenuItem>
+      {location !== undefined && (
+        <DropdownMenuItem
+          data-action="copy-location-path"
+          onClick={() => {
+            void copyAndAnnounce(location.location.path, "the path")
+          }}
+        >
+          <CopyIcon />
+          Copy path
+        </DropdownMenuItem>
+      )}
+    </>
+  )
+  return (
+    <MenuRow
+      label={`Actions for ${branch.name}`}
+      items={items}
+      render={
+        <li
+          className={ROW}
+          data-task-row={branch.name}
+          data-location-path={location?.location.path ?? ""}
+          data-ahead={against?.ahead ?? ""}
+          data-behind={against?.behind ?? ""}
+          data-merged={against?.merged ?? ""}
+          data-upstream={
+            branch.upstream === null ? "" : `${branch.upstream.ahead},${branch.upstream.behind}`
+          }
+          data-counts={countsAttribute(location?.counts)}
+        />
+      }
+    >
+      <Tooltip>
+        <TooltipTrigger render={<span className="flex shrink-0" />}>
+          <StatusMark status={status} />
+        </TooltipTrigger>
+        <TooltipContent>{statusLabel(status)}</TooltipContent>
+      </Tooltip>
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <TaskLink row={row} repositoryId={repository.id} baseName={baseName} now={now} />
+        {row.isBase && <Badge variant="secondary">base</Badge>}
+        {!row.isBase && against?.merged === true && (
+          <Badge variant="ok" data-against-base>
+            merged
+          </Badge>
+        )}
+      </div>
+      <Where entry={location} className="w-44 shrink-0" />
+      <div className="flex w-28 shrink-0 justify-end">
+        <ChangesSummary entry={location} />
+      </div>
+    </MenuRow>
   )
 }
 
-function OtherLocations({
-  locations,
+/** A checkout no task row owns: a detached HEAD, a bare repository, a branch with no commits. */
+function OtherLocationRow({
+  entry,
   repository,
 }: {
-  locations: ReadonlyArray<LocationOverview>
+  entry: LocationOverview
   repository: Repository
 }) {
-  if (locations.length === 0) return null
+  const { location } = entry
+  const items = (
+    <>
+      <DropdownMenuItem
+        data-action="open-location"
+        render={
+          <Link
+            to="/repos/$repoId/task"
+            params={{ repoId: String(repository.id) }}
+            search={{ location: location.path }}
+          />
+        }
+      >
+        <FileDiffIcon />
+        Open changes
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        data-action="copy-location-path"
+        onClick={() => {
+          void copyAndAnnounce(location.path, "the path")
+        }}
+      >
+        <CopyIcon />
+        Copy path
+      </DropdownMenuItem>
+    </>
+  )
   return (
-    <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-medium">Other checkouts</h2>
-      <p className="text-xs text-muted-foreground">
-        Checkouts that are not on a branch of the list: a detached HEAD, a bare repository, or a
-        branch with no commits yet.
-      </p>
-      <Table>
-        <TableBody>
-          {locations.map((entry) => (
-            <TableRow
-              key={entry.location.path}
-              data-location-row={entry.location.path}
-              data-counts={countsAttribute(entry.counts)}
-              data-detached={entry.location.detached}
-            >
-              <TableCell className="max-w-72">
-                <Link
-                  to="/repos/$repoId/task"
-                  params={{ repoId: String(repository.id) }}
-                  search={{ location: entry.location.path }}
-                  className="font-medium hover:underline"
-                >
-                  {locationLabel(entry.location, repository.path)}
-                </Link>
-                <div className="flex min-w-0 text-xs text-muted-foreground">
-                  <PathLabel path={entry.location.path} form="tail" />
-                </div>
-              </TableCell>
-              <TableCell className="text-xs">
-                {entry.location.detached
-                  ? `detached at ${shortId(entry.location.head)}`
-                  : entry.location.bare
-                    ? "bare"
-                    : `on ${entry.location.branch ?? "?"} (no commits yet)`}
-              </TableCell>
-              <TableCell>
-                <LocationCounts entry={entry} />
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </section>
+    <MenuRow
+      label={`Actions for ${locationLabel(location)}`}
+      items={items}
+      render={
+        <li
+          className={ROW}
+          data-location-row={location.path}
+          data-counts={countsAttribute(entry.counts)}
+          data-detached={location.detached}
+        />
+      }
+    >
+      <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      <div className="min-w-0 flex-1">
+        {/* The link opens the checkout's changes; its whole path shows on hover, and
+            "Copy path" is in the row's menu. */}
+        <PathTooltip
+          path={location.path}
+          render={
+            <Link
+              to="/repos/$repoId/task"
+              params={{ repoId: String(repository.id) }}
+              search={{ location: location.path }}
+              className="block max-w-full truncate rounded-xs font-medium text-fg decoration-faint underline-offset-[3px] outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tint"
+            />
+          }
+        >
+          {locationLabel(location)}
+        </PathTooltip>
+        <RowSub>
+          {location.detached
+            ? `detached at ${shortId(location.head)}`
+            : location.bare
+              ? "bare"
+              : `on ${location.branch ?? "?"}, no commits yet`}
+        </RowSub>
+      </div>
+      <div className="flex w-28 shrink-0 justify-end">
+        <ChangesSummary entry={entry} />
+      </div>
+    </MenuRow>
   )
 }
 
-function LoadingTable() {
+function LoadingList() {
   return (
-    <div className="flex flex-col gap-2 p-4" data-state="loading">
-      {[0, 1, 2, 3].map((row) => (
-        <Skeleton key={row} className="h-9" />
-      ))}
-    </div>
+    <PageView data-state="loading">
+      <SectionHead label="Tasks" />
+      <ListCard>
+        {[0, 1, 2, 3].map((row) => (
+          <div key={row} className={ROW}>
+            <Skeleton className="size-3.5 rounded-full" />
+            <Skeleton className="h-3.5 w-48" />
+            <Skeleton className="ml-auto h-3.5 w-24" />
+          </div>
+        ))}
+      </ListCard>
+    </PageView>
+  )
+}
+
+/** The top bar of a repository's pages: its name, the whole path on hover, copied on click. */
+export function RepositoryTitle({ repository }: { repository: Repository }) {
+  return (
+    <PageTitle className="flex min-w-0 items-center">
+      <PathLabel path={repository.path} label={repository.name} />
+    </PageTitle>
   )
 }
 
 export function MissingRepository({ repository }: { repository: Repository }) {
   return (
-    <div className="p-4" data-state="missing">
-      <Alert>
-        <AlertTitle>{repository.name} is missing</AlertTitle>
-        <AlertDescription>
-          <span>
+    <>
+      <TopBar>
+        <RepositoryTitle repository={repository} />
+      </TopBar>
+      <PageView>
+        <EmptyState
+          data-state="missing"
+          icon={<FolderXIcon />}
+          title={`${repository.name} is missing`}
+          className="mt-2 border-solid bg-card"
+        >
+          <p>
             There is no folder at <PathLabel path={repository.path} /> any more. Put it back, or
-            archive the repository from the sidebar.
-          </span>
-        </AlertDescription>
-      </Alert>
-    </div>
+            archive the repository from its menu in the sidebar.
+          </p>
+        </EmptyState>
+      </PageView>
+    </>
   )
 }
 
 /** An archived repository is not read from git; its page only points to the archive. */
 export function ArchivedRepository({ repository }: { repository: Repository }) {
   return (
-    <div className="p-4" data-state="archived">
-      <Alert>
-        <AlertTitle>{repository.name} is archived</AlertTitle>
-        <AlertDescription>
-          <span>
+    <>
+      <TopBar>
+        <RepositoryTitle repository={repository} />
+      </TopBar>
+      <PageView>
+        <EmptyState
+          data-state="archived"
+          icon={<ArchiveIcon />}
+          title={`${repository.name} is archived`}
+          className="mt-2 border-solid bg-card"
+        >
+          <p>
             Restore it from the{" "}
-            <Link to="/archive" className="underline">
+            <Link to="/archive" className="text-tint underline-offset-2 hover:underline">
               archive
             </Link>{" "}
             to see its tasks again.
-          </span>
-        </AlertDescription>
-      </Alert>
-    </div>
+          </p>
+        </EmptyState>
+      </PageView>
+    </>
+  )
+}
+
+/** A repository page that could not be read: the top bar, and the error in one line. */
+export function RepositoryError({ repositoryId, error }: { repositoryId: number; error: unknown }) {
+  // The overview failed, so the name comes from the list.
+  const repository = useRepositories().data?.find((candidate) => candidate.id === repositoryId)
+  return (
+    <>
+      <TopBar>
+        {repository === undefined ? (
+          <PageTitle>Repository</PageTitle>
+        ) : (
+          <RepositoryTitle repository={repository} />
+        )}
+      </TopBar>
+      <PageView data-state="error">
+        <ErrorNotice
+          title="Could not read this repository"
+          message={messageOf(error)}
+          paths={repository === undefined ? [] : [repository.path]}
+          className="mt-2"
+        />
+      </PageView>
+    </>
   )
 }
 
@@ -254,83 +381,134 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
   const overview = useOverview(repositoryId)
   const notes = useTaskNotes(repositoryId)
   const now = useNow()
+  const [details, setDetails] = useState<string>()
   const list = useMemo(
     () =>
       overview.data === undefined ? undefined : buildTaskList(overview.data, notes.data ?? []),
     [overview.data, notes.data]
   )
 
-  if (overview.isPending) return <LoadingTable />
-  if (overview.isError || list === undefined)
+  if (overview.isPending)
     return (
-      <div className="p-4" data-state="error">
-        <Alert variant="destructive">
-          <AlertTitle>Could not read this repository</AlertTitle>
-          <AlertDescription>{messageOf(overview.error)}</AlertDescription>
-        </Alert>
-      </div>
+      <>
+        <TopBar>
+          <Skeleton className="h-4 w-40" />
+        </TopBar>
+        <LoadingList />
+      </>
     )
+  if (overview.isError || list === undefined)
+    return <RepositoryError repositoryId={repositoryId} error={overview.error} />
   const { repository, base } = overview.data
   if (repository.archivedAt !== null) return <ArchivedRepository repository={repository} />
   if (repository.missing) return <MissingRepository repository={repository} />
+  const knownPaths = [
+    repository.path,
+    ...overview.data.locations.map((entry) => entry.location.path),
+  ]
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto" data-state="ready">
-      <header className="flex items-center gap-3 border-b px-4 py-2">
-        <div className="min-w-0">
-          <h1 className="truncate text-sm font-medium">{repository.name}</h1>
-          <p className="flex min-w-0 text-xs whitespace-pre text-muted-foreground">
-            <PathLabel path={repository.path} form="tail" />
-            {base === null ? " · no base branch" : ` · compared with ${base.name}`}
-          </p>
-        </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="ml-auto"
-          disabled={overview.isFetching}
-          onClick={() => {
-            void overview.refetch()
-          }}
-        >
-          <RefreshCwIcon className={cn(overview.isFetching && "animate-spin")} />
-          Refresh
-        </Button>
-      </header>
-      <div className="flex flex-col gap-6 p-4">
+    <>
+      <TopBar
+        actions={
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Refresh"
+                  data-action="refresh"
+                  disabled={overview.isFetching}
+                  onClick={() => {
+                    void overview.refetch()
+                  }}
+                />
+              }
+            >
+              <RefreshCwIcon className={cn(overview.isFetching && "animate-spin")} />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Refresh</TooltipContent>
+          </Tooltip>
+        }
+      >
+        <RepositoryTitle repository={repository} />
+        <span className="flex min-w-0 shrink items-center gap-1 truncate text-xs text-muted-foreground">
+          <GitBranchIcon className="size-3 shrink-0" />
+          <span className="truncate">
+            {base === null ? "no base branch" : `compared with ${base.name}`}
+          </span>
+        </span>
+      </TopBar>
+      <PageView data-state="ready">
         {notes.isError && (
-          <Alert variant="destructive">
-            <AlertTitle>Could not read the notes on these tasks</AlertTitle>
-            <AlertDescription>{messageOf(notes.error)}</AlertDescription>
-          </Alert>
+          <ErrorNotice
+            title="Could not read the notes on these tasks"
+            message={messageOf(notes.error)}
+            paths={knownPaths}
+            className="mb-2"
+          />
         )}
+        <SectionHead label="Tasks" count={list.rows.length} />
         {list.rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground" data-state="empty">
-            This repository has no branches with commits yet.
-          </p>
+          <EmptyState
+            data-state="empty"
+            icon={<GitBranchIcon />}
+            title="No branches with commits yet"
+          >
+            Tasks are branches: they show here once a branch has its first commit.
+          </EmptyState>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Task</TableHead>
-                <TableHead>Checked out</TableHead>
-                <TableHead>Uncommitted</TableHead>
-                <TableHead>Commits</TableHead>
-                <TableHead>Updated</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Note</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+          <ListCard>
+            <ul>
               {list.rows.map((row) => (
-                <TaskTableRow key={row.branch.name} row={row} repository={repository} now={now} />
+                <TaskListRow
+                  key={row.branch.name}
+                  row={row}
+                  repository={repository}
+                  baseName={base?.name}
+                  now={now}
+                  onDetails={() => setDetails(row.branch.name)}
+                />
               ))}
-            </TableBody>
-          </Table>
+            </ul>
+          </ListCard>
         )}
-        <OtherLocations locations={list.otherLocations} repository={repository} />
-      </div>
-    </div>
+        {list.otherLocations.length > 0 && (
+          <>
+            <SectionHead
+              label="Other checkouts"
+              count={list.otherLocations.length}
+              className="mt-4"
+            >
+              <InfoTip>
+                Checkouts that are not on a branch of the list: a detached HEAD, a bare repository,
+                or a branch with no commits yet.
+              </InfoTip>
+            </SectionHead>
+            <ListCard>
+              <ul>
+                {list.otherLocations.map((entry) => (
+                  <OtherLocationRow
+                    key={entry.location.path}
+                    entry={entry}
+                    repository={repository}
+                  />
+                ))}
+              </ul>
+            </ListCard>
+          </>
+        )}
+      </PageView>
+      <TaskDrawer
+        row={list.rows.find((row) => row.branch.name === details)}
+        repositoryId={repository.id}
+        repositoryName={repository.name}
+        baseName={base?.name}
+        now={now}
+        onClose={() => setDetails(undefined)}
+      />
+    </>
   )
 }

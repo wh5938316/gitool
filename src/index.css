@@ -1,13 +1,64 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
+
+/*
+ * The design language is Magpie's (docs/ui-magpie-reference.md), checked against its
+ * internal/gui/assets/app.css. Its tokens keep their names under an `--mp-` prefix, because
+ * three of them clash with shadcn's: shadcn's `--accent` is a hover surface (Magpie's
+ * `--pill`), its `--muted` is a surface too (Magpie's `--muted` is a text colour), and its
+ * `--primary` is Magpie's accent. The shadcn variables below are mapped onto them, so the
+ * shadcn components follow the same palette.
+ *
+ * Light and dark follow the class the ThemeProvider puts on <html> (it resolves "system").
+ */
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-heading: var(--font-sans);
-  --font-sans: "Geist Variable", sans-serif;
+  --font-sans: var(--mp-font);
+  --font-heading: var(--mp-font);
+  --font-mono: var(--mp-code);
+
+  /* Magpie's body is 13px; shadcn's components use text-sm for body text. */
+  --text-sm: 13px;
+  --text-sm--line-height: 1.4;
+  --text-xs: 12px;
+  --text-xs--line-height: 1.35;
+  /* Magpie's other sizes: menus 12.5, captions 11.5 (also code), labels 11, badges 10.5. */
+  --text-menu: 12.5px;
+  --text-menu--line-height: 1.35;
+  --text-cap: 11.5px;
+  --text-cap--line-height: 1.35;
+  --text-label: 11px;
+  --text-label--line-height: 1.3;
+  --text-tiny: 10.5px;
+  --text-tiny--line-height: 1.3;
+  --text-stat: 22px;
+  --text-stat--line-height: 1.2;
+
+  /* Magpie's colours by their own names (accent is `tint`, not to clash with shadcn). */
+  --color-card-2: var(--mp-card-2);
+  --color-pill: var(--mp-pill);
+  --color-pill-hover: var(--mp-pill-hover);
+  --color-line: var(--mp-line);
+  --color-line-2: var(--mp-line-2);
+  --color-fg: var(--mp-fg);
+  --color-fg-2: var(--mp-fg-2);
+  --color-faint: var(--mp-faint);
+  --color-ctl: var(--mp-ctl-fg);
+  --color-tint: var(--mp-accent);
+  --color-tint-soft: var(--mp-accent-soft);
+  --color-tint-fg: var(--mp-accent-fg);
+  --color-sel: var(--mp-sel);
+  --color-ok: var(--mp-green);
+  --color-ok-soft: var(--mp-green-soft);
+  --color-err: var(--mp-red);
+  --color-err-soft: var(--mp-red-soft);
+  --color-warn: var(--mp-amber);
+  --color-warn-soft: var(--mp-amber-soft);
+
+  /* shadcn's names, mapped onto Magpie's. */
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -16,11 +67,6 @@
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -39,92 +85,384 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+
+  /*
+   * Magpie's radii are literal values, not one scaled variable: badges and checkboxes 4,
+   * text buttons and options 5–6, inputs, menu items, sidebar rows and icon buttons 7,
+   * popovers 11, cards 12, dialogs 14, chips 999.
+   */
+  --radius-xs: 4px;
+  --radius-sm: 5px;
+  --radius-md: 6px;
+  --radius-lg: 7px;
+  --radius-xl: 11px;
+  --radius-2xl: 12px;
+  --radius-3xl: 14px;
+  --radius-4xl: 999px;
+
+  --shadow-pop: var(--mp-shadow);
+  --shadow-edge: var(--mp-seg-edge);
+  --shadow-dialog: var(--mp-dialog-shadow);
+
+  --ease-mp: var(--mp-ease);
+  --ease-mp-out: var(--mp-ease-out);
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --mp-bg: #f4f4f6;
+  --mp-card: #ffffff;
+  --mp-card-2: #f9f9fb;
+  --mp-pill: #f1f1f4;
+  --mp-pill-hover: #e9e9ee;
+  --mp-seg-track: #e6e6eb;
+  --mp-seg-thumb: var(--mp-card);
+  --mp-seg-edge: 0 1px 2px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --mp-ctl-fg: #63636b;
+  --mp-line: #e3e3e8;
+  --mp-line-2: #ececf0;
+  --mp-fg: #1c1c21;
+  --mp-fg-2: #4b4b53;
+  --mp-muted: #85858d;
+  --mp-faint: #b9b9c2;
+  --mp-accent: #4f46e5;
+  --mp-accent-soft: #eeedfd;
+  --mp-accent-fg: #ffffff;
+  --mp-sel: #ecebfb;
+  --mp-green: #189a58;
+  --mp-green-soft: #e4f6ec;
+  --mp-red: #d64545;
+  --mp-red-soft: #fbe9e9;
+  --mp-amber: #b45309;
+  --mp-amber-soft: #fbf0df;
+  --mp-pop-bg: rgba(255, 255, 255, 0.94);
+  --mp-shadow:
+    0 16px 44px rgba(20, 22, 30, 0.16), 0 2px 8px rgba(20, 22, 30, 0.06),
+    0 0 0 0.5px rgba(20, 22, 30, 0.1);
+  --mp-dialog-shadow:
+    0 0 0 1px var(--mp-line), 0 24px 60px rgba(0, 0, 0, 0.32), 0 2px 8px rgba(0, 0, 0, 0.12);
+  /* A failed state's dot is drawn as an ×, so it reads without colour. */
+  --mp-x-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 2l6 6M8 2l-6 6' stroke='%23000' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
+  --mp-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --mp-code: ui-monospace, "SF Mono", Menlo, monospace;
+  --mp-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --mp-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  --background: var(--mp-bg);
+  --foreground: var(--mp-fg);
+  --card: var(--mp-card);
+  --card-foreground: var(--mp-fg);
+  --popover: var(--mp-pop-bg);
+  --popover-foreground: var(--mp-fg);
+  --primary: var(--mp-accent);
+  --primary-foreground: var(--mp-accent-fg);
+  --secondary: var(--mp-pill);
+  --secondary-foreground: var(--mp-fg-2);
+  --muted: var(--mp-pill);
+  --muted-foreground: var(--mp-muted);
+  --accent: var(--mp-pill);
+  --accent-foreground: var(--mp-fg);
+  --destructive: var(--mp-red);
+  --border: var(--mp-line);
+  --input: var(--mp-line);
+  --ring: var(--mp-accent);
+  --radius: 7px;
+  --sidebar: var(--mp-bg);
+  --sidebar-foreground: var(--mp-fg-2);
+  --sidebar-primary: var(--mp-accent);
+  --sidebar-primary-foreground: var(--mp-accent-fg);
+  --sidebar-accent: var(--mp-pill);
+  --sidebar-accent-foreground: var(--mp-fg);
+  --sidebar-border: var(--mp-line);
+  --sidebar-ring: var(--mp-accent);
+  color-scheme: light;
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --mp-bg: #1a1a1e;
+  --mp-card: #232327;
+  --mp-card-2: #1f1f23;
+  --mp-pill: #2d2d33;
+  --mp-pill-hover: #36363d;
+  --mp-seg-track: rgba(255, 255, 255, 0.035);
+  --mp-seg-thumb: rgba(255, 255, 255, 0.15);
+  --mp-seg-edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --mp-ctl-fg: #a1a1aa;
+  --mp-line: #333339;
+  --mp-line-2: #2c2c32;
+  --mp-fg: #ededf1;
+  --mp-fg-2: #b9b9c1;
+  --mp-muted: #9c9ca6;
+  --mp-faint: #90909a;
+  --mp-accent: #a5b4fc;
+  --mp-accent-soft: #2b2c47;
+  --mp-accent-fg: #14142a;
+  --mp-sel: #33345a;
+  --mp-green: #6fd99b;
+  --mp-green-soft: #1e3a2b;
+  --mp-red: #f28b82;
+  --mp-red-soft: #45272a;
+  --mp-amber: #f2b544;
+  --mp-amber-soft: #3f3220;
+  --mp-pop-bg: rgba(38, 38, 43, 0.96);
+  --mp-shadow:
+    0 16px 44px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.3),
+    0 0 0 0.5px rgba(255, 255, 255, 0.1);
+  color-scheme: dark;
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
-  }
-  body {
-    @apply bg-background text-foreground;
+    @apply border-border;
   }
   html {
     @apply font-sans;
   }
+  body {
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--mp-fg);
+    background: var(--mp-bg);
+    -webkit-font-smoothing: antialiased;
+    /* As in a Mac app: controls are not selectable, content text is (below). */
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+  :where(p, pre, code, dd, [data-selectable]) {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  :where(button, label, summary, nav, [role="menu"], [role="menuitem"], [role="tab"]),
+  :where(button, label, summary, nav, [role="menu"], [role="menuitem"], [role="tab"]) * {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  :where(input, textarea, [contenteditable="true"]) {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--mp-code);
+    font-size: 11.5px;
+  }
+  /* The keyboard's focus ring, drawn outside the box. */
+  :where(button, a, input, textarea, [role="button"], [role="tab"], [tabindex]):focus-visible {
+    outline: 2px solid var(--mp-accent);
+    outline-offset: 1px;
+  }
+  /* Every scroller shows the same thin thumb (Magpie: the system's thick bar otherwise
+     appears with a mouse). Weightless, so a box can still hide its own. */
+  :where(html) ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+    background: transparent;
+  }
+  :where(html) ::-webkit-scrollbar-thumb {
+    background: var(--mp-faint);
+    border: 2px solid transparent;
+    border-radius: 8px;
+    background-clip: padding-box;
+  }
+  :where(html) ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--mp-muted);
+  }
+  :where(html) ::-webkit-scrollbar-button,
+  :where(html) ::-webkit-scrollbar-corner {
+    display: none;
+    background: transparent;
+  }
+}
+
+/* ---------- motion ----------
+   One easing (quick start, soft landing), short durations, small distances (Magpie). */
+
+/* A page settles in. */
+@keyframes mp-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+@keyframes mp-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.mp-view {
+  animation: mp-view-in 0.24s var(--mp-ease);
+}
+/* A page holding the diff only fades in: a moving ancestor would shift what the diff
+   view measures while it lays out its first rows. */
+.mp-view-fade {
+  animation: mp-fade-in 0.24s var(--mp-ease);
+}
+
+/*
+ * A popover grows out of what opened it: shown at once (.14s fade), with a long soft
+ * settle (.24s) from a little above and smaller; it fades out ahead of its motion (.15s).
+ * Base UI sets data-open / data-closed and waits for the closing animation to finish.
+ */
+@keyframes mp-pop-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes mp-pop-in {
+  from {
+    transform: translate(var(--mp-pop-dx, 0), var(--mp-pop-dy, -6px)) scale(0.94);
+  }
+}
+@keyframes mp-pop-out {
+  to {
+    opacity: 0;
+    transform: translate(calc(var(--mp-pop-dx, 0px) * 0.6), calc(var(--mp-pop-dy, -6px) * 0.6))
+      scale(0.96);
+  }
+}
+.mp-pop {
+  transform-origin: var(--transform-origin);
+}
+.mp-pop[data-side="top"] {
+  --mp-pop-dy: 6px;
+}
+.mp-pop[data-side="left"],
+.mp-pop[data-side="inline-start"] {
+  --mp-pop-dx: 6px;
+  --mp-pop-dy: 0px;
+}
+.mp-pop[data-side="right"],
+.mp-pop[data-side="inline-end"] {
+  --mp-pop-dx: -6px;
+  --mp-pop-dy: 0px;
+}
+.mp-pop[data-open] {
+  animation:
+    mp-pop-fade 0.14s ease-out,
+    mp-pop-in 0.24s var(--mp-ease-out);
+}
+.mp-pop[data-closed] {
+  animation: mp-pop-out 0.15s var(--mp-ease-out) forwards;
+}
+
+/* The modal's veil and the dialog lifting onto it. */
+@keyframes mp-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+@keyframes mp-dialog-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+}
+.mp-veil[data-open] {
+  animation: mp-fade-in 0.2s var(--mp-ease);
+}
+.mp-veil[data-closed] {
+  animation: mp-fade-in 0.15s var(--mp-ease) reverse forwards;
+}
+.mp-dialog[data-open] {
+  animation: mp-dialog-in 0.24s var(--mp-ease);
+}
+.mp-dialog[data-closed] {
+  animation: mp-dialog-out 0.15s var(--mp-ease-out) forwards;
+}
+
+/* A drawer slides in from the right edge: expanding takes .34s, collapsing .26s. */
+@keyframes mp-drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+@keyframes mp-drawer-out {
+  to {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+.mp-drawer[data-open] {
+  animation: mp-drawer-in 0.34s var(--mp-ease-out);
+}
+.mp-drawer[data-closed] {
+  animation: mp-drawer-out 0.26s var(--mp-ease-out) forwards;
+}
+
+/* A disclosure opens to its content's height (Base UI measures it into the variable). */
+.mp-collapse {
+  overflow: hidden;
+  height: var(--collapsible-panel-height);
+  transition: height 0.34s var(--mp-ease-out);
+}
+.mp-collapse[data-starting-style],
+.mp-collapse[data-ending-style] {
+  height: 0;
+}
+.mp-collapse[data-ending-style] {
+  transition-duration: 0.26s;
+}
+
+/* Pressing gives a little; an icon button a little more. */
+.mp-press {
+  transition-property: background-color, color, border-color, box-shadow, opacity, transform;
+  transition-duration: 0.16s;
+  transition-timing-function: var(--mp-ease);
+}
+.mp-press:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.mp-press-icon:active:not(:disabled) {
+  transform: scale(0.9);
+}
+
+/* The theme crossfades rather than snapping (ThemeProvider sets the class for a moment). */
+html.mp-theming,
+html.mp-theming *,
+html.mp-theming *::before,
+html.mp-theming *::after {
+  transition:
+    background-color 0.25s var(--mp-ease),
+    color 0.25s var(--mp-ease),
+    border-color 0.25s var(--mp-ease),
+    box-shadow 0.25s var(--mp-ease) !important;
+}
+
+/*
+ * Less motion, from the system or from `data-motion="reduce"` on <html> (the self-tests set
+ * it, so pictures never catch a page mid-animation): every animation and transition ends at
+ * once, run once. What declares no transition of its own keeps none (Magpie #2142).
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  :where(*),
+  :where(*)::before,
+  :where(*)::after {
+    transition-property: none;
+  }
+  .mp-view {
+    animation-name: mp-fade-in;
+  }
+}
+:root[data-motion="reduce"] *,
+:root[data-motion="reduce"] *::before,
+:root[data-motion="reduce"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+:root[data-motion="reduce"] :where(*),
+:root[data-motion="reduce"] :where(*)::before,
+:root[data-motion="reduce"] :where(*)::after {
+  transition-property: none;
 }

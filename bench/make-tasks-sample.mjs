@@ -1,7 +1,7 @@
 // Builds a throwaway repository with tasks checked out in every kind of place, for the
 // `tasks` self-test, and writes what it built to <target-dir>/manifest.json:
 //
-//   node bench/make-tasks-sample.mjs <target-dir> [--bulk-branches N]
+//   node bench/make-tasks-sample.mjs <target-dir> [--bulk-branches N] [--long]
 //
 // Layout under <target-dir>:
 //   origin.git            bare remote; `repo` is cloned from it, so origin/HEAD is known
@@ -18,6 +18,9 @@
 // Commit times are fixed, so tip times and the order of branches are the same each run.
 // `--bulk-branches N` adds N more branches (bulk/NNN, one commit each, checked out
 // nowhere) through one `git fast-import`, for timing the overview with many branches.
+// `--long` adds names longer than any layout expects, for the `shots` pictures: a branch
+// checked out in a worktree with a long folder name, and a second repository with a long
+// name (`long` in the manifest).
 import { execFileSync } from "node:child_process"
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -25,13 +28,21 @@ import { parseArgs } from "node:util"
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { "bulk-branches": { type: "string", default: "0" } },
+  options: {
+    "bulk-branches": { type: "string", default: "0" },
+    long: { type: "boolean", default: false },
+  },
 })
 if (positionals[0] === undefined) {
-  console.error("usage: node bench/make-tasks-sample.mjs <target-dir> [--bulk-branches N]")
+  console.error("usage: node bench/make-tasks-sample.mjs <target-dir> [--bulk-branches N] [--long]")
   process.exit(2)
 }
 const BULK = Number(values["bulk-branches"])
+const LONG = values.long
+const LONG_BRANCH =
+  "feature/a-branch-name-long-enough-to-run-past-every-column-of-the-task-list-and-wrap"
+const LONG_WORKTREE = "worktrees/an-unusually-long-worktree-folder-name-for-checking-truncation"
+const LONG_REPOSITORY = "a-repository-whose-name-is-much-longer-than-the-sidebar-is-wide"
 
 rmSync(positionals[0], { recursive: true, force: true })
 mkdirSync(positionals[0], { recursive: true })
@@ -161,6 +172,12 @@ write(repo, "agent.txt", "agent work\n")
 commit(repo, "Agent work")
 git(repo, "switch", "--quiet", "main")
 git(repo, "branch", "stale/gone", "main")
+if (LONG) {
+  git(repo, "switch", "--quiet", "-c", LONG_BRANCH, "main")
+  write(repo, "long.txt", "a long name\n")
+  commit(repo, "Work under a long name")
+  git(repo, "switch", "--quiet", "main")
+}
 
 if (BULK > 0) {
   // One fast-import for every bulk branch: one commit each on top of C0.
@@ -186,6 +203,7 @@ git(repo, "worktree", "add", "--quiet", "--detach", wt("detached"), "main~1")
 git(repo, "worktree", "add", "--quiet", wt("gone"), "stale/gone")
 const agent = join(repo, ".claude/worktrees/agent-a")
 git(repo, "worktree", "add", "--quiet", agent, "agent/a")
+if (LONG) git(repo, "worktree", "add", "--quiet", join(root, LONG_WORKTREE), LONG_BRANCH)
 rmSync(wt("gone"), { recursive: true, force: true })
 
 // Uncommitted changes, location by location.
@@ -234,6 +252,19 @@ write(doomed, "x.txt", "x\n")
 commit(doomed, "doomed")
 mkdirSync(join(root, "plain"))
 mkdirSync(join(repo, "src/deep/er"), { recursive: true })
+// A second repository with a long name: two tasks, one with changes.
+const longRepository = join(root, LONG_REPOSITORY)
+if (LONG) {
+  mkdirSync(longRepository)
+  git(longRepository, "init", "--quiet")
+  write(longRepository, "README.md", "# Long\n")
+  commit(longRepository, "Start")
+  git(longRepository, "switch", "--quiet", "-c", LONG_BRANCH)
+  write(longRepository, "work.txt", "work\n")
+  commit(longRepository, "Work")
+  git(longRepository, "switch", "--quiet", "main")
+  write(longRepository, "README.md", "# Long\n\nedited\n")
+}
 
 const counts = (staged, unstaged, untracked, conflicted) => ({
   staged,
@@ -257,6 +288,11 @@ const branches = {
   "agent/a": { location: agent, againstBase: { ahead: 1, behind: 0 } },
   "stale/gone": { location: wt("gone"), againstBase: { ahead: 0, behind: 0 }, merged: true },
 }
+if (LONG)
+  branches[LONG_BRANCH] = {
+    location: join(root, LONG_WORKTREE),
+    againstBase: { ahead: 1, behind: 0 },
+  }
 for (let n = 0; n < BULK; n += 1)
   branches[`bulk/${String(n).padStart(4, "0")}`] = {
     location: null,
@@ -281,7 +317,20 @@ const manifest = {
     { path: wt("detached"), branch: null, detached: true, counts: counts(0, 1, 1, 0) },
     { path: wt("gone"), branch: "stale/gone", prunable: true, counts: null },
     { path: agent, branch: "agent/a", counts: counts(0, 0, 1, 0) },
+    ...(LONG
+      ? [{ path: join(root, LONG_WORKTREE), branch: LONG_BRANCH, counts: counts(0, 0, 0, 0) }]
+      : []),
   ],
+  // `--long` only: the long names (the branch is also in `branches` and `locations`).
+  ...(LONG
+    ? {
+        long: {
+          branch: LONG_BRANCH,
+          worktree: join(root, LONG_WORKTREE),
+          repository: longRepository,
+        },
+      }
+    : {}),
   // What each kind of diff must list: "<status> <path>" (renames: "<from> -> <to>").
   diffs: {
     unstaged: {

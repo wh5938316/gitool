@@ -76,7 +76,7 @@ function DiffViewSession({
   }, [session])
 
   return (
-    <div className={cn("flex min-h-0 min-w-0", className)}>
+    <div className={cn("flex min-h-0 min-w-0 bg-card", className)}>
       <FileList session={session} />
       <div className="relative min-w-0 flex-1">
         <DiffCode session={session} colorScheme={colorScheme} />
@@ -88,8 +88,15 @@ function DiffViewSession({
 
 const NO_ITEMS: ReadonlyArray<CodeViewItem<undefined>> = []
 const SCROLLER_STYLE = { height: "100%", overflow: "auto" } as const
-/** The header shows our own counts (FileHeaderNote) in place of the viewer's. */
-const HEADER_CSS = "[data-deletions-count],[data-additions-count]{display:none}"
+/**
+ * Inside the viewer's shadow DOM (its last cascade layer, so it wins over the theme's own
+ * values): the header shows our own counts (FileHeaderNote) in place of the viewer's, and
+ * the diff sits on the app's card colour in both schemes (the dark theme's own is near
+ * black) with headers in the app's font. Colours and fonts only; how it renders is as the
+ * benchmark chose (docs/requirements.md).
+ */
+const VIEWER_CSS = `[data-deletions-count],[data-additions-count]{display:none}
+:host{--diffs-light-bg:var(--mp-card);--diffs-dark-bg:var(--mp-card);--diffs-header-font-family:var(--mp-font)}`
 
 /**
  * The diff itself. Rendered once: items arrive through the session's handle on the
@@ -109,7 +116,7 @@ const DiffCode = memo(function DiffCode({
       preferredHighlighter: "highlights",
       theme: DIFF_THEME,
       themeType: colorScheme ?? "system",
-      unsafeCSS: HEADER_CSS,
+      unsafeCSS: VIEWER_CSS,
     }),
     [colorScheme]
   )

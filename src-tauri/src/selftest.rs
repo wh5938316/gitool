@@ -29,6 +29,10 @@ const RESULT_MARKER: &str = "GITOOL_SELFTEST_RESULT";
 /// display; for comparing the two), or `current`: wherever macOS puts it, in front and
 /// with focus, as before there was a choice.
 const DISPLAY_ENV: &str = "GITOOL_SELFTEST_DISPLAY";
+/// The folder `selftest_snapshot` saves pictures in. Without it no picture is taken.
+const SHOTS_ENV: &str = "GITOOL_SELFTEST_SHOTS";
+/// How long a snapshot may take before it counts as failed.
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Whether this launch is a self-test.
 pub fn active() -> bool {
@@ -99,6 +103,147 @@ pub async fn selftest_wait(ms: u64) {
     }
     let wait = Duration::from_millis(ms).min(TIMEOUT);
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(wait)).await;
+}
+
+/// Self-test only: saves a PNG of the window's own web view as `name` in the folder
+/// `GITOOL_SELFTEST_SHOTS` names, and says how large it is. Only the app's own page is
+/// drawn into it (WebKit's snapshot of the web view), never the screen, so it needs no
+/// Screen Recording permission and shows nothing of other windows.
+#[tauri::command]
+pub async fn selftest_snapshot(
+    app: tauri::AppHandle,
+    name: String,
+    width: f64,
+    height: f64,
+) -> Result<serde_json::Value, String> {
+    if !active() {
+        return Err("snapshots are taken in self-test mode only".into());
+    }
+    let dir = std::env::var_os(SHOTS_ENV).ok_or_else(|| format!("{SHOTS_ENV} is not set"))?;
+    // A plain file name: the page chooses the name, never the folder.
+    let plain = !name.is_empty()
+        && name.ends_with(".png")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !name.starts_with('.');
+    if !plain {
+        return Err(format!("{name:?} is not a plain .png file name"));
+    }
+    let path = std::path::PathBuf::from(dir).join(&name);
+    let window = app
+        .get_webview_window("main")
+        .ok_or("there is no main window")?;
+    let (done, outcome) = std::sync::mpsc::channel();
+    let target = path.clone();
+    window
+        .with_webview(move |webview| snapshot::take(&webview, [width, height], target, done))
+        .map_err(|error| error.to_string())?;
+    // The picture comes back on the main thread when WebKit has drawn it; wait off the
+    // runtime's threads so nothing else stalls meanwhile.
+    let (width, height) =
+        tauri::async_runtime::spawn_blocking(move || outcome.recv_timeout(SNAPSHOT_TIMEOUT))
+            .await
+            .map_err(|error| format!("background task failed: {error}"))?
+            .map_err(|_| format!("no snapshot within {SNAPSHOT_TIMEOUT:?}"))??;
+    Ok(serde_json::json!({ "file": name, "width": width, "height": height }))
+}
+
+/// WebKit's snapshot of the web view, saved as PNG. The only unsafe code in the app (see
+/// src-tauri/Cargo.toml): the raw web view handle wry gives out, and two WebKit and AppKit
+/// methods objc2 marks unsafe.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod snapshot {
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc::Sender;
+
+    use block2::RcBlock;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+    use objc2_foundation::{NSDictionary, NSError, NSPoint, NSRect, NSSize};
+    use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
+
+    /// Pixels across and down, or why there is no picture.
+    pub type Outcome = Result<(isize, isize), String>;
+
+    /// Asks the web view for a picture of the page's viewport (`size`, in CSS pixels from its
+    /// top left: the view itself reaches under the title bar, where the page is not drawn);
+    /// `done` gets the outcome. Runs on the main thread (`with_webview` calls it there), and so
+    /// does WebKit's answer, later.
+    pub fn take(
+        webview: &tauri::webview::PlatformWebview,
+        size: [f64; 2],
+        path: PathBuf,
+        done: Sender<Outcome>,
+    ) {
+        let Some(webview) = webview.downcast_ref::<tauri_runtime_wry::Webview>() else {
+            let _ = done.send(Err("the web view is not a wry one".into()));
+            return;
+        };
+        // SAFETY: wry hands out the window's live WKWebView, and this runs on the main
+        // thread, where it may be used.
+        let Some(view) = (unsafe { webview.inner().cast::<WKWebView>().as_ref() }) else {
+            let _ = done.send(Err("the web view handle is null".into()));
+            return;
+        };
+        let Some(mtm) = MainThreadMarker::new() else {
+            let _ = done.send(Err("not on the main thread".into()));
+            return;
+        };
+        let answer = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+            // SAFETY: WebKit passes either a picture or an error, each valid for the call.
+            let outcome = match unsafe { (image.as_ref(), error.as_ref()) } {
+                (Some(image), _) => save(image, &path),
+                (None, Some(error)) => Err(format!("WebKit: {}", error.localizedDescription())),
+                (None, None) => Err("WebKit returned no picture".into()),
+            };
+            let _ = done.send(outcome);
+        });
+        // SAFETY: a fresh configuration, used on the main thread; the rect lies inside the
+        // view's bounds; the block lives as long as WebKit holds it (it copies it).
+        unsafe {
+            let configuration = WKSnapshotConfiguration::new(mtm);
+            configuration.setRect(NSRect::new(
+                NSPoint::new(0.0, 0.0),
+                NSSize::new(size[0], size[1]),
+            ));
+            view.takeSnapshotWithConfiguration_completionHandler(Some(&configuration), &answer);
+        }
+    }
+
+    fn save(image: &NSImage, path: &Path) -> Outcome {
+        let tiff = image
+            .TIFFRepresentation()
+            .ok_or("the picture has no bitmap")?;
+        let bitmap =
+            NSBitmapImageRep::imageRepWithData(&tiff).ok_or("the bitmap cannot be read")?;
+        // SAFETY: an empty dictionary is a valid set of properties.
+        let png = unsafe {
+            bitmap.representationUsingType_properties(
+                NSBitmapImageFileType::PNG,
+                &NSDictionary::new(),
+            )
+        }
+        .ok_or("the bitmap cannot be written as PNG")?;
+        std::fs::write(path, png.to_vec())
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        Ok((bitmap.pixelsWide(), bitmap.pixelsHigh()))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod snapshot {
+    pub type Outcome = Result<(isize, isize), String>;
+
+    pub fn take(
+        _webview: &tauri::webview::PlatformWebview,
+        _size: [f64; 2],
+        _path: std::path::PathBuf,
+        done: std::sync::mpsc::Sender<Outcome>,
+    ) {
+        let _ = done.send(Err("snapshots are only implemented on macOS".into()));
+    }
 }
 
 /// In self-test mode, the database lives in a fresh temporary directory unless

@@ -2,7 +2,12 @@
 
 从 Magpie（https://github.com/yetone/magpie ，MIT）的 `internal/gui/assets/app.css`、`index.html` 和 `docs/subsystems/gui-shell.md` 的 "Shared UI rules" 一节提取，提取于 2026-12-04。它的 `app.js` 没有读，凡是由脚本驱动的行为（弹簧参数、用户自选强调色如何生效、侧栏自动切换的宽度阈值）这里都没有。落地时以上游文件为准核对数值。
 
-这份内容还没有落地到代码。
+2026-12-05 第一轮界面改造按这份落地，数值已对着上游 `app.css` 核对（改正和补充的地方见各节"核对"）。落在代码里的位置：
+
+- 令牌：`src/index.css` 的 `--mp-*` 变量（浅色在 `:root`，深色在 `.dark`），再映射到 shadcn 的变量和 Tailwind 4 的 `@theme inline`。shadcn 的 `--accent` 映射到 `--mp-pill`（悬停底色），强调色是 `--primary`/`--tint`。
+- 组件：`src/components/ui/`（shadcn base-nova，按上面的数值改过样式），行菜单 `src/components/row-menu.tsx`，状态胶囊 `src/components/status-pill.tsx`，错误一行加详情 `src/components/error-notice.tsx`，页面骨架（顶栏、1200px 居中的主视图、分区标签、行卡片）`src/components/page.tsx`。
+- 动效：`src/index.css` 的 `mp-*` 关键帧和缓动令牌，加一条全局减少动效规则；没有弹簧。
+- 没有落地：分段控件的滑动滑块和侧栏高亮的弹簧（本轮不做），规则 1 到 5 的滚动稳定和回到顶部胶囊，规则 14 的后退/前进，减少动效的设置项（CSS 已认 `:root[data-motion="reduce"]`，自测截图时用它，但设置页没有开关），Mac 标题栏覆盖（保留系统标题栏）。
 
 ## 设计令牌（浅色 / 深色）
 
@@ -14,13 +19,14 @@
 - 强调色：`--accent #4f46e5/#a5b4fc`，`--accent-soft #eeedfd/#2b2c47`，`--accent-fg #fff/#14142a`，`--sel #ecebfb/#33345a`
 - 状态：`--green #189a58/#6fd99b`，`--red #d64545/#f28b82`，`--amber #b45309/#f2b544`，各有 `-soft` 版本：`#e4f6ec/#1e3a2b`，`#fbe9e9/#45272a`，`#fbf0df/#3f3220`
 - 弹出层：`--pop-bg rgba(255,255,255,.94)/rgba(38,38,43,.96)` 加 `blur(24px)`
+- 核对补充（上游有、原先漏掉的）：分段控件 `--seg-track #e6e6eb/rgba(255,255,255,.035)`、`--seg-thumb var(--card)/rgba(255,255,255,.15)`、`--seg-edge`（浅色 `0 1px 2px rgba(0,0,0,.14), 0 0 0 .5px rgba(0,0,0,.08)`）；`--mark var(--fg)`；失败点的 × 是一张 SVG 蒙版 `--x-mark`；焦点环 `--ring-w 2px`、`--ring-off 1px`；另有 `--drift #ce2c31/#ff9592`（本项目没用）
 - 主题跟随 `prefers-color-scheme`，可被 `:root[data-theme]` 覆盖，切换时 .25s 交叉淡化
 
 **强调色用得很克制**：选中态默认是中性灰。强调色只出现在主按钮、焦点环、圆点、复选框、悬停或开启的 chip 上。选中的行用 `--sel`。
 
 **字体**
 
-- `-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif`；等宽 `ui-monospace, "SF Mono", Menlo` 11.5px
+- `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif`；等宽 `ui-monospace, "SF Mono", Menlo, Consolas` 11.5px
 - 正文 13px / 1.4 / 400。常用字号 12、11、11.5、12.5、10.5px
 - 字重：名称和激活项 500，标签和数字 600，标题 700
 - 分区标签：11px、600、大写、字距 .05em、`--muted`
@@ -28,7 +34,7 @@
 
 **圆角**（字面值，没有变量）：徽标和复选框 4px；选项、文字按钮、输入框 5–6px；输入、菜单项、侧栏行、图标按钮 7px；弹出层 11px；卡片 12px；对话框 14px；chip 和状态胶囊 999px。
 
-**间距**：行 `7px 12px 7px 14px`、最小高度 48px、间隙 12px；页面边距 16px；卡片间距 8px。
+**间距**：行 `7px 12px 7px 14px`、最小高度 48px、间隙 12px；页面边距 16px；卡片间距 8px。核对：这是窗口版（`body.window .row`）的值；基础的 `.row` 是 `5px 9px 5px 11px`、最小 40px、间隙 9px。本项目用窗口版。
 
 **阴影与边框**
 
@@ -51,12 +57,12 @@
 - 顶栏 46px（Mac 上 50px，左侧留 96px 给窗口按钮）
 - 同一套导航既能画成顶栏里居中的分段控件，也能画成侧栏里的分组列表（212px，窄时 184px），用户可切换
 - 列表页：内容最宽 1200px 居中；26px 的标题行放大写标签、标签页或搜索；下面是由行组成的卡片，行里是图标、500 字重的名称、11.5px 的次要说明、右侧控件
-- 详情：600px 宽的模态对话框（大的最多 880px），48px 头部、滚动的表单网格（标签列 `fit-content(132px)`，按首行基线对齐）、48px 按钮栏；遮罩 `rgba(0,0,0,.28)` 加 `blur(8px)`
+- 详情：600px 宽的模态对话框（大的最多 880px），48px 头部、滚动的表单网格（标签列 `fit-content(132px)`，按首行基线对齐）、48px 按钮栏；遮罩 `rgba(0,0,0,.28)` 加 `blur(8px) saturate(1.1)`，遮罩上下至少留出顶栏的高度（`max(28px, 46px)`）给拖动窗口
 
 ## 组件约定
 
 - **行**：细线分隔；"…" 按钮悬停才出现，右键打开行菜单
-- **菜单**：最大 320×340，半透明加模糊；项高 30px、圆角 7、12.5px；选中用 `--sel`
+- **菜单**：最大 320×340，半透明加模糊；项高 30px、圆角 7、12.5px；选中用 `--sel`。核对：这是选择器（`.pop`，带搜索框和列表）；行菜单是另一种（`.pop.row-menu`）：宽度随内容、最小 176px、内边距 4px、1px `--line` 边框，项高 28px、12.5px、圆角 7，图标 `--muted`，悬停和键盘高亮用 `--pill`。本项目的下拉菜单、右键菜单和选择框列表都用行菜单的样式
 - **按钮**：文字按钮 12px、`3px 7px`、悬停变 `--pill`；操作按钮 27px 带边框；主按钮强调色填充；危险按钮悬停变红色浅底；图标按钮 26px 见方
 - **复选框**：14px、圆角 4、选中时强调色填充
 - **分段控件**：`--pill` 轨道、2px 内边距、圆角 7；选项 22px 高；选中项靠一个滑动的滑块表示

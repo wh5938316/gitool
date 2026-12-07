@@ -1,13 +1,16 @@
 /**
  * How a path is shortened on screen; the whole path is always one hover away.
  *
- * - `name`: the last part, which names a repository or a checkout well enough.
- * - `tail`: the last three parts, for programs and PATH folders: every git is called
- *   `git`, and the folders above it are what tell one from another.
+ * - `name`: the last part, which names a repository or a checkout well enough. The rule
+ *   for every path a person works in.
+ * - `tail`: a program and the two folders above it: every git is called `git`, and the
+ *   folders above it are what tell one from another.
+ * - `folder`: a PATH folder and the one above it: nearly every one is called `bin`.
  */
-export type PathForm = "name" | "tail"
+export type PathForm = "name" | "tail" | "folder"
 
 const TAIL_PARTS = 3
+const FOLDER_PARTS = 2
 
 /** The parts of an absolute or relative path, without empty ones (doubled or trailing `/`). */
 function partsOf(path: string): Array<string> {
@@ -27,7 +30,8 @@ export function tail(path: string, count: number): string {
 }
 
 export function shortPath(path: string, form: PathForm): string {
-  return form === "name" ? lastPart(path) : tail(path, TAIL_PARTS)
+  if (form === "name") return lastPart(path)
+  return tail(path, form === "tail" ? TAIL_PARTS : FOLDER_PARTS)
 }
 
 /**

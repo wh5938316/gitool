@@ -14,13 +14,13 @@ type Copy = "copied" | "failed" | undefined
 /** The whole path, wrapping anywhere: paths have no spaces to wrap at, and none is cut. */
 function FullPath({ path }: { path: string }) {
   return (
-    <span className="font-mono break-all whitespace-normal" data-path-full>
+    <span className="font-mono text-cap font-normal break-all whitespace-normal" data-path-full>
       {path}
     </span>
   )
 }
 
-const POPUP = "max-w-[min(36rem,calc(100vw-2rem))] flex-col items-start gap-1"
+const POPUP = "max-w-[min(36rem,calc(100vw-2rem))] flex-col items-start gap-1 py-1.5"
 
 /**
  * A path shown short (`form`, or `label` when the place has a better name for it), the
@@ -63,7 +63,7 @@ export function PathLabel({
           data-path-label={path}
           data-copied={copy ?? ""}
           className={cn(
-            "inline-block max-w-full min-w-0 cursor-copy truncate rounded-sm text-left align-bottom underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+            "inline-block max-w-full min-w-0 cursor-copy truncate rounded-xs text-left align-bottom decoration-faint decoration-dotted underline-offset-[3px] hover:underline",
             className
           )}
           onClick={() => {
@@ -77,7 +77,7 @@ export function PathLabel({
         </TooltipTrigger>
         <TooltipContent className={POPUP}>
           <FullPath path={path} />
-          <span className="flex items-center gap-1 opacity-70" data-path-hint>
+          <span className="flex items-center gap-1 text-tiny opacity-70" data-path-hint>
             {copy === "copied" ? (
               <>
                 <CheckIcon className="size-3" /> Copied

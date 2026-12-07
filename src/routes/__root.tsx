@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { Outlet, createRootRoute } from "@tanstack/react-router"
 import { useEffect } from "react"
 
+import { StatusPill } from "@/components/status-pill"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { startLiveRefresh } from "@/features/live/refresh"
 
@@ -24,6 +25,7 @@ function RootLayout() {
       <div className="flex h-svh flex-col">
         <Outlet />
       </div>
+      <StatusPill />
     </TooltipProvider>
   )
 }

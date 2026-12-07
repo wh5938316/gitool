@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
 import { looksBlank, nextFrame } from "@/bench/measure"
+import { press } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { entryFor } from "@/features/diff/state"
@@ -345,12 +346,17 @@ async function run(
     async () => reportedFor(await backend.watchStatus(), other.id) > otherBefore,
     STEP_MS
   )
-  const archive = one(
-    `aside [data-repository-path="${attr(other.path)}"] [data-action="archive-repository"]`
+  // Archived from its row's menu in the sidebar, as a person would.
+  const menu = one(`aside [data-repository-path="${attr(other.path)}"] [data-row-menu]`)
+  if (menu === null) throw new Error("no menu on the other repository's sidebar row")
+  press(menu)
+  await required(
+    "the row's menu to offer Archive",
+    () => one('[role="menu"][data-open] [data-action="archive-repository"]') !== null
   )
-  if (!(archive instanceof HTMLButtonElement))
-    throw new Error("no archive button for the other repository")
-  archive.click()
+  const archive = one('[role="menu"][data-open] [data-action="archive-repository"]')
+  if (archive === null) throw new Error("the other repository's menu lost Archive")
+  press(archive)
   await required(
     "the watcher to drop the archived repository",
     async () => (await backend.watchStatus()).repositories === 1

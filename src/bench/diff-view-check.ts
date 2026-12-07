@@ -391,10 +391,19 @@ async function checkGitFailure(
   const view = await mount(controls, NOT_A_REPO)
   await settle(1, "the failure state")
   const state = view.probe.state()
-  const shown = document.querySelector('[data-diff-state="failed"] pre')?.textContent ?? ""
-  report["gitFailure"] = { repo: NOT_A_REPO, phase: state.phase, shown }
+  // One line on the surface; git's whole message under "Details", opened as a person would.
+  const notice = document.querySelector('[data-diff-state="failed"]')
+  const summary = notice?.querySelector("[data-error-summary]")?.textContent ?? ""
+  notice?.querySelector<HTMLElement>("[data-error-details-toggle]")?.click()
+  const detail = () => notice?.querySelector<HTMLElement>("[data-error-detail]") ?? null
+  const opened = await pollUntil(() => (detail()?.getBoundingClientRect().height ?? 0) > 0, 3000)
+  const shown = detail()?.textContent ?? ""
+  report["gitFailure"] = { repo: NOT_A_REPO, phase: state.phase, summary, opened, shown }
   checks["gitFailureShowsGitsMessage"] =
-    state.phase === "failed" && /not a git repository/i.test(shown)
+    state.phase === "failed" &&
+    summary.startsWith("`git diff") &&
+    opened &&
+    /not a git repository/i.test(shown)
 }
 
 /**

@@ -214,4 +214,14 @@ export const backend = {
   selftestReport: (report: Record<string, unknown>) => invoke<null>("selftest_report", { report }),
   /** Self-test only: resolves after `ms`, kept by the backend (see src-tauri/src/selftest.rs). */
   selftestWait: (ms: number) => invoke<null>("selftest_wait", { ms }),
+  /**
+   * Self-test only: saves a PNG of the window's web view (never the screen), the page's
+   * viewport, as `name` in the folder `GITOOL_SELFTEST_SHOTS` names; returns its size in pixels.
+   */
+  selftestSnapshot: (name: string) =>
+    invoke<{ file: string; width: number; height: number }>("selftest_snapshot", {
+      name,
+      width: window.innerWidth,
+      height: window.innerHeight,
+    }),
 }

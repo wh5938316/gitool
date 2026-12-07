@@ -6,14 +6,16 @@ exist, where each is checked out, what changed, and which agent sessions worked 
 Status: repositories, tasks and their changes. Add a repository from the sidebar; its
 page lists every branch (task) with where it is checked out (main checkout, a linked
 worktree, or nowhere), its uncommitted-change counts, how it stands against its upstream
-and the base branch, and a note and status you can edit. A task's page shows its unstaged
+and the base branch, and a note and status you can edit (in the task's drawer, "Details and
+note…" in its row's menu; the status also straight from the menu). A task's page shows its unstaged
 changes (new files included), its staged changes and what its branch committed since it
 left the base. What is on screen follows changes made outside the app (see "Watching"
 below). Agent sessions are indexed in the background (see "Agent sessions" below) but not
 shown on any page yet. Not yet: fetch, pull, merge, pull requests.
 
-Taking a repository out of the sidebar archives it: it moves to the archive (the entry at
-the bottom of the sidebar), keeps its notes and statuses, and is no longer read from git.
+Archiving a repository (Archive, in its row's menu in the sidebar) takes it out of the
+sidebar: it moves to the archive (the entry at the bottom of the sidebar), keeps its notes
+and statuses, and is no longer read from git.
 From the archive it can be restored, at the end of the list, or deleted permanently, which
 also deletes its notes; nothing on disk is touched either way. Adding the folder of an
 archived repository again restores it, notes included. The archive lists the most
@@ -45,10 +47,23 @@ missing gh is shown as "not found". When there is no git to run, the pages that 
 say so once and point to Settings instead of failing one request at a time.
 
 Paths are never shown whole, since nobody knows how long they are: a repository or checkout
-by its last folder, a program or PATH folder by its last three parts (every git is called
-`git`). Hovering or focusing one shows the whole path; clicking copies it (through macOS's
-`pbcopy`, so it works whether or not the window has focus) and says "Copied". A link that
-opens something (a repository in the sidebar) shows its path on hover only.
+by its last folder (the repository's own folder as "main checkout"), a program by its last
+three parts (two folders and its name: every git is called `git`), a PATH folder by its last
+two (nearly every one is called `bin`). Hovering or focusing one shows the whole path;
+clicking copies it (through macOS's `pbcopy`, so it works whether or not the window has
+focus) and says "Copied". A link that opens something (a repository in the sidebar) shows
+its path on hover only, and its row's menu has "Copy path".
+
+## Interface
+
+The look and the rules follow Magpie (see `docs/ui-magpie-reference.md`): light or dark as
+the system is, 13px system font, neutral selection with the accent kept for the main button,
+focus and marks. Each page shows the little that is enough, the rest on demand: a row's
+actions are in the "…" menu at its end (shown on hover, on keyboard focus and while open;
+a right-click on the row opens the same menu), a task's details in a card on hovering its
+name and in its drawer, an error as one line with git's own words under "Details". What a
+menu item did (a copy, say) is said in a pill at the foot of the window. Motion is short
+and eased, and off when macOS asks for reduced motion.
 
 ## Watching
 
@@ -263,6 +278,24 @@ needs the window drawn, the size shown in an over-limit file's header, is then l
 `skipped`, and the runner says `INCOMPLETE` instead of `PASS`.
 
 To look at a diff by hand, run the app and open the route `/diff?repo=/absolute/path`.
+
+The pages can be looked at without anyone at the window: `shots` walks every page on a
+synthetic sample (built in the system temp folder, with a fake login shell, so no real
+path shows), in both colour schemes, with the states shown on demand (row menus, a right-
+click menu, tooltips, the hover card, drawers, dialogs, empty and error states, long names),
+and saves a picture of each from the window's own web view (WebKit's snapshot, not a screen
+capture: no Screen Recording permission, and an unfocused window works). Neither `:hover`
+nor keyboard focus can be produced from the page (the window is not the key window, and
+WebKit does not count a script's focus as the keyboard's), so the pictures show what open
+menus reveal, never a focus ring; the snapshot also leaves out the blur behind popovers. It writes the pictures, `index.json` and an
+`index.html` to look through. `GITOOL_SELFTEST=snapshot` saves one picture (`snapshot.png`,
+of the route in `GITOOL_SELFTEST_ARGS`, the home page by default) into the folder named by
+`GITOOL_SELFTEST_SHOTS`, to see that capturing works.
+
+```sh
+node bench/shots.mjs /tmp/gitool-shots
+mkdir -p /tmp/gitool-shot && GITOOL_SELFTEST=snapshot GITOOL_SELFTEST_SHOTS=/tmp/gitool-shot ./target/release/gitool
+```
 
 ```sh
 # agent sessions: scan roots pointed at synthetic Claude Code, Desktop and Codex folders (the

@@ -7,7 +7,6 @@ type ThemeProviderProps = {
   children: React.ReactNode
   defaultTheme?: Theme
   storageKey?: string
-  disableTransitionOnChange?: boolean
 }
 
 type ThemeProviderState = {
@@ -32,23 +31,15 @@ function getSystemTheme(): ResolvedTheme {
   return "light"
 }
 
-function disableTransitionsTemporarily() {
-  const style = document.createElement("style")
-  style.appendChild(
-    document.createTextNode(
-      "*,*::before,*::after{-webkit-transition:none!important;transition:none!important}"
-    )
-  )
-  document.head.appendChild(style)
+/** How long the colours take to cross over when the theme changes (Magpie: .25s). */
+const CROSSFADE_MS = 300
 
-  return () => {
-    window.getComputedStyle(document.body)
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        style.remove()
-      })
-    })
-  }
+/** Lets every colour cross over to the new theme instead of snapping (see index.css). */
+function crossfade(root: HTMLElement) {
+  root.classList.add("mp-theming")
+  setTimeout(() => {
+    root.classList.remove("mp-theming")
+  }, CROSSFADE_MS)
 }
 
 function isEditableTarget(target: EventTarget | null) {
@@ -72,7 +63,6 @@ export function ThemeProvider({
   children,
   defaultTheme = "system",
   storageKey = "theme",
-  disableTransitionOnChange = true,
   ...props
 }: ThemeProviderProps) {
   const [theme, setThemeState] = React.useState<Theme>(() => {
@@ -92,21 +82,15 @@ export function ThemeProvider({
     [storageKey]
   )
 
-  const applyTheme = React.useCallback(
-    (nextTheme: Theme) => {
-      const root = document.documentElement
-      const resolvedTheme = nextTheme === "system" ? getSystemTheme() : nextTheme
-      const restoreTransitions = disableTransitionOnChange ? disableTransitionsTemporarily() : null
-
-      root.classList.remove("light", "dark")
-      root.classList.add(resolvedTheme)
-
-      if (restoreTransitions) {
-        restoreTransitions()
-      }
-    },
-    [disableTransitionOnChange]
-  )
+  const applyTheme = React.useCallback((nextTheme: Theme) => {
+    const root = document.documentElement
+    const resolvedTheme = nextTheme === "system" ? getSystemTheme() : nextTheme
+    if (root.classList.contains(resolvedTheme)) return
+    // Not on the first paint: only a change crossfades.
+    if (root.classList.contains("light") || root.classList.contains("dark")) crossfade(root)
+    root.classList.remove("light", "dark")
+    root.classList.add(resolvedTheme)
+  }, [])
 
   React.useEffect(() => {
     applyTheme(theme)

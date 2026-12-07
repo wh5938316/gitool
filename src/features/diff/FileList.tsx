@@ -24,14 +24,15 @@ const STATUS_LETTER: Record<ChangeStatus, string> = {
   unknown: "?",
 }
 
+/** The letter says the kind, the colour only repeats it (Magpie's green, red, amber, accent). */
 const STATUS_COLOR: Record<ChangeStatus, string> = {
-  added: "text-emerald-600 dark:text-emerald-400",
-  deleted: "text-red-600 dark:text-red-400",
-  modified: "text-amber-600 dark:text-amber-400",
-  renamed: "text-sky-600 dark:text-sky-400",
-  copied: "text-sky-600 dark:text-sky-400",
-  typeChanged: "text-violet-600 dark:text-violet-400",
-  unmerged: "text-red-600 dark:text-red-400",
+  added: "text-ok",
+  deleted: "text-err",
+  modified: "text-warn",
+  renamed: "text-tint",
+  copied: "text-tint",
+  typeChanged: "text-fg-2",
+  unmerged: "text-err",
   unknown: "text-muted-foreground",
 }
 
@@ -47,17 +48,13 @@ const KIND_LABEL: Partial<Record<FileEntry["kind"], string>> = {
 function Counts({ entry }: { entry: FileEntry }) {
   const label = KIND_LABEL[entry.kind]
   if (label !== undefined && !(entry.kind === "tooLarge" && entry.fullLoad.state === "loaded"))
-    return <span className="text-muted-foreground">{label}</span>
+    return <span className="text-faint">{label}</span>
   if (entry.added === 0 && entry.removed === 0) return null
   return (
     <span className="font-mono tabular-nums">
-      {entry.added > 0 && (
-        <span className="text-emerald-600 dark:text-emerald-400">+{formatCount(entry.added)}</span>
-      )}
+      {entry.added > 0 && <span className="text-ok">+{formatCount(entry.added)}</span>}
       {entry.added > 0 && entry.removed > 0 && " "}
-      {entry.removed > 0 && (
-        <span className="text-red-600 dark:text-red-400">−{formatCount(entry.removed)}</span>
-      )}
+      {entry.removed > 0 && <span className="text-err">−{formatCount(entry.removed)}</span>}
     </span>
   )
 }
@@ -84,19 +81,21 @@ const FileRow = memo(function FileRow({
         onSelect(entry.path)
       }}
       className={cn(
-        "absolute inset-x-0 top-0 flex items-center gap-2 px-3 text-left text-xs hover:bg-muted",
-        current && "bg-muted"
+        "absolute inset-x-1.5 top-0 flex items-center gap-2 rounded-md px-1.5 text-left text-xs outline-none hover:bg-pill/70 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-tint",
+        current && "bg-pill text-fg hover:bg-pill"
       )}
       style={{ height: ROW_HEIGHT, transform: `translateY(${top}px)` }}
     >
-      <span className={cn("w-3 shrink-0 font-mono font-semibold", STATUS_COLOR[entry.status])}>
+      <span
+        className={cn("w-3 shrink-0 font-mono text-cap font-semibold", STATUS_COLOR[entry.status])}
+      >
         {STATUS_LETTER[entry.status]}
       </span>
       <span className="flex min-w-0 flex-1">
         <span className="truncate text-muted-foreground">{directory}</span>
-        <span className="shrink-0 font-medium">{name}</span>
+        <span className="shrink-0 font-medium text-fg">{name}</span>
       </span>
-      <span className="shrink-0 text-[11px]">
+      <span className="shrink-0 text-label">
         <Counts entry={entry} />
       </span>
     </button>
@@ -122,18 +121,23 @@ export function FileList({ session }: { session: DiffSession }) {
   })
 
   return (
-    <nav aria-label="Changed files" className="flex w-72 shrink-0 flex-col border-r">
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-3 text-xs">
-        <span className="font-medium">
-          {state.listed ? `${formatCount(state.files.length)} files` : "Files"}
+    <nav
+      aria-label="Changed files"
+      className="flex w-72 shrink-0 flex-col border-r border-line bg-card-2"
+    >
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line-2 px-3 text-xs">
+        <span className="font-medium text-fg">
+          {state.listed
+            ? `${formatCount(state.files.length)} ${state.files.length === 1 ? "file" : "files"}`
+            : "Files"}
         </span>
         {state.phase === "loading" && <span className="text-muted-foreground">loading…</span>}
-        <span className="ml-auto font-mono tabular-nums">
-          <span className="text-emerald-600 dark:text-emerald-400">
-            +{formatCount(state.added)}
-          </span>{" "}
-          <span className="text-red-600 dark:text-red-400">−{formatCount(state.removed)}</span>
-        </span>
+        {state.listed && (
+          <span className="ml-auto font-mono text-cap tabular-nums">
+            <span className="text-ok">+{formatCount(state.added)}</span>{" "}
+            <span className="text-err">−{formatCount(state.removed)}</span>
+          </span>
+        )}
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-auto">
         <div className="relative" style={{ height: rows.getTotalSize() }}>

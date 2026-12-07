@@ -4,6 +4,7 @@ import type { AnyRouter } from "@tanstack/react-router"
 import { parseDiffBenchArgs } from "@/bench/diff-bench"
 import { diffRouteProbe, probeDiffRoute } from "@/bench/diff-view-check"
 import { type SessionsArgs, runSessionsCheck } from "@/bench/sessions-check"
+import { type ShotsArgs, runShotsCheck } from "@/bench/shots-check"
 import { type TasksArgs, runTasksCheck } from "@/bench/tasks-check"
 import { type ToolsArgs, runToolsCheck } from "@/bench/tools-check"
 import { type WatchArgs, runWatchCheck } from "@/bench/watch-check"
@@ -44,6 +45,20 @@ async function framesCheck(): Promise<Record<string, unknown>> {
   }
 }
 
+/**
+ * Saves one picture of the page at `route` (the home page by default) once it has settled:
+ * proves that the window can photograph its own web view.
+ */
+async function snapshotCheck(args: Record<string, unknown>, router: AnyRouter) {
+  const route = typeof args["route"] === "string" ? args["route"] : "/"
+  await router.navigate({ to: route })
+  await new Promise((resolve) => {
+    setTimeout(resolve, 1500)
+  })
+  const shot = await backend.selftestSnapshot("snapshot.png")
+  return { check: "snapshot", route, shot, hasFocus: document.hasFocus() }
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? { ...value } : {}
 }
@@ -74,6 +89,8 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       await backend.selftestReport(await pingCheck())
     } else if (config.mode === "frames") {
       await backend.selftestReport(await framesCheck())
+    } else if (config.mode === "snapshot") {
+      await backend.selftestReport(await snapshotCheck(asRecord(config.args), router))
     } else if (config.mode === "diff-bench" || config.mode === "diff-view") {
       // The benchmark page reports for itself once it has finished. `diff-view` is the
       // production view's functional check (src/bench/diff-view-check.ts).
@@ -103,6 +120,11 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const args = asRecord(config.args) as WatchArgs
       await backend.selftestReport(await runWatchCheck(router, queryClient, args))
+    } else if (config.mode === "shots") {
+      // Pictures of every page and state, both schemes (bench/shots.mjs).
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the runner's own arguments
+      const args = asRecord(config.args) as ShotsArgs
+      await backend.selftestReport(await runShotsCheck(router, queryClient, args))
     } else if (config.mode === "sessions") {
       // The session index against synthetic agent folders (bench/sessions-selftest.mjs);
       // backend calls only, so it also runs while the window is not drawn.

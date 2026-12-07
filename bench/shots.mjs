@@ -1,0 +1,203 @@
+// Takes pictures of every page and every state shown on demand, in both colour schemes,
+// with the `shots` self-test (src/bench/shots-check.ts):
+//
+//   pnpm tauri build --no-bundle
+//   node bench/shots.mjs <out-dir>
+//
+// The pictures are WebKit's snapshots of the app's own web view: nothing else on the screen
+// is in them and no Screen Recording permission is asked for. They show a synthetic sample
+// only: it is built under the system's temporary folder (paths there name no person), with
+// `bench/make-tasks-sample.mjs --long`, a repository with no commits and one that is broken
+// before the second launch. Each launch has the environment Finder gives an app, and a fake
+// login shell whose PATH lists the usual folders, so Settings shows nobody's own PATH.
+//
+// Three launches on one database: `main` (the home page before anything is added, then every
+// page), `states` (a repository moved away, one broken, two archived), `git-missing` (the git
+// chosen at the end of `states` deleted). Writes <out-dir>/index.json and index.html.
+import { execFileSync, spawn, spawnSync } from "node:child_process"
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+
+const LAUNCH_MS = 12 * 60 * 1000
+const KILL_AFTER_MS = 5000
+/** What launchd gives an app started from Finder. */
+const BASE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+/** The fake login shell's PATH: the usual folders, and one too long for any row. */
+const SHELL_PATH = [
+  "/opt/homebrew/bin",
+  "/usr/local/bin",
+  "/usr/bin",
+  "/bin",
+  "/usr/sbin",
+  "/sbin",
+  "/opt/team-tools/an/unusually/deep/folder/for/command/line/tools/bin",
+].join(":")
+
+const root = resolve(import.meta.dirname, "..")
+const app = join(root, "target/release/gitool")
+if (process.argv[2] === undefined) {
+  console.error("usage: node bench/shots.mjs <out-dir>")
+  process.exit(2)
+}
+const out = resolve(process.argv[2])
+mkdirSync(out, { recursive: true })
+for (const file of readdirSync(out)) if (file.endsWith(".png")) rmSync(join(out, file))
+
+const work = join(realpathSync(tmpdir()), "gitool-shots")
+rmSync(work, { recursive: true, force: true })
+mkdirSync(work, { recursive: true })
+const sample = join(work, "sample")
+execFileSync("node", [join(root, "bench/make-tasks-sample.mjs"), sample, "--long"], {
+  stdio: "ignore",
+})
+const manifest = JSON.parse(
+  execFileSync("cat", [join(sample, "manifest.json")], { encoding: "utf8" })
+)
+
+const git = (cwd, ...args) =>
+  execFileSync(
+    "git",
+    [
+      "-C",
+      cwd,
+      "-c",
+      "user.name=bench",
+      "-c",
+      "user.email=bench@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "init.defaultBranch=main",
+      ...args,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] }
+  )
+// A repository with no commits yet, and one that will be broken before `states`.
+const emptyRepository = join(sample, "fresh-start")
+mkdirSync(emptyRepository)
+git(emptyRepository, "init", "--quiet")
+const brokenRepository = join(sample, "broken-repository")
+mkdirSync(brokenRepository)
+git(brokenRepository, "init", "--quiet")
+writeFileSync(join(brokenRepository, "a.txt"), "a\n")
+git(brokenRepository, "add", "--all")
+git(brokenRepository, "commit", "--quiet", "--message", "a")
+
+// The fake login shell, called as `zsh -l -i -c <probe>` like the real one.
+const bin = join(work, "bin")
+mkdirSync(bin)
+const shell = join(bin, "zsh")
+writeFileSync(shell, `#!/bin/sh\nPATH='${SHELL_PATH}'; export PATH\nexec /bin/sh -c "$4"\n`)
+chmodSync(shell, 0o755)
+const realGit = spawnSync("/bin/sh", ["-c", "command -v git"], {
+  env: { PATH: SHELL_PATH },
+  encoding: "utf8",
+}).stdout.trim()
+if (realGit === "") {
+  console.error("no git on the fake shell's PATH")
+  process.exit(2)
+}
+// A git chosen by hand at the end of `states` and deleted before `git-missing`.
+const tools = join(work, "tools")
+mkdirSync(tools)
+const wrapper = join(tools, "git")
+writeFileSync(wrapper, `#!/bin/sh\nexec '${realGit}' "$@"\n`)
+chmodSync(wrapper, 0o755)
+
+const args = {
+  repo: manifest.repo,
+  doomed: manifest.doomed,
+  notARepository: manifest.notARepository,
+  long: manifest.long,
+  emptyRepository,
+  brokenRepository,
+  wrapper,
+}
+const dataDir = join(work, "data")
+
+function environment(phase) {
+  const env = { PATH: BASE_PATH }
+  for (const name of ["HOME", "USER", "LOGNAME", "TMPDIR", "__CF_USER_TEXT_ENCODING"])
+    if (process.env[name] !== undefined) env[name] = process.env[name]
+  return {
+    ...env,
+    SHELL: shell,
+    GITOOL_SELFTEST: "shots",
+    GITOOL_SELFTEST_ARGS: JSON.stringify({ ...args, phase }),
+    GITOOL_SELFTEST_SHOTS: out,
+    GITOOL_DATA_DIR: dataDir,
+  }
+}
+
+let running
+process.on("exit", () => running?.kill("SIGKILL"))
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(1))
+
+function launch(phase) {
+  return new Promise((done) => {
+    const child = spawn(app, [], { env: environment(phase), stdio: ["ignore", "pipe", "pipe"] })
+    running = child
+    let stdout = ""
+    let lastStep = "(the page logged no step)"
+    child.stdout.on("data", (chunk) => (stdout += chunk))
+    child.stderr.on("data", (chunk) => {
+      const text = String(chunk)
+      for (const match of text.matchAll(/\[page\] shots \+[\d.]+s: (.*)/g)) lastStep = match[1]
+      process.stderr.write(text.replace(/^/gm, "    "))
+    })
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill("SIGTERM")
+      setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS).unref()
+    }, LAUNCH_MS)
+    child.on("close", () => {
+      clearTimeout(timer)
+      running = undefined
+      const line = stdout.split("\n").find((row) => row.startsWith("GITOOL_SELFTEST_RESULT "))
+      if (line !== undefined) done(JSON.parse(line.slice("GITOOL_SELFTEST_RESULT ".length)))
+      else
+        done({
+          phase,
+          shots: [],
+          error: `${timedOut ? "no report in time" : "exited without reporting"}; last step: ${lastStep}`,
+        })
+    })
+  })
+}
+
+const reports = [await launch("main")]
+renameSync(manifest.doomed, `${manifest.doomed}.away`)
+writeFileSync(join(brokenRepository, ".git/HEAD"), "this is not a ref\n")
+reports.push(await launch("states"))
+rmSync(wrapper)
+reports.push(await launch("git-missing"))
+
+const shots = reports.flatMap((report) => report.shots ?? [])
+writeFileSync(
+  join(out, "index.json"),
+  `${JSON.stringify({ shots, reports: reports.map((report) => ({ ...report, shots: report.shots?.length ?? 0 })) }, null, 2)}\n`
+)
+const figure = (shot) =>
+  `<figure><a href="${shot.file}"><img src="${shot.file}" loading="lazy" alt=""></a><figcaption>${shot.file}</figcaption></figure>`
+writeFileSync(
+  join(out, "index.html"),
+  `<!doctype html><meta charset="utf-8"><title>gitool shots</title>
+<style>body{font:13px -apple-system,sans-serif;margin:16px;background:#f4f4f6}main{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}figure{margin:0}img{width:100%;border:1px solid #e3e3e8;border-radius:8px}figcaption{margin-top:4px;color:#63636b}</style>
+<main>${shots.map(figure).join("\n")}</main>\n`
+)
+for (const report of reports)
+  console.log(
+    `${report.phase}: ${report.shots?.length ?? 0} pictures${report.error ? `; ERROR ${report.error}` : ""}`
+  )
+console.log(`${shots.length} pictures in ${out}`)
+process.exit(reports.some((report) => report.error !== undefined) ? 1 : 0)

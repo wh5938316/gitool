@@ -1,4 +1,5 @@
-import { pollUntil } from "@/bench/wait"
+import { hover, leave } from "@/bench/pointer"
+import { animationsEnded, pollUntil } from "@/bench/wait"
 import { replaceClipboard } from "@/features/paths/clipboard"
 
 /** Hovering waits for the tooltip's delay (300 ms) and its opening. */
@@ -13,26 +14,6 @@ export function pathsShownWhole(paths: ReadonlyArray<string>): Array<string> {
 /** The whole path in the tooltip that is open, if one is. */
 const tooltipPath = () =>
   document.querySelector<HTMLElement>("[data-path-full]")?.textContent ?? undefined
-
-/** Moves the mouse onto `element`, as far as the page can tell. */
-function hover(element: HTMLElement) {
-  const options = { bubbles: true, cancelable: true, pointerType: "mouse" } as const
-  element.dispatchEvent(new PointerEvent("pointerover", options))
-  element.dispatchEvent(new PointerEvent("pointerenter", { ...options, bubbles: false }))
-  element.dispatchEvent(new MouseEvent("mouseover", options))
-  element.dispatchEvent(new MouseEvent("mouseenter", { ...options, bubbles: false }))
-  element.dispatchEvent(new PointerEvent("pointermove", options))
-  element.dispatchEvent(new MouseEvent("mousemove", options))
-}
-
-/** Moves the mouse off `element` again. */
-function leave(element: HTMLElement) {
-  const options = { bubbles: true, cancelable: true, pointerType: "mouse" } as const
-  element.dispatchEvent(new PointerEvent("pointerout", options))
-  element.dispatchEvent(new PointerEvent("pointerleave", { ...options, bubbles: false }))
-  element.dispatchEvent(new MouseEvent("mouseout", options))
-  element.dispatchEvent(new MouseEvent("mouseleave", { ...options, bubbles: false }))
-}
 
 /** Where an element is on screen, rounded, to compare before and after. */
 const placeOf = (element: Element) => {
@@ -69,6 +50,8 @@ export async function hoveredPath(element: HTMLElement): Promise<string | undefi
  */
 async function hoverLooks(element: HTMLElement) {
   const holder = element.parentElement ?? element
+  // Measured at rest: a page that has just opened is still sliding in.
+  await animationsEnded()
   const before = [placeOf(element), placeOf(holder)].join(";")
   hover(element)
   const opened = await pollUntil(() => tooltipPath() !== undefined, TOOLTIP_MS)
@@ -90,6 +73,7 @@ export async function clickToCopy(label: HTMLElement) {
     copied.push(text)
   })
   const holder = label.parentElement ?? label
+  await animationsEnded()
   const before = [placeOf(label), placeOf(holder)].join(";")
   try {
     label.click()

@@ -18,6 +18,12 @@ describe("shortPath", () => {
     expect(shortPath("/bin", "tail")).toBe("/bin")
   })
 
+  it("keeps the folder above a PATH folder, since nearly all are called bin", () => {
+    expect(shortPath("/opt/homebrew/bin", "folder")).toBe("…/homebrew/bin")
+    expect(shortPath("/usr/bin", "folder")).toBe("/usr/bin")
+    expect(shortPath("/home/a/.cargo/bin", "folder")).toBe("…/.cargo/bin")
+  })
+
   it("cuts to any number of parts", () => {
     expect(tail("/a/b/c/d", 2)).toBe("…/c/d")
     expect(tail("/a/b", 2)).toBe("/a/b")

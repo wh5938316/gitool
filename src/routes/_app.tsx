@@ -8,8 +8,8 @@ import { usable, useTools } from "@/features/settings/queries"
 const WITHOUT_GIT = new Set(["/", "/archive", "/settings"])
 
 /**
- * The app's shell: the repository sidebar beside the page. A pathless layout, so the
- * diff routes used by the benchmark (`/diff`, `/bench/diff`) keep the whole window.
+ * The app's shell: the sidebar beside one page at a time. A pathless layout, so the diff
+ * routes used by the benchmark (`/diff`, `/bench/diff`) keep the whole window.
  */
 export const Route = createFileRoute("/_app")({
   component: AppShell,

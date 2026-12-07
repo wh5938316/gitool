@@ -1,30 +1,31 @@
 import { Link } from "@tanstack/react-router"
-import { ArrowLeftIcon, RefreshCwIcon } from "lucide-react"
-import { useCallback, useMemo, useRef } from "react"
+import { ArrowLeftIcon, CopyIcon, PanelRightIcon, RefreshCwIcon, SearchXIcon } from "lucide-react"
+import { useCallback, useMemo, useRef, useState } from "react"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { EmptyState, PageView, TopBar } from "@/components/page"
+import { RowMenuButton } from "@/components/row-menu"
+import { Dot } from "@/components/status"
+import { copyAndAnnounce } from "@/components/status-pill"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useDocumentColorScheme } from "@/features/diff/color-scheme"
 import { DiffView } from "@/features/diff/DiffView"
+import { formatCount } from "@/features/diff/format"
 import { messageOf } from "@/features/diff/load"
 import type { DiffViewHandle } from "@/features/diff/session"
 import type { DiffSource } from "@/features/diff/source"
-import { PathLabel } from "@/features/paths/PathLabel"
 import { useLocationStatus, useOverview, useTaskNotes } from "@/features/repos/queries"
 import { detailDiffView } from "@/features/tasks/detail-probe"
-import {
-  buildTaskList,
-  describeAgainstBase,
-  describeUpstream,
-  findTask,
-  locationLabel,
-  shortId,
-} from "@/features/tasks/model"
-import { ArchivedRepository, LocationCounts, MissingRepository } from "@/features/tasks/TaskList"
-import { TaskDescriptionInput, TaskStatusSelect } from "@/features/tasks/TaskNoteEditor"
+import { buildTaskList, findTask, locationLabel, shortId } from "@/features/tasks/model"
+import { ChangesSummary, Where } from "@/features/tasks/TaskBits"
+import { TaskDrawer } from "@/features/tasks/TaskDrawer"
+import { ArchivedRepository, MissingRepository, RepositoryError } from "@/features/tasks/TaskList"
+import { TaskStatusSelect } from "@/features/tasks/TaskNoteEditor"
+import { useNow } from "@/features/tasks/use-now"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 
 export type DetailTab = "unstaged" | "staged" | "committed"
@@ -51,6 +52,7 @@ function planTabs(
   branch: string | undefined,
   location: string | undefined
 ) {
+  // Without notes: a note saved here must not rebuild the diffs' sources.
   const list = buildTaskList(overview, [])
   const found = findTask(list, branch, location)
   const tabs: Array<TabPlan> = []
@@ -92,14 +94,71 @@ function planTabs(
   return { found, tabs }
 }
 
+/** The top bar of the task's page: the way back, where it is, and what acts on it. */
+function DetailTopBar({
+  repositoryId,
+  repositoryName,
+  title,
+  isBase,
+  actions,
+}: {
+  repositoryId: number
+  repositoryName: string
+  title: string
+  isBase: boolean
+  actions?: React.ReactNode
+}) {
+  return (
+    <TopBar actions={actions} className="pl-2.5">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Link
+              to="/repos/$repoId"
+              params={{ repoId: String(repositoryId) }}
+              aria-label="Back to the task list"
+              data-action="back"
+              className={buttonVariants({ variant: "ghost", size: "icon" })}
+            />
+          }
+        >
+          <ArrowLeftIcon />
+        </TooltipTrigger>
+        <TooltipContent side="bottom">Back to tasks</TooltipContent>
+      </Tooltip>
+      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
+        <Link
+          to="/repos/$repoId"
+          params={{ repoId: String(repositoryId) }}
+          className="max-w-48 shrink-0 truncate rounded-xs text-muted-foreground outline-none hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
+        >
+          {repositoryName}
+        </Link>
+        <span className="text-faint">/</span>
+        <h1 className="min-w-0 truncate font-semibold">
+          <Tooltip>
+            <TooltipTrigger render={<span />}>{title}</TooltipTrigger>
+            <TooltipContent side="bottom" className="max-w-[min(36rem,calc(100vw-2rem))] break-all">
+              {title}
+            </TooltipContent>
+          </Tooltip>
+        </h1>
+        {isBase && <Badge variant="secondary">base</Badge>}
+      </nav>
+    </TopBar>
+  )
+}
+
 /**
- * One task: where it is checked out, its note, and its changes as diffs. Only one diff
- * view is mounted at a time (tabs), so there is one scroller and one set of items.
+ * One task: where it is checked out, its status and note, and its changes as diffs. Only
+ * one diff view is mounted at a time (tabs), so there is one scroller and one set of items.
  */
 export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props) {
   const overview = useOverview(repositoryId)
   const notes = useTaskNotes(repositoryId)
   const colorScheme = useDocumentColorScheme()
+  const now = useNow()
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const plan = useMemo(
     () => (overview.data === undefined ? undefined : planTabs(overview.data, branch, location)),
     [overview.data, branch, location]
@@ -131,133 +190,192 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
 
   if (overview.isPending)
     return (
-      <div className="flex flex-col gap-2 p-4" data-state="loading">
-        <Skeleton className="h-8 w-80" />
+      <div className="flex flex-col gap-3 p-4" data-state="loading">
+        <Skeleton className="h-5 w-80" />
+        <Skeleton className="h-7 w-96" />
         <Skeleton className="h-64" />
       </div>
     )
   if (overview.isError || plan === undefined)
-    return (
-      <div className="p-4" data-state="error">
-        <Alert variant="destructive">
-          <AlertTitle>Could not read this repository</AlertTitle>
-          <AlertDescription>{messageOf(overview.error)}</AlertDescription>
-        </Alert>
-      </div>
-    )
+    return <RepositoryError repositoryId={repositoryId} error={overview.error} />
   const { repository } = overview.data
   if (repository.archivedAt !== null) return <ArchivedRepository repository={repository} />
   if (repository.missing) return <MissingRepository repository={repository} />
   const { row } = plan.found
   if ((branch !== undefined && row === undefined) || (branch === undefined && entry === undefined))
     return (
-      <div className="p-4" data-state="not-found">
-        <Alert>
-          <AlertTitle>Not found</AlertTitle>
-          <AlertDescription>
+      <>
+        <DetailTopBar
+          repositoryId={repositoryId}
+          repositoryName={repository.name}
+          title={branch ?? "Checkout"}
+          isBase={false}
+        />
+        <PageView>
+          <EmptyState
+            data-state="not-found"
+            icon={<SearchXIcon />}
+            title="Not found"
+            className="mt-2 border-solid bg-card"
+          >
             {branch === undefined
-              ? `No checkout of ${repository.name} is at ${location ?? "?"}.`
+              ? `No checkout of ${repository.name} is there any more.`
               : `${repository.name} has no branch called ${branch} any more.`}
-          </AlertDescription>
-        </Alert>
-      </div>
+          </EmptyState>
+        </PageView>
+      </>
     )
+  const title = row?.branch.name ?? (entry === undefined ? "" : locationLabel(entry.location))
   const note = notes.data?.find((candidate) => candidate.branch === branch)
 
+  const menuItems = (
+    <>
+      {row !== undefined && (
+        <DropdownMenuItem
+          data-action="copy-branch"
+          onClick={() => {
+            void copyAndAnnounce(row.branch.name, "the branch name")
+          }}
+        >
+          <CopyIcon />
+          Copy branch name
+        </DropdownMenuItem>
+      )}
+      {entry !== undefined && (
+        <DropdownMenuItem
+          data-action="copy-location-path"
+          onClick={() => {
+            void copyAndAnnounce(entry.location.path, "the path")
+          }}
+        >
+          <CopyIcon />
+          Copy path
+        </DropdownMenuItem>
+      )}
+    </>
+  )
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-state="ready">
-      <header className="flex flex-col gap-2 border-b px-4 py-2">
-        <div className="flex items-center gap-2">
-          <Link
-            to="/repos/$repoId"
-            params={{ repoId: String(repositoryId) }}
-            aria-label="Back to the task list"
-            className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
-          >
-            <ArrowLeftIcon />
-          </Link>
-          <h1 className="truncate text-sm font-medium">
-            {row?.branch.name ??
-              (entry === undefined ? "" : locationLabel(entry.location, repository.path))}
-          </h1>
-          {row?.isBase === true && <Badge variant="outline">base</Badge>}
-          <span className="flex min-w-0 text-xs whitespace-pre text-muted-foreground">
-            {entry === undefined ? (
-              "not checked out"
-            ) : (
-              <PathLabel
-                path={entry.location.path}
-                label={locationLabel(entry.location, repository.path)}
-              />
+    <div className="mp-view-fade flex min-h-0 flex-1 flex-col" data-state="ready">
+      <DetailTopBar
+        repositoryId={repositoryId}
+        repositoryName={repository.name}
+        title={title}
+        isBase={row?.isBase === true}
+        actions={
+          <>
+            {row !== undefined && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Details and note"
+                      data-action="task-details"
+                      onClick={() => setDetailsOpen(true)}
+                    />
+                  }
+                >
+                  <PanelRightIcon />
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Details and note</TooltipContent>
+              </Tooltip>
             )}
-            {entry?.location.detached === true && ` · detached at ${shortId(entry.location.head)}`}
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="ml-auto"
-            onClick={() => {
-              void overview.refetch()
-              void view.current?.reload()
-            }}
-          >
-            <RefreshCwIcon />
-            Reload
-          </Button>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <LocationCounts entry={entry} />
-          {row !== undefined && !row.isBase && (
-            <span>{describeAgainstBase(row.branch.againstBase)}</span>
-          )}
-          {row !== undefined && (
-            <span className="text-muted-foreground">{describeUpstream(row.branch.upstream)}</span>
-          )}
-          {row !== undefined && (
-            <span className="flex min-w-80 flex-1 items-center gap-2">
-              <TaskStatusSelect repositoryId={repositoryId} branch={row.branch.name} note={note} />
-              <TaskDescriptionInput
-                repositoryId={repositoryId}
-                branch={row.branch.name}
-                note={note}
-                className="flex-1"
-              />
-            </span>
-          )}
-        </div>
-        {conflicted && (
-          <p className="text-xs text-destructive" data-conflicts>
-            Merge conflicts in:{" "}
-            {status.data?.conflicted.join(", ") ?? (status.isError ? messageOf(status.error) : "…")}
-          </p>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Reload"
+                    data-action="reload"
+                    onClick={() => {
+                      void overview.refetch()
+                      void view.current?.reload()
+                    }}
+                  />
+                }
+              >
+                <RefreshCwIcon className={overview.isFetching ? "animate-spin" : undefined} />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Reload</TooltipContent>
+            </Tooltip>
+            <RowMenuButton label={`Actions for ${title}`} items={menuItems} alwaysShown />
+          </>
+        }
+      />
+      <div className="flex min-h-9 flex-wrap items-center gap-x-4 gap-y-1.5 px-4 pb-2.5">
+        {row !== undefined && (
+          <TaskStatusSelect repositoryId={repositoryId} branch={row.branch.name} note={note} />
         )}
-      </header>
-      {active === undefined ? (
-        <p className="p-4 text-sm text-muted-foreground" data-state="no-diffs">
-          {entry === undefined
-            ? "Not checked out anywhere, and nothing committed apart from the base."
-            : "This checkout has no working tree."}
+        <Where entry={entry} className="max-w-60" />
+        {entry?.location.detached === true && (
+          <span className="text-xs text-muted-foreground">
+            detached at <code className="text-cap">{shortId(entry.location.head)}</code>
+          </span>
+        )}
+        <ChangesSummary entry={entry} />
+        {row !== undefined && (
+          <button
+            type="button"
+            data-note-text={row.branch.name}
+            onClick={() => setDetailsOpen(true)}
+            className="min-w-0 flex-1 basis-40 truncate rounded-xs text-left text-xs text-muted-foreground outline-none hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
+          >
+            {note !== undefined && note.description !== "" ? (
+              note.description
+            ) : (
+              <span className="text-faint">Add a note…</span>
+            )}
+          </button>
+        )}
+      </div>
+      {conflicted && (
+        <p
+          className="mx-4 mb-2.5 flex min-w-0 items-center gap-2 rounded-lg bg-err-soft px-2.5 py-1.5 text-xs text-err"
+          data-conflicts
+        >
+          <Dot tone="err" label="Conflicts" />
+          <span className="shrink-0 font-medium">Merge conflicts in</span>
+          <span className="min-w-0 truncate">
+            {status.data?.conflicted.join(", ") ?? (status.isError ? messageOf(status.error) : "…")}
+          </span>
         </p>
+      )}
+      {active === undefined ? (
+        <div className="border-t border-line px-4 py-6">
+          <p className="text-sm text-muted-foreground" data-state="no-diffs">
+            {entry === undefined
+              ? "Not checked out anywhere, and nothing committed apart from the base."
+              : "This checkout has no working tree."}
+          </p>
+        </div>
       ) : (
         <Tabs
           value={active.tab}
           onValueChange={(value: DetailTab) => onTab(value)}
-          className="flex min-h-0 flex-1 flex-col gap-0"
+          className="min-h-0 flex-1"
         >
-          <TabsList className="mx-4 my-2">
-            {plan.tabs.map((candidate) => (
-              <TabsTrigger key={candidate.tab} value={candidate.tab} data-tab={candidate.tab}>
-                {candidate.label}
-                <Badge variant="secondary">{candidate.changes}</Badge>
-              </TabsTrigger>
-            ))}
-          </TabsList>
+          <div className="px-4 pb-2.5">
+            <TabsList>
+              {plan.tabs.map((candidate) => (
+                <TabsTrigger key={candidate.tab} value={candidate.tab} data-tab={candidate.tab}>
+                  {candidate.label}
+                  <span className="text-cap font-normal text-muted-foreground tabular-nums">
+                    {formatCount(candidate.changes)}
+                  </span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
           {plan.tabs.map((candidate) => (
             <TabsContent
               key={candidate.tab}
               value={candidate.tab}
-              className="flex min-h-0 flex-1 border-t"
+              className="flex min-h-0 flex-1 border-t border-line"
             >
               <DiffView
                 ref={onView}
@@ -268,6 +386,17 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
             </TabsContent>
           ))}
         </Tabs>
+      )}
+      {row !== undefined && (
+        <TaskDrawer
+          row={detailsOpen ? { ...row, note } : undefined}
+          repositoryId={repositoryId}
+          repositoryName={repository.name}
+          baseName={overview.data.base?.name}
+          now={now}
+          onClose={() => setDetailsOpen(false)}
+          linkToChanges={false}
+        />
       )}
     </div>
   )
