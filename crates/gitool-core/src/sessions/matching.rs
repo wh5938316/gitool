@@ -371,6 +371,61 @@ fn land(
     landing
 }
 
+/// Where a session is resumed, and so what "open folder" opens: the directory its record
+/// resumes in, else where Desktop says it ran, else the first directory it was seen in.
+fn directory_of(
+    resume_cwd: Option<String>,
+    desktop_cwd: Option<String>,
+    first_cwd: Option<String>,
+) -> String {
+    resume_cwd.or(desktop_cwd).or(first_cwd).unwrap_or_default()
+}
+
+/// Why a session's folder cannot be opened.
+#[derive(Debug, thiserror::Error)]
+pub enum FolderError {
+    #[error("no indexed session has key {0}")]
+    UnknownSession(i64),
+    #[error("the session recorded no folder")]
+    NoFolder,
+    #[error("{0} is not there any more")]
+    Gone(String),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+impl From<rusqlite::Error> for FolderError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Store(StoreError::Sqlite(error))
+    }
+}
+
+/// The folder "open folder" opens for the session with `key`: the directory a list of
+/// sessions shows for it (`SessionInfo.directory`). The page names the session, never a
+/// path, so it cannot have an arbitrary folder opened. Refused when the folder is not a
+/// directory now (its resume command still names it; opening it would show nothing).
+///
+/// # Errors
+/// Fails when the key is unknown, the session has no folder or it is gone, or the index
+/// cannot be read.
+pub fn session_folder(store: &Store, key: i64) -> Result<String, FolderError> {
+    let connection = store.connection();
+    let mut rows = db::session_rows(connection, &[key])?;
+    let row = rows.remove(&key).ok_or(FolderError::UnknownSession(key))?;
+    let first = match (&row.resume_cwd, &row.desktop_cwd) {
+        (None, None) => db::first_cwd(connection, key)?,
+        _ => None,
+    };
+    let directory = directory_of(row.resume_cwd, row.desktop_cwd, first);
+    if directory.is_empty() {
+        return Err(FolderError::NoFolder);
+    }
+    if !Path::new(&directory).is_dir() {
+        return Err(FolderError::Gone(directory));
+    }
+    Ok(directory)
+}
+
 /// What describing many sessions shares: answers about directories, asked once each.
 struct InfoContext<'a> {
     home: &'a Path,
@@ -412,11 +467,7 @@ fn info(
     let config_root = row
         .config_root
         .filter(|root| Some(normalizer.get(root)) != default_root);
-    let directory = row
-        .resume_cwd
-        .or(row.desktop_cwd)
-        .or(fallback_cwd)
-        .unwrap_or_default();
+    let directory = directory_of(row.resume_cwd, row.desktop_cwd, fallback_cwd);
     SessionInfo {
         key,
         source,

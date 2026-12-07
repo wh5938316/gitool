@@ -1,4 +1,5 @@
 import { pollUntil, seconds, within } from "@/bench/wait"
+import { onScanStatus } from "@/features/sessions/scan-status"
 import { backend } from "@/lib/backend"
 import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
 import type { ScanStatus } from "@/lib/bindings/ScanStatus"
@@ -228,11 +229,9 @@ async function firstPhase(args: SessionsArgs, checks: Checks, report: Record<str
   await ask("adding lib", backend.repoAdd(args.repos.lib))
   const repos = await repositoryIds(args)
 
+  // The page's own subscription (one per page: a second would replace it), listened to.
   const heard: Array<ScanStatus> = []
-  await ask(
-    "subscribing",
-    backend.sessionScanSubscribe((status) => heard.push(status))
-  )
+  onScanStatus((status) => heard.push(status))
   log("first scan")
   const summary = await scanUntil(1)
   report["firstScan"] = summary

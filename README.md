@@ -10,8 +10,10 @@ and the base branch, and a note and status you can edit (in the task's drawer, "
 note…" in its row's menu; the status also straight from the menu). A task's page shows its unstaged
 changes (new files included), its staged changes and what its branch committed since it
 left the base. What is on screen follows changes made outside the app (see "Watching"
-below). Agent sessions are indexed in the background (see "Agent sessions" below) but not
-shown on any page yet. Not yet: fetch, pull, merge, pull requests.
+below). Each task also says which agent sessions worked on it (see "Agent sessions" below):
+how many and when the last was active on its row, the sessions themselves in a drawer, and
+every session of a repository on a page of its own. Not yet: fetch, pull, merge, pull
+requests.
 
 Archiving a repository (Archive, in its row's menu in the sidebar) takes it out of the
 sidebar: it moves to the archive (the entry at the bottom of the sidebar), keeps its notes
@@ -137,6 +139,43 @@ there and nowhere else until unbound.
 **Title.** Desktop's title, else Claude Code's custom title, its AI title or the older
 summary line, else Codex's thread name. With none of these the title is null and the page
 names the session from its source, folder and time; nothing a session said is used.
+
+**On screen.** A task's row in the list shows how many sessions worked on it and how long
+ago the last one was active (nothing when there are none; the column is there only when the
+repository has sessions at all), the count and the exact time on hover; a click opens the
+task's sessions in a drawer, as does "Sessions…" in the row's menu and the count on the task's
+page. A checkout on no branch has its own count. One line under the list leads to the
+sessions with no usable branch and to the branches that are gone; the top bar's "Sessions"
+leads to every session of the repository (`/repos/<id>/sessions`), by task, with no task, on
+gone branches, or by checkout (sessions in no checkout now last). Only the counts are asked
+for until someone opens a drawer or that page, and long lists keep only the rows near the
+window in the page.
+
+A session's row: a mark for its source (CC Claude Code, CD Claude Code Desktop, CX Codex, the
+name on hover), its title or, without one, a name made of its source, folder and start
+("Claude Code in app, Nov 20, 10:41"), where it ran (the folder's last part, the checkout's
+name for a checkout; whole on hover, copied on click; struck through and marked "gone" when
+it is not there), when it was last active there ("3 h ago", the exact time on hover) and any
+flags (moved by hand, deleted in Desktop, archived, record gone). A click on its name copies
+its resume command (shown whole on hover). Its menu ("…" or a right-click): copy the resume
+command, open the folder in Finder (not offered when the folder is gone), copy the session
+id, move it to another task of the repository (a dialog that narrows the branches as you
+type) and, once moved, put it back where it was found. Opening the folder goes by the
+session's key: the backend looks the folder up and runs `/usr/bin/open` on it, so the page
+cannot have just any folder opened; in a self-test nothing is opened and the folder comes
+back unopened.
+
+Settings has the folders scanned (each with its source and whether it is there), adding one
+(typed or chosen), stopping one, going back to the defaults, and the scan: running and how
+far, or what the last one found (per source on demand), with "Scan now". Changing the
+folders starts no scan.
+
+What is shown follows by itself: when a scan finishes every session query is marked stale
+(the one subscription to the scan status lives in `features/sessions/scan-status.ts`), and the
+session queries are keyed by the repository's branches and checkouts as the overview last read
+them, so a branch renamed or a worktree removed (which the watcher reports) asks them again,
+while a file edited does not. They are not asked again on focus: focus starts a scan when one
+is due, and its end refreshes them.
 
 **Resume.** `cd <dir> && claude --resume <id>` or `cd <dir> && codex resume <id>`, quoted
 for the shell, with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` when the session came from another
@@ -324,9 +363,14 @@ The pages can be looked at without anyone at the window: `shots` walks every pag
 synthetic sample (built in the system temp folder, with a fake login shell, so no real
 path shows), in both colour schemes, with the states shown on demand (row menus, a right-
 click menu, tooltips, the hover card, drawers, dialogs, empty and error states, long names,
-the scroll capsule, the segmented control on another tab, the Appearance settings),
-and saves a picture of each from the window's own web view (WebKit's snapshot, not a screen
-capture: no Screen Recording permission, and an unfocused window works). Neither `:hover`
+the scroll capsule, the segmented control on another tab, the Appearance settings, and the
+session pages: counts, their tooltip, the drawer, a row's menus, the move dialog, a moved
+session, a folder that is gone, the sessions page's four views, Settings' session folders,
+the last scan and the defaults), and saves a picture of each from the window's own web view (WebKit's snapshot, not a screen
+capture: no Screen Recording permission, and an unfocused window works). The session folders
+in Settings are synthetic in every launch: empty ones in the first three, and in the session
+pages' launch the sample's, with a synthetic home folder so the defaults pictured are
+synthetic too. Neither `:hover`
 nor keyboard focus can be produced from the page (the window is not the key window, and
 WebKit does not count a script's focus as the keyboard's), so the pictures show what open
 menus reveal, never a focus ring; the snapshot also leaves out the blur behind popovers. It writes the pictures, `index.json` and an
@@ -346,7 +390,26 @@ mkdir -p /tmp/gitool-shot && GITOOL_SELFTEST=snapshot GITOOL_SELFTEST_SHOTS=/tmp
 # compresses and removes things and a second launch checks that only what was added is read
 # and the groups follow. Builds its sample afresh every run. Needs no animation frames.
 node bench/sessions-selftest.mjs /tmp/gitool-sessions
+
+# the session pages on screen, one launch, with a synthetic home folder and a fake login
+# shell: the task list's counts and leftovers (and no full list asked for), a task's drawer
+# (names, marks, times, folders), each row's menu and its right-click twin (copy the resume
+# command and the id with the clipboard replaced, open the folder with the opener replaced and
+# the backend's answer checked), moving a session by hand and putting it back, the
+# repository's sessions in each view, the counts following a scan, a renamed branch and a
+# removed worktree without a reload (the runner changes the sample on `sessions-ui-cue`),
+# Settings' folders (add, refuse a relative one, stop, the defaults and back) and Scan now;
+# then a repository with 2,000 sessions (`--bulk <n>` for another number): the time to its
+# counts and its first rows, the list's size, the rows and elements in the page at its top,
+# middle and end, the biggest task's drawer, coming back to the list where it was left, and
+# nothing asked again while nothing changes. Put the sample under the system's temporary
+# folder; the runner deletes its database afterwards.
+node bench/sessions-ui-selftest.mjs "$TMPDIR/gitool-sessions-ui"
 ```
+
+`node bench/make-sessions-sample.mjs <dir> --bulk-sessions <n>` adds a repository of its own
+(`repos/big`: 40 task branches, three linked worktrees) with `<n>` more synthetic sessions;
+without the flag the sample and its manifest are what the `sessions` self-test expects.
 
 To time the session index: `query` writes 20,000 synthetic transcripts (40 repositories,
 one with a quarter of them), scans them and times the per-repository query; `scan` scans the

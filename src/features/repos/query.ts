@@ -12,6 +12,18 @@ export const queryKeys = {
   overview: (id: number) => ["repository", id, "overview"] as const,
   notes: (id: number) => ["repository", id, "notes"] as const,
   locationStatus: (path: string) => ["location", path, "status"] as const,
+  /**
+   * A repository's sessions, counts only or listed, for its current branches and checkouts
+   * (`shape`, see features/sessions/model.ts): under the repository, so archiving it drops
+   * them and a new environment reads them again.
+   */
+  sessions: (id: number) => ["repository", id, "sessions"] as const,
+  sessionCounts: (id: number, shape: string) =>
+    ["repository", id, "sessions", "counts", shape] as const,
+  sessionList: (id: number, shape: string) =>
+    ["repository", id, "sessions", "list", shape] as const,
+  /** The folders scanned for session records. */
+  sessionRoots: ["session-roots"] as const,
   /** Where PATH came from, and which git and gh are used. */
   tools: ["tools"] as const,
   watchStatus: ["watch-status"] as const,

@@ -676,7 +676,12 @@ export async function runUiCheck(
     checks,
     decidedAt,
     step: () => step,
-    run: () => run(router, queryClient, args, checks, report),
+    run: async () => {
+      // Settings lists the folders scanned for agent sessions and asks whether each is there;
+      // the defaults are this person's own, so point it at none before Settings is opened.
+      await backend.sessionRootsSet([])
+      await run(router, queryClient, args, checks, report)
+    },
     what: "the ui check to finish",
     limitMs: PHASE_MS,
   })

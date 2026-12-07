@@ -888,6 +888,75 @@ fn a_binding_made_by_hand_wins_until_undone() {
 }
 
 #[test]
+fn the_folder_to_open_is_the_one_the_list_shows_while_it_is_there() {
+    let scratch = scratch();
+    let at = layout(&scratch);
+    let main = path_text(&at.main);
+    let claude = ClaudeRoot::new(scratch.path.join("claude"));
+    std::fs::create_dir_all(at.main.join("src")).unwrap();
+    claude.session(
+        "in-src",
+        &format!("{main}/src"),
+        "feat/a",
+        "2026-11-20T10:00:00Z",
+    );
+    claude.session(
+        "gone-wt",
+        &path_text(&at.gone),
+        "feat/gone",
+        "2026-11-20T10:00:00Z",
+    );
+    let desktop = scratch.path.join("desktop");
+    desktop_record(
+        &desktop,
+        "d-1",
+        &json!({"cliSessionId": "desk-only", "cwd": path_text(&at.inside), "title": "Desktop"}),
+    );
+    let mut store = Store::open_in_memory().unwrap();
+    let repo = crate::repository::add(&mut store, &at.main)
+        .unwrap()
+        .repository
+        .id;
+    run(
+        &mut store,
+        &[
+            claude.root(),
+            SessionRoot {
+                source: SessionSource::ClaudeDesktop,
+                path: path_text(&desktop),
+            },
+        ],
+    );
+    let shape = shape_of(&store, repo, &at.main);
+    let result = for_repository(&store, &shape, Path::new(NO_HOME), true).unwrap();
+    let info = |id: &str| result.sessions.iter().find(|s| s.session_id == id).unwrap();
+
+    for id in ["in-src", "desk-only"] {
+        assert_eq!(
+            session_folder(&store, info(id).key).unwrap(),
+            info(id).directory,
+            "{id}"
+        );
+    }
+    let gone = info("gone-wt");
+    assert!(!gone.directory_exists);
+    assert!(matches!(
+        session_folder(&store, gone.key),
+        Err(FolderError::Gone(dir)) if dir == gone.directory
+    ));
+    assert!(matches!(
+        session_folder(&store, 999_999),
+        Err(FolderError::UnknownSession(999_999))
+    ));
+    // A folder taken away after the list was read is refused when it is asked for.
+    std::fs::remove_dir(at.main.join("src")).unwrap();
+    assert!(matches!(
+        session_folder(&store, info("in-src").key),
+        Err(FolderError::Gone(_))
+    ));
+}
+
+#[test]
 fn the_resume_directory_is_where_claude_code_keeps_the_transcript() {
     let scratch = scratch();
     let claude = ClaudeRoot::new(scratch.path.join("claude"));

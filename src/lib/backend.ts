@@ -193,6 +193,13 @@ export const backend = {
   /** Lets a session be placed by its directories and branches again. */
   sessionUnbind: (session: number) => invoke<null>("session_unbind", { session }),
 
+  /**
+   * Opens a session's folder (by its `key`, never a path) in Finder and resolves with the
+   * folder; rejects when it is gone. In a self-test nothing is opened: the folder comes back
+   * all the same.
+   */
+  sessionOpenFolder: (session: number) => invoke<string>("session_open_folder", { session }),
+
   /** The folders scanned for session records, and whether each exists. */
   sessionRoots: () => invoke<SessionRoots>("session_roots"),
 

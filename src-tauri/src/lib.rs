@@ -563,6 +563,25 @@ async fn session_unbind(app: tauri::AppHandle, session: i64) -> Result<(), Strin
     .await
 }
 
+/// Opens a session's folder in Finder and says which folder it was. The page names the
+/// session, never a path: the folder is the one its list shows, looked up in the core. A
+/// self-test never opens anything (a Finder window would come up in front of whoever is at
+/// the machine): it gets the folder back unopened, to check what would have been opened.
+#[tauri::command]
+async fn session_open_folder(app: tauri::AppHandle, session: i64) -> Result<String, String> {
+    let folder = with_store(app, move |store| {
+        sessions::session_folder(store, session).map_err(|error| error.to_string())
+    })
+    .await?;
+    if selftest::active() {
+        return Ok(folder);
+    }
+    blocking(move || {
+        gitool_core::opener::open_folder(std::path::Path::new(&folder)).map(|()| folder)
+    })
+    .await
+}
+
 fn describe_roots(store: &Store) -> Result<SessionRoots, String> {
     let variable = |name: &str| std::env::var(name).ok();
     let (roots, custom) =
@@ -632,6 +651,7 @@ pub fn run() {
             session_list,
             session_bind,
             session_unbind,
+            session_open_folder,
             session_roots,
             session_roots_set,
             clipboard_write,

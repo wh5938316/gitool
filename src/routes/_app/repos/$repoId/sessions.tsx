@@ -1,0 +1,33 @@
+import { createFileRoute } from "@tanstack/react-router"
+
+import { SESSION_VIEWS, type SessionView } from "@/features/sessions/model"
+import { RepositorySessionsPage } from "@/features/sessions/RepositorySessionsPage"
+
+type SessionsSearch = { view?: SessionView }
+
+/**
+ * `/repos/<id>/sessions?view=tasks|none|gone|locations`: every agent session of one
+ * repository, by task (and the ones left over) or by checkout.
+ */
+export const Route = createFileRoute("/_app/repos/$repoId/sessions")({
+  validateSearch: (search: Record<string, unknown>): SessionsSearch => ({
+    view: SESSION_VIEWS.find((view) => view === search["view"]),
+  }),
+  component: SessionsPage,
+})
+
+function SessionsPage() {
+  const { repoId } = Route.useParams()
+  const { view } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  return (
+    <RepositorySessionsPage
+      key={repoId}
+      repositoryId={Number(repoId)}
+      view={view ?? "tasks"}
+      onView={(next) => {
+        void navigate({ search: { view: next }, replace: true })
+      }}
+    />
+  )
+}

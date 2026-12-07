@@ -28,7 +28,9 @@ use ts_rs::TS;
 
 pub use db::{BindError, bind, unbind};
 pub use indexer::{Schedule, SessionIndexer, open_for_scan};
-pub use matching::{RepositoryShape, ShapeLocation, for_repository, read_shape};
+pub use matching::{
+    FolderError, RepositoryShape, ShapeLocation, for_repository, read_shape, session_folder,
+};
 pub use parse::usable_branch;
 pub use paths::{Resumer, is_within, normalize, resume_command, shell_quote};
 pub use roots::{ROOTS_SETTING, RootsError, default_roots, describe, roots, set_roots};

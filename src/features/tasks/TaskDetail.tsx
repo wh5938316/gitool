@@ -20,6 +20,10 @@ import type { DiffViewHandle } from "@/features/diff/session"
 import type { DiffSource } from "@/features/diff/source"
 import { useLocationStatus, useOverview, useTaskNotes } from "@/features/repos/queries"
 import { ScrollEnds } from "@/features/scroll/ScrollEnds"
+import { type SessionTarget, groupFor, shapeKey } from "@/features/sessions/model"
+import { useSessionCounts } from "@/features/sessions/queries"
+import { SessionCount } from "@/features/sessions/SessionBits"
+import { SessionsDrawer } from "@/features/sessions/SessionsDrawer"
 import { detailDiffView } from "@/features/tasks/detail-probe"
 import { buildTaskList, findTask, locationLabel, shortId } from "@/features/tasks/model"
 import { ChangesSummary, Where } from "@/features/tasks/TaskBits"
@@ -161,6 +165,11 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
   const colorScheme = useDocumentColorScheme()
   const now = useNow()
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const [sessionsOpen, setSessionsOpen] = useState(false)
+  const counts = useSessionCounts(
+    repositoryId,
+    overview.data === undefined ? undefined : shapeKey(overview.data)
+  )
   const plan = useMemo(
     () => (overview.data === undefined ? undefined : planTabs(overview.data, branch, location)),
     [overview.data, branch, location]
@@ -232,6 +241,13 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
     )
   const title = row?.branch.name ?? (entry === undefined ? "" : locationLabel(entry.location))
   const note = notes.data?.find((candidate) => candidate.branch === branch)
+  const sessionTarget: SessionTarget | undefined =
+    row !== undefined
+      ? { kind: "task", branch: row.branch.name }
+      : entry === undefined
+        ? undefined
+        : { kind: "location", path: entry.location.path }
+  const sessions = sessionTarget === undefined ? undefined : groupFor(counts.data, sessionTarget)
 
   const menuItems = (
     <>
@@ -323,6 +339,7 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
           </span>
         )}
         <ChangesSummary entry={entry} />
+        <SessionCount group={sessions} now={now} onOpen={() => setSessionsOpen(true)} />
         {row !== undefined && (
           <button
             type="button"
@@ -400,10 +417,17 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
           repositoryName={repository.name}
           baseName={overview.data.base?.name}
           now={now}
+          sessions={groupFor(counts.data, { kind: "task", branch: row.branch.name })}
           onClose={() => setDetailsOpen(false)}
           linkToChanges={false}
         />
       )}
+      <SessionsDrawer
+        target={sessionsOpen ? sessionTarget : undefined}
+        overview={overview.data}
+        now={now}
+        onClose={() => setSessionsOpen(false)}
+      />
     </div>
   )
 }

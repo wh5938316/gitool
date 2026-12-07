@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router"
 import {
   ArchiveIcon,
+  BotIcon,
   CopyIcon,
   FileDiffIcon,
   FolderIcon,
@@ -26,7 +27,7 @@ import {
 import { MenuRow } from "@/components/row-menu"
 import { copyAndAnnounce } from "@/components/status-pill"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   DropdownMenuItem,
   DropdownMenuRadioGroup,
@@ -46,6 +47,10 @@ import {
   useSetTaskNote,
   useTaskNotes,
 } from "@/features/repos/queries"
+import { type SessionTarget, groupFor, shapeKey } from "@/features/sessions/model"
+import { useSessionCounts } from "@/features/sessions/queries"
+import { SessionCount } from "@/features/sessions/SessionBits"
+import { SessionsDrawer } from "@/features/sessions/SessionsDrawer"
 import {
   TASK_STATUSES,
   type TaskRow,
@@ -60,6 +65,8 @@ import { TaskDrawer } from "@/features/tasks/TaskDrawer"
 import { useNow } from "@/features/tasks/use-now"
 import type { LocationOverview } from "@/lib/bindings/LocationOverview"
 import type { Repository } from "@/lib/bindings/Repository"
+import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
+import type { SessionGroup } from "@/lib/bindings/SessionGroup"
 import type { TaskStatus } from "@/lib/bindings/TaskStatus"
 import { cn } from "@/lib/utils"
 
@@ -93,19 +100,37 @@ function StatusSubmenu({ row, repositoryId }: { row: TaskRow; repositoryId: numb
   )
 }
 
-/** One task: its status, its name (details on hover), where it is, what changed; the rest in its menu. */
+/**
+ * The column of session counts, when the repository has any sessions at all: a repository
+ * without them keeps the list as it was.
+ */
+// Wide enough for "12 · 59 min ago": a count cut short says nothing.
+const SESSIONS_COLUMN = "flex w-36 shrink-0 justify-end"
+
+/**
+ * One task: its status, its name (details on hover), its sessions, where it is, what changed;
+ * the rest in its menu.
+ */
 function TaskListRow({
   row,
   repository,
   baseName,
   now,
+  sessions,
+  showSessions,
   onDetails,
+  onSessions,
 }: {
   row: TaskRow
   repository: Repository
   baseName: string | undefined
   now: number
+  /** The sessions that worked on it (counts only). */
+  sessions: SessionGroup | undefined
+  /** Whether the list has a column for sessions. */
+  showSessions: boolean
   onDetails: () => void
+  onSessions: () => void
 }) {
   const { branch, location } = row
   const against = branch.againstBase
@@ -129,6 +154,12 @@ function TaskListRow({
         <PanelRightIcon />
         Details and note…
       </DropdownMenuItem>
+      {sessions !== undefined && sessions.count > 0 && (
+        <DropdownMenuItem data-action="task-sessions" onClick={onSessions}>
+          <BotIcon />
+          Sessions…
+        </DropdownMenuItem>
+      )}
       <StatusSubmenu row={row} repositoryId={repository.id} />
       <DropdownMenuSeparator />
       <DropdownMenuItem
@@ -180,7 +211,13 @@ function TaskListRow({
         <TooltipContent>{statusLabel(status)}</TooltipContent>
       </Tooltip>
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <TaskLink row={row} repositoryId={repository.id} baseName={baseName} now={now} />
+        <TaskLink
+          row={row}
+          repositoryId={repository.id}
+          baseName={baseName}
+          now={now}
+          sessions={sessions}
+        />
         {row.isBase && <Badge variant="secondary">base</Badge>}
         {!row.isBase && against?.merged === true && (
           <Badge variant="ok" data-against-base>
@@ -188,6 +225,11 @@ function TaskListRow({
           </Badge>
         )}
       </div>
+      {showSessions && (
+        <div className={SESSIONS_COLUMN}>
+          <SessionCount group={sessions} now={now} onOpen={onSessions} />
+        </div>
+      )}
       <Where entry={location} className="w-44 shrink-0" />
       <div className="flex w-28 shrink-0 justify-end">
         <ChangesSummary entry={location} />
@@ -200,9 +242,18 @@ function TaskListRow({
 function OtherLocationRow({
   entry,
   repository,
+  now,
+  sessions,
+  showSessions,
+  onSessions,
 }: {
   entry: LocationOverview
   repository: Repository
+  now: number
+  /** The sessions that ran in it (counts only). */
+  sessions: SessionGroup | undefined
+  showSessions: boolean
+  onSessions: () => void
 }) {
   const { location } = entry
   const items = (
@@ -270,6 +321,11 @@ function OtherLocationRow({
               : `on ${location.branch ?? "?"}, no commits yet`}
         </RowSub>
       </div>
+      {showSessions && (
+        <div className={SESSIONS_COLUMN}>
+          <SessionCount group={sessions} now={now} onOpen={onSessions} />
+        </div>
+      )}
       <div className="flex w-28 shrink-0 justify-end">
         <ChangesSummary entry={entry} />
       </div>
@@ -378,16 +434,77 @@ export function RepositoryError({ repositoryId, error }: { repositoryId: number;
   )
 }
 
+/**
+ * Sessions that are on no task of the list, one line under it: those with no usable branch,
+ * and those on branches that are gone. Each opens the repository's sessions there.
+ */
+function SessionLeftovers({
+  repositoryId,
+  counts,
+}: {
+  repositoryId: number
+  counts: RepositorySessions
+}) {
+  const none = counts.withoutTask.count
+  const gone = counts.goneBranches.length
+  if (none === 0 && gone === 0) return null
+  const link =
+    "rounded-xs text-fg-2 underline decoration-faint underline-offset-[3px] outline-none hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
+  return (
+    <p
+      className="mt-2 flex flex-wrap items-center gap-x-1.5 px-0.5 text-cap text-muted-foreground"
+      data-session-leftovers={`${none},${gone}`}
+    >
+      <BotIcon className="size-3 shrink-0" />
+      <span>Also:</span>
+      {none > 0 && (
+        <Link
+          to="/repos/$repoId/sessions"
+          params={{ repoId: String(repositoryId) }}
+          search={{ view: "none" }}
+          className={link}
+          data-action="sessions-no-task"
+        >
+          {none} {none === 1 ? "session" : "sessions"} with no task
+        </Link>
+      )}
+      {none > 0 && gone > 0 && <span>·</span>}
+      {gone > 0 && (
+        <Link
+          to="/repos/$repoId/sessions"
+          params={{ repoId: String(repositoryId) }}
+          search={{ view: "gone" }}
+          className={link}
+          data-action="sessions-gone"
+        >
+          {gone} {gone === 1 ? "branch" : "branches"} with sessions, now gone
+        </Link>
+      )}
+    </p>
+  )
+}
+
 /** The tasks of one repository: one row per branch, and the checkouts no row owns. */
 export function TaskList({ repositoryId }: { repositoryId: number }) {
   const overview = useOverview(repositoryId)
   const notes = useTaskNotes(repositoryId)
   const now = useNow()
   const [details, setDetails] = useState<string>()
+  const [sessionsOf, setSessionsOf] = useState<SessionTarget>()
   const list = useMemo(
     () =>
       overview.data === undefined ? undefined : buildTaskList(overview.data, notes.data ?? []),
     [overview.data, notes.data]
+  )
+  const counts = useSessionCounts(
+    repositoryId,
+    overview.data === undefined ? undefined : shapeKey(overview.data)
+  )
+  const showSessions = (counts.data?.total ?? 0) > 0
+  // By branch, once per answer: a list can have hundreds of rows and of groups.
+  const taskSessions = useMemo(
+    () => new Map(counts.data?.tasks.map((group) => [group.key, group] as const)),
+    [counts.data]
   )
 
   if (overview.isPending)
@@ -413,26 +530,51 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
     <>
       <TopBar
         actions={
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Refresh"
-                  data-action="refresh"
-                  disabled={overview.isFetching}
-                  onClick={() => {
-                    void overview.refetch()
-                  }}
-                />
-              }
-            >
-              <RefreshCwIcon className={cn(overview.isFetching && "animate-spin")} />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">Refresh</TooltipContent>
-          </Tooltip>
+          <>
+            {counts.data !== undefined && counts.data.total > 0 && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Link
+                      to="/repos/$repoId/sessions"
+                      params={{ repoId: String(repository.id) }}
+                      search={{ view: "tasks" }}
+                      className={buttonVariants({ variant: "ghost", size: "sm" })}
+                      data-action="open-sessions"
+                      data-session-total={counts.data.total}
+                    />
+                  }
+                >
+                  <BotIcon />
+                  Sessions
+                  <span className="text-muted-foreground tabular-nums">{counts.data.total}</span>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  Every agent session of {repository.name}, by task and by checkout
+                </TooltipContent>
+              </Tooltip>
+            )}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Refresh"
+                    data-action="refresh"
+                    disabled={overview.isFetching}
+                    onClick={() => {
+                      void overview.refetch()
+                    }}
+                  />
+                }
+              >
+                <RefreshCwIcon className={cn(overview.isFetching && "animate-spin")} />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Refresh</TooltipContent>
+            </Tooltip>
+          </>
         }
       >
         <RepositoryTitle repository={repository} />
@@ -471,11 +613,17 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
                   repository={repository}
                   baseName={base?.name}
                   now={now}
+                  sessions={taskSessions.get(row.branch.name)}
+                  showSessions={showSessions}
                   onDetails={() => setDetails(row.branch.name)}
+                  onSessions={() => setSessionsOf({ kind: "task", branch: row.branch.name })}
                 />
               ))}
             </ul>
           </ListCard>
+        )}
+        {counts.data !== undefined && (
+          <SessionLeftovers repositoryId={repository.id} counts={counts.data} />
         )}
         {list.otherLocations.length > 0 && (
           <>
@@ -496,6 +644,15 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
                     key={entry.location.path}
                     entry={entry}
                     repository={repository}
+                    now={now}
+                    sessions={groupFor(counts.data, {
+                      kind: "location",
+                      path: entry.location.path,
+                    })}
+                    showSessions={showSessions}
+                    onSessions={() =>
+                      setSessionsOf({ kind: "location", path: entry.location.path })
+                    }
                   />
                 ))}
               </ul>
@@ -509,7 +666,14 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
         repositoryName={repository.name}
         baseName={base?.name}
         now={now}
+        sessions={details === undefined ? undefined : taskSessions.get(details)}
         onClose={() => setDetails(undefined)}
+      />
+      <SessionsDrawer
+        target={sessionsOf}
+        overview={overview.data}
+        now={now}
+        onClose={() => setSessionsOf(undefined)}
       />
     </>
   )

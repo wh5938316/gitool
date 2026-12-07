@@ -1,0 +1,437 @@
+import {
+  BotIcon,
+  CheckIcon,
+  CopyIcon,
+  FolderOpenIcon,
+  FolderXIcon,
+  IdCardIcon,
+  MoveRightIcon,
+  TerminalIcon,
+  TriangleAlertIcon,
+  Undo2Icon,
+} from "lucide-react"
+import type * as React from "react"
+import { useEffect, useRef, useState } from "react"
+
+import { MenuRow } from "@/components/row-menu"
+import { announce, copyAndAnnounce } from "@/components/status-pill"
+import { Badge } from "@/components/ui/badge"
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { copyText } from "@/features/paths/clipboard"
+import { COPIED_FOR_MS, PathLabel } from "@/features/paths/PathLabel"
+import { lastPart } from "@/features/paths/short-path"
+import {
+  SOURCES,
+  exactTime,
+  folderLabel,
+  sessionCount,
+  sessionFlags,
+  sessionName,
+  shortAgo,
+} from "@/features/sessions/model"
+import { openSessionFolder } from "@/features/sessions/open-folder"
+import type { Location } from "@/lib/bindings/Location"
+import type { SessionGroup } from "@/lib/bindings/SessionGroup"
+import type { SessionInfo } from "@/lib/bindings/SessionInfo"
+import type { SessionSource } from "@/lib/bindings/SessionSource"
+import { cn } from "@/lib/utils"
+
+/** A session row: its name and what is under it, 52px high (two lines). */
+export const SESSION_ROW_HEIGHT = 52
+/** A group's head in a long list. */
+export const GROUP_ROW_HEIGHT = 40
+
+/** Which agent: two letters in a badge, the agent's name on hover and to screen readers. */
+export function SourceMark({ source }: { source: SessionSource }) {
+  const { name, mark } = SOURCES[source]
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            aria-label={name}
+            data-source-mark={source}
+            className="inline-flex h-4 w-[22px] shrink-0 items-center justify-center rounded-xs bg-pill font-mono text-[9.5px] font-semibold tracking-[0.02em] text-fg-2"
+          />
+        }
+      >
+        {mark}
+      </TooltipTrigger>
+      <TooltipContent>{name}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** "3 h ago", the exact time (and what it is) on hover. */
+export function TimeAgo({
+  ms,
+  now,
+  what = "Last active",
+  extra,
+  className,
+}: {
+  ms: number | null
+  now: number
+  what?: string
+  extra?: React.ReactNode
+  className?: string
+}) {
+  if (ms === null) return <span className={cn("text-faint", className)}>no time</span>
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            data-time={ms}
+            className={cn("shrink-0 rounded-xs whitespace-nowrap tabular-nums", className)}
+          />
+        }
+      >
+        {shortAgo(ms, now)}
+      </TooltipTrigger>
+      <TooltipContent className="flex-col items-start gap-0.5" data-time-tip>
+        <span>
+          {what} {exactTime(ms)}
+        </span>
+        {extra}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/**
+ * How many sessions worked on a task (or ran in a checkout) and when the last one was active,
+ * small: a bot, the count, the time. Opens the list on click. Nothing at all for none, so a
+ * row without sessions looks as it did before there were any.
+ */
+export function SessionCount({
+  group,
+  now,
+  onOpen,
+  className,
+}: {
+  group: SessionGroup | undefined
+  now: number
+  onOpen: () => void
+  className?: string
+}) {
+  if (group === undefined || group.count === 0) return null
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            data-session-count={group.count}
+            data-session-last={group.lastActiveAt ?? ""}
+            aria-label={`${sessionCount(group.count)}; show them`}
+            onClick={onOpen}
+            className={cn(
+              "mp-press inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-1.5 text-cap whitespace-nowrap text-fg-2 tabular-nums outline-none hover:bg-pill hover:text-fg",
+              className
+            )}
+          />
+        }
+      >
+        <BotIcon className="size-3 shrink-0 text-muted-foreground" />
+        <span className="font-medium">{group.count}</span>
+        {group.lastActiveAt !== null && (
+          <span className="truncate text-muted-foreground">
+            · {shortAgo(group.lastActiveAt, now)}
+          </span>
+        )}
+      </TooltipTrigger>
+      <TooltipContent className="flex-col items-start gap-0.5" data-session-count-tip>
+        <span>
+          {sessionCount(group.count)}
+          {group.lastActiveAt !== null && `, the last active ${shortAgo(group.lastActiveAt, now)}`}
+        </span>
+        {group.lastActiveAt !== null && (
+          <span className="opacity-70">{exactTime(group.lastActiveAt)}</span>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/**
+ * A session's name, copying its resume command on click: the command on hover (it names the
+ * folder whole), "Copied" there after a click, as a path label does.
+ */
+function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
+  const [copy, setCopy] = useState<"copied" | "failed">()
+  const [open, setOpen] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const show = (outcome: "copied" | "failed") => {
+    setCopy(outcome)
+    setOpen(true)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => {
+      setCopy(undefined)
+    }, COPIED_FOR_MS)
+  }
+  const untitled = info.title === null || info.title.trim() === ""
+  return (
+    <>
+      <Tooltip open={open} onOpenChange={setOpen}>
+        <TooltipTrigger
+          closeOnClick={false}
+          data-session-title
+          data-copied={copy ?? ""}
+          className={cn(
+            "block max-w-full min-w-0 cursor-copy truncate rounded-xs text-left font-medium tracking-[-0.005em] decoration-faint decoration-dotted underline-offset-[3px] outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tint",
+            untitled ? "text-fg-2" : "text-fg"
+          )}
+          onClick={() => {
+            copyText(info.resumeCommand).then(
+              () => show("copied"),
+              () => show("failed")
+            )
+          }}
+        >
+          {sessionName(info, now)}
+        </TooltipTrigger>
+        <TooltipContent className="max-w-[min(36rem,calc(100vw-2rem))] flex-col items-start gap-1 py-1.5">
+          {/* The name in full: the row cuts it short in a narrow drawer. */}
+          <span className="font-medium whitespace-normal" data-title-tip>
+            {sessionName(info, now)}
+          </span>
+          <span className="font-mono text-cap font-normal break-all whitespace-normal">
+            {info.resumeCommand}
+          </span>
+          <span className="flex items-center gap-1 text-tiny opacity-70" data-resume-hint>
+            {copy === "copied" ? (
+              <>
+                <CheckIcon className="size-3" /> Copied
+              </>
+            ) : copy === "failed" ? (
+              <>
+                <TriangleAlertIcon className="size-3" /> Could not copy
+              </>
+            ) : (
+              <>
+                <CopyIcon className="size-3" /> Click to copy the resume command
+              </>
+            )}
+          </span>
+        </TooltipContent>
+      </Tooltip>
+      <output className="sr-only">
+        {copy === "copied" ? "Copied" : copy === "failed" ? "Could not copy" : ""}
+      </output>
+    </>
+  )
+}
+
+/** Where a session ran: its folder short (the checkout's name for a checkout), whole on hover. */
+export function SessionFolder({
+  info,
+  locations,
+  className,
+}: {
+  info: SessionInfo
+  locations: ReadonlyArray<Location>
+  className?: string
+}) {
+  if (info.directory === "") return <span className="text-faint">no folder</span>
+  return (
+    <span className={cn("flex min-w-0 items-center gap-1.5", className)}>
+      <PathLabel
+        path={info.directory}
+        label={folderLabel(info.directory, locations)}
+        className={cn(!info.directoryExists && "text-muted-foreground line-through")}
+      />
+      {!info.directoryExists && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Badge variant="warn" data-badge="folder-missing">
+                gone
+              </Badge>
+            }
+          />
+          <TooltipContent>
+            The folder is not there any more; the resume command still names it.
+          </TooltipContent>
+        </Tooltip>
+      )}
+    </span>
+  )
+}
+
+/** What is unusual about a session, as small badges whose why is on hover. */
+function Flags({ info }: { info: SessionInfo }) {
+  return (
+    <>
+      {sessionFlags(info).map((flag) => (
+        <Tooltip key={flag.flag}>
+          <TooltipTrigger
+            render={
+              <Badge
+                variant={flag.flag === "moved" ? "default" : "secondary"}
+                data-session-flag={flag.flag}
+              />
+            }
+          >
+            {flag.label}
+          </TooltipTrigger>
+          <TooltipContent className="max-w-72 whitespace-normal">{flag.why}</TooltipContent>
+        </Tooltip>
+      ))}
+    </>
+  )
+}
+
+/** A session's actions, in its row's menu and its right-click menu alike. */
+export function SessionMenuItems({
+  info,
+  now,
+  onMove,
+  onPutBack,
+}: {
+  info: SessionInfo
+  now: number
+  onMove: () => void
+  onPutBack: () => void
+}) {
+  const name = sessionName(info, now)
+  return (
+    <>
+      <DropdownMenuItem
+        data-action="copy-resume"
+        onClick={() => {
+          void copyAndAnnounce(info.resumeCommand, "the resume command")
+        }}
+      >
+        <TerminalIcon />
+        Copy resume command
+      </DropdownMenuItem>
+      {info.directoryExists ? (
+        <DropdownMenuItem
+          data-action="open-folder"
+          onClick={() => {
+            openSessionFolder(info.key).then(
+              (folder) => announce(`Opened ${lastPart(folder)}`),
+              () => announce(`Could not open the folder of ${name}`, true)
+            )
+          }}
+        >
+          <FolderOpenIcon />
+          Open folder
+        </DropdownMenuItem>
+      ) : (
+        <DropdownMenuItem data-action="open-folder" disabled>
+          <FolderXIcon />
+          Folder is gone
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem
+        data-action="copy-session-id"
+        onClick={() => {
+          void copyAndAnnounce(info.sessionId, "the session id")
+        }}
+      >
+        <IdCardIcon />
+        Copy session id
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem data-action="session-move" onClick={onMove}>
+        <MoveRightIcon />
+        Move to another task…
+      </DropdownMenuItem>
+      {info.binding !== null && (
+        <DropdownMenuItem data-action="session-put-back" onClick={onPutBack}>
+          <Undo2Icon />
+          Put back where it was found
+        </DropdownMenuItem>
+      )}
+    </>
+  )
+}
+
+/**
+ * One session: its source, its name (a click copies the resume command), when it was last
+ * active, where it ran, and its flags; the rest in its menu ("…", or a right-click).
+ * `aside` is a wide row's extra column (where it ran, or the branches it worked on).
+ */
+export function SessionRow({
+  info,
+  lastAt,
+  startedAt,
+  now,
+  locations,
+  aside,
+  style,
+  first,
+  scrollKey,
+  group,
+  onMove,
+  onPutBack,
+}: {
+  info: SessionInfo
+  /** When it was last active here (on this task, in this checkout). */
+  lastAt: number | null
+  startedAt: number | null
+  now: number
+  locations: ReadonlyArray<Location>
+  aside?: React.ReactNode
+  style?: React.CSSProperties
+  first: boolean
+  scrollKey: string
+  /** The group it is listed in (`kind:key`), for the self-tests. */
+  group: string
+  onMove: () => void
+  onPutBack: () => void
+}) {
+  const items = <SessionMenuItems info={info} now={now} onMove={onMove} onPutBack={onPutBack} />
+  return (
+    <MenuRow
+      label={`Actions for ${sessionName(info, now)}`}
+      items={items}
+      render={
+        <div
+          // A card's row (page.tsx's ROW) whose line above is set by its place in the list,
+          // not by being the first child: a long list's rows come and go.
+          className={cn(
+            "group/row relative flex items-center gap-3 border-line-2 py-[7px] pr-3 pl-3.5",
+            !first && "border-t"
+          )}
+          style={{ ...style, height: SESSION_ROW_HEIGHT }}
+          data-session-row={info.sessionId}
+          data-session-key={info.key}
+          data-session-source={info.source}
+          data-scroll-key={scrollKey}
+          data-in-group={group}
+          data-folder-exists={info.directoryExists}
+          data-bound={info.binding?.branch ?? ""}
+        />
+      }
+    >
+      <SourceMark source={info.source} />
+      <div className="flex min-w-0 flex-1 flex-col justify-center">
+        <SessionTitle info={info} now={now} />
+        <div className="mt-px flex min-w-0 items-center gap-1.5 text-cap text-muted-foreground">
+          {aside === undefined ? (
+            <SessionFolder info={info} locations={locations} className="min-w-0" />
+          ) : (
+            <span className="truncate">{SOURCES[info.source].name}</span>
+          )}
+          <Flags info={info} />
+        </div>
+      </div>
+      {aside !== undefined && (
+        <div className="flex w-48 min-w-0 shrink-0 items-center text-xs text-fg-2">{aside}</div>
+      )}
+      <TimeAgo
+        ms={lastAt ?? info.lastActiveAt}
+        now={now}
+        className="w-16 text-right text-cap text-muted-foreground"
+        extra={
+          startedAt !== null && <span className="opacity-70">started {exactTime(startedAt)}</span>
+        }
+      />
+    </MenuRow>
+  )
+}

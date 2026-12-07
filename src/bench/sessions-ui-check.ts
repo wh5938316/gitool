@@ -1,0 +1,969 @@
+import type { QueryClient } from "@tanstack/react-query"
+import type { AnyRouter } from "@tanstack/react-router"
+
+import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
+import { nextFrame } from "@/bench/measure"
+import { hover, key, leave, press, rightClick } from "@/bench/pointer"
+import { pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { replaceClipboard } from "@/features/paths/clipboard"
+import { replaceOpener } from "@/features/sessions/open-folder"
+import { isSessionQuery } from "@/features/sessions/scan-status"
+import { backend } from "@/lib/backend"
+import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
+import type { SessionRoot } from "@/lib/bindings/SessionRoot"
+
+/**
+ * The `sessions-ui` self-test: the session pages on screen, against synthetic agent folders
+ * (bench/make-sessions-sample.mjs --bulk-sessions), with bench/sessions-ui-selftest.mjs
+ * changing the sample from outside when asked (`sessions-ui-cue`). The task list's counts and
+ * leftovers, a task's sessions in the drawer, each row's menu (copy the resume command, open
+ * the folder, copy the id, move by hand and put back), the repository's sessions by task and
+ * by checkout, the counts following a scan, a renamed branch and a removed worktree without a
+ * reload, Settings' folders and Scan now, and a repository with thousands of sessions: how
+ * long its list takes and how much of it is in the page. Never writes the real clipboard and
+ * never opens a folder; never scans unless the sample's folders are the ones in use.
+ */
+export type SessionsUiArgs = {
+  /** The sample's root (canonical), under the system's temporary folder. */
+  root: string
+  /** The synthetic home folder the app runs with: where the defaults point. */
+  home: string
+  repos: { app: string; lib: string; other: string }
+  worktrees: { inside: string; doomed: string; outside: string }
+  roots: Array<SessionRoot>
+  ids: Record<string, string>
+  first: {
+    tasks: Record<string, Array<string>>
+    goneBranches: Record<string, Array<string>>
+    withoutTask: Array<string>
+    locations: Record<string, Array<string>>
+  }
+  details: Record<string, { title?: string | null; resumeCommand?: string }>
+  /** A branch of app with no session, made by the runner. */
+  quietBranch: string
+  /** An empty folder to add as a scanned folder and take away again. */
+  extraRoot: string
+  bulk: {
+    repo: string
+    sessions: number
+    biggestTask: string
+    tasks: Record<string, number>
+    withoutTask: number
+    goneBranches: Record<string, number>
+  }
+}
+
+type Checks = Record<string, boolean>
+type Report = Record<string, unknown>
+
+const PHASE_MS = 420_000
+const WAIT_MS = 15_000
+/** A change from outside: the watcher's quiet time, the overview, then the counts. */
+const OUTSIDE_MS = 20_000
+const SCAN_MS = 120_000
+/** How long nothing may be asked again while nothing changes. */
+const IDLE_MS = 5000
+
+let step = "starting"
+function log(next: string) {
+  step = next
+  void backend.selftestLog(`sessions-ui +${(performance.now() / 1000).toFixed(1)}s: ${next}`)
+}
+
+/** Asks bench/sessions-ui-selftest.mjs to change the sample, and gives it a moment. */
+async function cue(name: string) {
+  await backend.selftestLog(`sessions-ui-cue ${name}`)
+  await sleep(1500)
+}
+
+const one = (selector: string) => document.querySelector<HTMLElement>(selector)
+const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)]
+const attr = (value: string) => CSS.escape(value)
+
+async function waitFor(what: string, condition: () => Promise<boolean> | boolean, ms = WAIT_MS) {
+  if (!(await pollUntil(condition, ms)))
+    throw new Error(`timed out after ${seconds(ms)} waiting for ${what}`)
+}
+
+async function element(what: string, selector: string): Promise<HTMLElement> {
+  await waitFor(what, () => one(selector) !== null)
+  const found = one(selector)
+  if (found === null) throw new Error(`${what} went away`)
+  return found
+}
+
+async function frames(count = 3) {
+  await mustBeDrawn()
+  for (let frame = 0; frame < count; frame += 1)
+    await within("an animation frame", nextFrame(), 5000)
+}
+
+/** What did not match, to say why a check failed. Synthetic labels and paths only. */
+const mismatches: Array<string> = []
+
+function same(name: string, actual: unknown, expected: unknown): boolean {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected)
+  if (!ok)
+    mismatches.push(`${name}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`)
+  return ok
+}
+
+const byText = (a: string, b: string) => a.localeCompare(b)
+const sorted = (labels: ReadonlyArray<string>) => labels.toSorted(byText)
+
+/** Closes whatever popup is open, by Escape, and waits for it to go. */
+async function closePopups() {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const open = one(
+      "[role=menu], [data-slot=tooltip-content], [data-slot=hover-card-content], [role=dialog], [data-drawer]"
+    )
+    if (open === null) return
+    key("Escape", open)
+    await sleep(200)
+  }
+  await waitFor(
+    "the popups to close",
+    () => one("[role=menu], [role=dialog], [data-drawer]") === null,
+    5000
+  )
+}
+
+/** Closes the menu open now (only it: a drawer under it stays). */
+async function closeMenu() {
+  const menu = one("[role=menu][data-open]")
+  if (menu === null) return
+  key("Escape", menu)
+  await waitFor("the menu to close", () => one("[role=menu][data-open]") === null, 5000)
+}
+
+/** The actions of the menu open now, in order. */
+const menuActions = () =>
+  all("[role=menu][data-open] [data-action]").map((item) => item.dataset["action"] ?? "")
+
+/** Opens a row's "…" menu and picks `action` from it. */
+async function pick(row: HTMLElement, action: string) {
+  const button = row.querySelector<HTMLElement>("[data-row-menu]")
+  if (button === null) throw new Error("the row has no menu button")
+  press(button)
+  const item = await element(
+    `the menu item ${action}`,
+    `[role=menu][data-open] [data-action="${action}"]`
+  )
+  press(item)
+}
+
+/** Scrolls `scroller` to `top` as a reader's wheel would, as far as the page can tell. */
+function wheelTo(scroller: HTMLElement, top: number) {
+  scroller.dispatchEvent(
+    new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: top - scroller.scrollTop })
+  )
+  scroller.scrollTop = top
+}
+
+const repoIdOf = async (path: string) => {
+  const found = (await backend.repoList()).find((repository) => repository.path === path)
+  if (found === undefined) throw new Error(`${path} is not registered`)
+  return found.id
+}
+
+/** The sample's folders are the ones in use: the only condition under which anything scans. */
+async function sampleRootsInUse(args: SessionsUiArgs): Promise<boolean> {
+  const roots = await backend.sessionRoots()
+  return (
+    roots.custom &&
+    roots.roots.length > 0 &&
+    roots.roots.every((root) => root.path.startsWith(`${args.root}/`))
+  )
+}
+
+async function scanned(args: SessionsUiArgs, start: () => Promise<unknown>) {
+  if (!(await sampleRootsInUse(args)))
+    throw new Error("the sample's folders are not in use; not scanning")
+  const before = (await backend.sessionScanStatus()).completed
+  await start()
+  await waitFor(
+    "the scan to finish",
+    async () => {
+      const status = await backend.sessionScanStatus()
+      return status.completed > before && !status.running && !status.pending
+    },
+    SCAN_MS
+  )
+}
+
+const taskRow = (branch: string) => one(`[data-task-row="${attr(branch)}"]`)
+const countOf = (branch: string) =>
+  taskRow(branch)?.querySelector<HTMLElement>("[data-session-count]")?.dataset["sessionCount"]
+
+/** Session rows in view now, as `label` per group, from a drawer or a page. */
+function rowsInView(byId: Map<string, string>, scope = document.body) {
+  return [...scope.querySelectorAll<HTMLElement>("[data-session-row]")].map((row) => ({
+    label: byId.get(row.dataset["sessionRow"] ?? "") ?? row.dataset["sessionRow"] ?? "?",
+    group: row.dataset["inGroup"] ?? "",
+    row,
+  }))
+}
+
+/**
+ * Every session row of the page's list, by group: the list is scrolled through from its top
+ * to its end (only the rows near the window are in the page).
+ */
+async function collectPage(byId: Map<string, string>) {
+  const view = one("[data-page-view]")
+  if (view === null) throw new Error("no page view")
+  const groups = new Map<string, Set<string>>()
+  wheelTo(view, 0)
+  await frames(2)
+  for (let guard = 0; guard < 400; guard += 1) {
+    for (const { label, group } of rowsInView(byId)) {
+      const set = groups.get(group) ?? new Set<string>()
+      set.add(label)
+      groups.set(group, set)
+    }
+    if (view.scrollTop + view.clientHeight >= view.scrollHeight - 1) break
+    wheelTo(view, view.scrollTop + Math.floor(view.clientHeight / 2))
+    await frames(2)
+  }
+  wheelTo(view, 0)
+  await frames(2)
+  return Object.fromEntries(
+    [...groups]
+      .map(([group, labels]) => [group, sorted([...labels])] as const)
+      .toSorted((a, b) => a[0].localeCompare(b[0]))
+  )
+}
+
+const expectGroups = (kind: string, record: Record<string, Array<string>>) =>
+  Object.fromEntries(
+    Object.entries(record)
+      .map(([group, labels]) => [`${kind}:${group}`, sorted(labels)] as const)
+      .toSorted((a, b) => a[0].localeCompare(b[0]))
+  )
+
+/** The list a query holds for one repository, if it was asked for. */
+function cachedList(queryClient: QueryClient, repositoryId: number) {
+  const queries = queryClient.getQueryCache().findAll({
+    predicate: (query) =>
+      isSessionQuery(query.queryKey) &&
+      query.queryKey[1] === repositoryId &&
+      query.queryKey[3] === "list",
+  })
+  return queries.map((query) => queryClient.getQueryData<RepositorySessions>(query.queryKey))
+}
+
+async function appChecks(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  args: SessionsUiArgs,
+  checks: Checks,
+  report: Report
+) {
+  const byId = new Map(Object.entries(args.ids).map(([label, id]) => [id, label] as const))
+  const app = await repoIdOf(args.repos.app)
+
+  log("app: the task list")
+  await within(
+    "the navigation to app's tasks",
+    router.navigate({ to: "/repos/$repoId", params: { repoId: String(app) } }),
+    WAIT_MS
+  )
+  await waitFor("the session counts", () => countOf("feat/login") !== undefined)
+  await frames()
+  const counts = Object.fromEntries(
+    Object.keys(args.first.tasks).map((branch) => [branch, Number(countOf(branch) ?? 0)] as const)
+  )
+  checks["taskList: each task says how many sessions worked on it"] = same(
+    "counts",
+    counts,
+    Object.fromEntries(
+      Object.entries(args.first.tasks).map(([branch, labels]) => [branch, labels.length] as const)
+    )
+  )
+  checks["taskList: a task with no sessions shows nothing for them"] =
+    taskRow(args.quietBranch) !== null && countOf(args.quietBranch) === undefined
+  const total = new Set([
+    ...Object.values(args.first.tasks).flat(),
+    ...Object.values(args.first.goneBranches).flat(),
+    ...args.first.withoutTask,
+  ]).size
+  checks["taskList: the top bar leads to all of them, with their number"] = same(
+    "open-sessions",
+    one('[data-action="open-sessions"]')?.dataset["sessionTotal"],
+    String(total)
+  )
+  checks["taskList: sessions with no task and gone branches are one line under the list"] = same(
+    "leftovers",
+    one("[data-session-leftovers]")?.dataset["sessionLeftovers"],
+    `${args.first.withoutTask.length},${Object.keys(args.first.goneBranches).length}`
+  )
+  checks["taskList: the full list is not asked for"] = cachedList(queryClient, app).every(
+    (data) => data === undefined
+  )
+
+  log("app: a count's tooltip")
+  const count = await element(
+    "feat/login's count",
+    `[data-task-row="feat/login"] [data-session-count]`
+  )
+  hover(count)
+  const tip = await element("the count's tooltip", "[data-session-count-tip]")
+  report["countTip"] = tip.textContent
+  checks["taskList: a count's tooltip says how many and the exact time"] =
+    /^3 sessions, the last active (.* ago|just now)/.test(tip.textContent) &&
+    /\b20\d\d\b/.test(tip.textContent)
+  leave(count)
+  await closePopups()
+
+  log("app: feat/login's sessions in the drawer")
+  press(count)
+  await element("the sessions drawer", '[data-drawer="sessions"] [data-session-list]')
+  await frames()
+  const drawer = () => one('[data-drawer="sessions"]') ?? document.body
+  checks["drawer: one row per session of the task"] = same(
+    "drawer rows",
+    sorted(rowsInView(byId, drawer()).map((row) => row.label)),
+    sorted(args.first.tasks["feat/login"] ?? [])
+  )
+  checks["drawer: the full list is asked for once it is opened"] = cachedList(
+    queryClient,
+    app
+  ).some((data) => data !== undefined)
+  const rowOf = (label: string) =>
+    rowsInView(byId, drawer()).find((row) => row.label === label)?.row ?? null
+  const titleOf = (label: string) =>
+    rowOf(label)?.querySelector("[data-session-title]")?.textContent ?? ""
+  report["titles"] = { S1: titleOf("S1"), C1: titleOf("C1"), S9: titleOf("S9") }
+  checks["drawer: a session is named by its title, or by its source, folder and time"] =
+    titleOf("S1") === args.details["S1"]?.title &&
+    titleOf("C1") === args.details["C1"]?.title &&
+    /^Claude Code in app, [A-Z][a-z]{2} \d+(, \d{4})?, \d\d:\d\d$/.test(titleOf("S9"))
+  checks["drawer: each row is marked with its source"] = same(
+    "marks",
+    ["S1", "S9", "C1"].map(
+      (label) =>
+        rowOf(label)?.querySelector<HTMLElement>("[data-source-mark]")?.dataset["sourceMark"]
+    ),
+    ["claudeDesktop", "claudeCode", "codex"]
+  )
+  const s9 = rowOf("S9")
+  if (s9 === null) throw new Error("S9 is not in feat/login's drawer")
+  const time = s9.querySelector<HTMLElement>("[data-time]")
+  checks["drawer: when it was last active reads as '… ago'"] = /ago$|^just now$/.test(
+    time?.textContent ?? ""
+  )
+  if (time !== null) {
+    hover(time)
+    const timeTip = await element("the time's tooltip", "[data-time-tip]")
+    checks["drawer: the exact time is on hover"] = /Last active .*\b20\d\d\b/.test(
+      timeTip.textContent
+    )
+    leave(time)
+    await sleep(300)
+  }
+  const folder = s9.querySelector<HTMLElement>("[data-path-label]")
+  checks["drawer: where it ran is shown short, whole on hover"] =
+    folder?.textContent === "main checkout" && folder.dataset["pathLabel"] === args.repos.app
+
+  log("app: a row's menu, and the same on a right-click")
+  press(s9.querySelector<HTMLElement>("[data-row-menu]") ?? s9)
+  await element("S9's menu", "[role=menu][data-open]")
+  const fromButton = menuActions()
+  await closeMenu()
+  rightClick(await waitForRow(byId, "S9", drawer))
+  await element("S9's right-click menu", "[role=menu][data-open]")
+  const fromRightClick = menuActions()
+  await closeMenu()
+  report["menu"] = fromButton
+  checks["menu: copy resume command, open folder, copy id, move; the same on a right-click"] =
+    same("menu", fromButton, ["copy-resume", "open-folder", "copy-session-id", "session-move"]) &&
+    same("right-click menu", fromRightClick, fromButton)
+
+  const copied: Array<string> = []
+  replaceClipboard(async (text) => {
+    copied.push(text)
+  })
+  const asked: Array<number> = []
+  const opened: Array<string> = []
+  replaceOpener(async (session) => {
+    asked.push(session)
+    // The backend looks the folder up and opens nothing in a self-test.
+    const found = await backend.sessionOpenFolder(session)
+    opened.push(found)
+    return found
+  })
+  try {
+    log("app: copying and opening from the menu")
+    await pick(await waitForRow(byId, "S9", drawer), "copy-resume")
+    await waitFor("the copy", () => copied.length === 1)
+    const pill = await element("the status pill", "[data-status-pill]")
+    checks["menu: copy resume command copies it, and says so"] =
+      same("resume", copied[0], args.details["S9"]?.resumeCommand) &&
+      /Copied the resume command/.test(pill.textContent)
+    await pick(await waitForRow(byId, "S9", drawer), "copy-session-id")
+    await waitFor("the copy", () => copied.length === 2)
+    checks["menu: copy session id copies the id"] = same("id", copied[1], args.ids["S9"])
+    const title = (await waitForRow(byId, "S9", drawer)).querySelector<HTMLElement>(
+      "[data-session-title]"
+    )
+    title?.click()
+    await waitFor("the title's copy", () => copied.length === 3)
+    const feedback = await pollUntil(() => title?.dataset["copied"] === "copied", 3000)
+    checks["row: clicking the name copies the resume command, with feedback"] =
+      same("title copy", copied[2], args.details["S9"]?.resumeCommand) && feedback
+    await sleep(300)
+    await pick(await waitForRow(byId, "S9", drawer), "open-folder")
+    await waitFor("the folder to be asked for", () => opened.length === 1)
+    const s9Key = Number((await waitForRow(byId, "S9", drawer)).dataset["sessionKey"])
+    checks["menu: open folder asks for the session (by key) and gets its folder"] =
+      same("asked", asked, [s9Key]) && same("opened", opened, [args.repos.app])
+    await waitFor("the status pill", () =>
+      /Opened app/.test(one("[data-status-pill]")?.textContent ?? "")
+    )
+    checks["backend: an unknown session is refused"] = await backend.sessionOpenFolder(-1).then(
+      () => false,
+      () => true
+    )
+  } finally {
+    replaceClipboard(undefined)
+    replaceOpener(undefined)
+  }
+  await closePopups()
+
+  log("app: moving S9 to feat/old by hand")
+  await within(
+    "the navigation to app's tasks",
+    router.navigate({ to: "/repos/$repoId", params: { repoId: String(app) } }),
+    WAIT_MS
+  )
+  press(await element("feat/login's count", `[data-task-row="feat/login"] [data-session-count]`))
+  await pick(await waitForRow(byId, "S9", drawer), "session-move")
+  const filter = await element("the move dialog's filter", "[data-move-filter]")
+  filter.focus()
+  document.execCommand("insertText", false, "old")
+  await waitFor("the branches narrowed down", () => one('[data-move-to="feat/login"]') === null)
+  checks["move: typing narrows the branches"] = one('[data-move-to="feat/old"]') !== null
+  press(await element("feat/old", '[data-move-to="feat/old"]'))
+  await waitFor("the dialog to close", () => one('[data-dialog="move-session"]') === null)
+  await waitFor(
+    "S9 to leave feat/login's drawer",
+    () => one('[data-drawer="sessions"]') !== null && rowOf("S9") === null && rowOf("S1") !== null
+  )
+  await closePopups()
+  await waitFor(
+    "the counts to follow",
+    () => countOf("feat/login") === "2" && countOf("feat/old") === "2"
+  )
+  checks["move: the session leaves its task and the counts follow"] = true
+  press(await element("feat/old's count", `[data-task-row="feat/old"] [data-session-count]`))
+  const moved = await waitForRow(byId, "S9", drawer)
+  checks["move: it shows under its new task, marked as moved"] =
+    moved.dataset["bound"] === "feat/old" &&
+    moved.querySelector('[data-session-flag="moved"]') !== null
+  await pick(moved, "session-put-back")
+  await waitFor("S9 to leave feat/old", () => rowOf("S9") === null && rowOf("S12") !== null)
+  await closePopups()
+  await waitFor(
+    "the counts back",
+    () => countOf("feat/login") === "3" && countOf("feat/old") === "1"
+  )
+  checks["move: put back, it is where it was found again"] = true
+
+  log("app: every session of the repository")
+  press(await element("the top bar's Sessions", '[data-action="open-sessions"]'))
+  await element("the sessions page", '[data-page="sessions"][data-state="ready"]')
+  const heads = all('[data-session-group][data-group-kind="task"]')
+  checks["page: a task's head leads to the task's page"] =
+    heads.length > 0 &&
+    heads.every((head) => {
+      const href = head.querySelector("a")?.getAttribute("href") ?? ""
+      const [path = "", query = ""] = href.split("?")
+      return (
+        path.endsWith(`/repos/${app}/task`) &&
+        new URLSearchParams(query).get("branch") === head.dataset["sessionGroup"]
+      )
+    })
+  const byTask = await collectPage(byId)
+  checks["page: by task, every task's sessions"] = same(
+    "by task",
+    byTask,
+    expectGroups("task", args.first.tasks)
+  )
+  press(await element("No task", '[data-session-view] [data-value="none"]'))
+  await element("the no-task view", '[data-page="sessions"][data-view="none"][data-state="ready"]')
+  checks["page: the sessions with no task"] = same(
+    "no task",
+    await collectPage(byId),
+    expectGroups("none", { "": args.first.withoutTask })
+  )
+  press(await element("Gone branches", '[data-session-view] [data-value="gone"]'))
+  await element("the gone view", '[data-page="sessions"][data-view="gone"][data-state="ready"]')
+  checks["page: the branches that are gone, with their sessions"] = same(
+    "gone",
+    await collectPage(byId),
+    expectGroups("gone", args.first.goneBranches)
+  )
+  press(await element("By checkout", '[data-session-view] [data-value="locations"]'))
+  await element(
+    "the checkout view",
+    '[data-page="sessions"][data-view="locations"][data-state="ready"]'
+  )
+  checks["page: by checkout, every checkout's sessions"] = same(
+    "by checkout",
+    await collectPage(byId),
+    expectGroups("location", args.first.locations)
+  )
+
+  log("app: binding a session with no task from the page, with Enter")
+  press(await element("No task", '[data-session-view] [data-value="none"]'))
+  await element("the no-task view", '[data-page="sessions"][data-view="none"][data-state="ready"]')
+  const s4 = await waitForRow(byId, "S4", undefined, "none:")
+  await pick(s4, "session-move")
+  const typed = await element("the move dialog's filter", "[data-move-filter]")
+  typed.focus()
+  document.execCommand("insertText", false, "main")
+  await waitFor("main alone", () => all("[data-move-to]").length === 1)
+  key("Enter", typed)
+  await waitFor("the dialog to close", () => one('[data-dialog="move-session"]') === null)
+  await element(
+    "an empty no-task view",
+    '[data-page="sessions"][data-view="none"][data-state="empty"]'
+  )
+  press(await element("By task", '[data-session-view] [data-value="tasks"]'))
+  await element("the task view", '[data-page="sessions"][data-view="tasks"][data-state="ready"]')
+  const withS4 = await collectPage(byId)
+  checks["page: a session with no task can be moved to one from here"] =
+    withS4["task:main"]?.includes("S4") === true
+  const view = one("[data-page-view]")
+  // S4 is under main now; put it back from there.
+  let s4Row: HTMLElement | null = null
+  if (view !== null)
+    for (let guard = 0; guard < 40 && s4Row === null; guard += 1) {
+      s4Row =
+        rowsInView(byId).find((row) => row.label === "S4" && row.group === "task:main")?.row ?? null
+      if (s4Row === null) {
+        wheelTo(view, view.scrollTop + Math.floor(view.clientHeight / 2))
+        await frames(2)
+      }
+    }
+  if (s4Row === null) throw new Error("S4 is not under main")
+  await pick(s4Row, "session-put-back")
+  await waitFor(
+    "S4 to leave main",
+    () => !rowsInView(byId).some((row) => row.label === "S4" && row.group === "task:main")
+  )
+  press(await element("No task", '[data-session-view] [data-value="none"]'))
+  await element("the no-task view", '[data-page="sessions"][data-view="none"][data-state="ready"]')
+  await waitForRow(byId, "S4", undefined, "none:")
+  checks["page: put back, it has no task again"] = true
+}
+
+/** A session's row in view (in `scope`, the drawer or the page), once it is there. */
+async function waitForRow(
+  byId: Map<string, string>,
+  label: string,
+  scope: () => HTMLElement = () => document.body,
+  group?: string
+): Promise<HTMLElement> {
+  let found: HTMLElement | undefined
+  await waitFor(`${label}'s row`, () => {
+    found = rowsInView(byId, scope()).find(
+      (row) => row.label === label && (group === undefined || row.group === group)
+    )?.row
+    return found !== undefined
+  })
+  if (found === undefined) throw new Error(`${label}'s row went away`)
+  return found
+}
+
+async function liveChecks(router: AnyRouter, args: SessionsUiArgs, checks: Checks, report: Report) {
+  const byId = new Map(Object.entries(args.ids).map(([label, id]) => [id, label] as const))
+  const app = await repoIdOf(args.repos.app)
+  await within(
+    "the navigation to app's tasks",
+    router.navigate({ to: "/repos/$repoId", params: { repoId: String(app) } }),
+    WAIT_MS
+  )
+  await waitFor("the session counts", () => countOf("feat/login") === "3")
+  const timings: Record<string, number> = {}
+  report["live"] = timings
+
+  log("live: a new session, a scan, no reload")
+  await cue("add-session")
+  let from = performance.now()
+  await scanned(args, () => backend.sessionScan())
+  await waitFor(
+    "feat/login's count to follow the scan",
+    () => countOf("feat/login") === "4",
+    OUTSIDE_MS
+  )
+  timings["scanToCountMs"] = Math.round(performance.now() - from)
+  checks["live: a finished scan shows on the task list by itself"] = true
+
+  log("live: a branch renamed from outside")
+  from = performance.now()
+  await cue("rename-branch")
+  await waitFor(
+    "the renamed branch and its session among the gone ones",
+    () =>
+      taskRow("feat/old-renamed") !== null &&
+      taskRow("feat/old") === null &&
+      one("[data-session-leftovers]")?.dataset["sessionLeftovers"] ===
+        `${args.first.withoutTask.length},${Object.keys(args.first.goneBranches).length + 1}`,
+    OUTSIDE_MS
+  )
+  timings["renameToCountsMs"] = Math.round(performance.now() - from)
+  checks["live: a renamed branch moves its sessions to the gone ones by itself"] =
+    countOf("feat/old-renamed") === undefined
+
+  log("live: a worktree removed from outside")
+  from = performance.now()
+  await cue("remove-worktree")
+  await waitFor(
+    "feat/doomed-wt to be checked out nowhere",
+    () => taskRow("feat/doomed-wt")?.dataset["locationPath"] === "",
+    OUTSIDE_MS
+  )
+  timings["worktreeToListMs"] = Math.round(performance.now() - from)
+  press(
+    await element("feat/doomed-wt's count", `[data-task-row="feat/doomed-wt"] [data-session-count]`)
+  )
+  const drawer = () => one('[data-drawer="sessions"]') ?? document.body
+  const s8 = await waitForRow(byId, "S8", drawer)
+  await waitFor(
+    "S8's folder to be gone",
+    () =>
+      rowsInView(byId, drawer()).find((r) => r.label === "S8")?.row.dataset["folderExists"] ===
+      "false"
+  )
+  const s8Now = await waitForRow(byId, "S8", drawer)
+  checks["live: a session whose folder is gone says so"] =
+    s8Now.querySelector('[data-badge="folder-missing"]') !== null
+  press(s8Now.querySelector<HTMLElement>("[data-row-menu]") ?? s8)
+  const openItem = await element(
+    "Open folder",
+    '[role=menu][data-open] [data-action="open-folder"]'
+  )
+  checks["live: its folder cannot be opened, its resume command can still be copied"] =
+    openItem.hasAttribute("data-disabled") &&
+    one('[role=menu][data-open] [data-action="copy-resume"]') !== null &&
+    (await backend.sessionOpenFolder(Number(s8Now.dataset["sessionKey"])).then(
+      () => false,
+      () => true
+    ))
+  await closePopups()
+}
+
+async function settingsChecks(router: AnyRouter, args: SessionsUiArgs, checks: Checks) {
+  log("settings: the folders scanned")
+  await within("the navigation to /settings", router.navigate({ to: "/settings" }), WAIT_MS)
+  await element("the session settings", "[data-session-settings] [data-session-root]")
+  await frames()
+  checks["settings: the folders scanned, each found"] =
+    same(
+      "roots",
+      rootRows().map((row) => [
+        row.dataset["rootSource"],
+        row.dataset["sessionRoot"],
+        row.dataset["rootExists"],
+      ]),
+      args.roots.map((root) => [root.source, root.path, "true"])
+    ) && one('[data-session-roots="custom"]') !== null
+  const text = one("[data-session-settings]")?.innerText ?? ""
+  checks["settings: a folder is shown by its last part only"] =
+    args.roots.every((root) => !text.includes(root.path)) &&
+    same(
+      "root labels",
+      rootRows().map((row) => row.querySelector("[data-path-label]")?.textContent),
+      args.roots.map((root) => root.path.split("/").at(-1))
+    )
+  const scanRow = await element("the scan's row", "[data-scan-state]")
+  const completed = Number(scanRow.dataset["scanCompleted"] ?? "0")
+  checks["settings: the last scan's counts"] =
+    scanRow.dataset["scanState"] === "idle" &&
+    completed >= 2 &&
+    /sessions? in the index/.test(one("[data-scan-says]")?.textContent ?? "")
+  press(await element("the scan's fold", "[data-scan-fold] [data-fold-toggle]"))
+  await waitFor("the per-source lines", () => all("[data-scan-source]").length === 3)
+  checks["settings: what the last scan read, per source"] = true
+
+  log("settings: Scan now")
+  if (!(await sampleRootsInUse(args)))
+    throw new Error("the sample's folders are not in use; not scanning")
+  press(await element("Scan now", '[data-action="scan-now"]'))
+  await waitFor(
+    "the scan to finish",
+    () =>
+      Number(one("[data-scan-state]")?.dataset["scanCompleted"] ?? "0") > completed &&
+      one("[data-scan-state]")?.dataset["scanState"] === "idle",
+    SCAN_MS
+  )
+  checks["settings: Scan now scans, and the row follows"] = true
+
+  log("settings: adding a folder and taking it away")
+  press(await element("Add a folder", "[data-root-add] [data-fold-toggle]"))
+  press(await element("Codex", '[data-root-source-choice] [data-value="codex"]'))
+  const input = await element("the folder field", "[data-root-input]")
+  if (!(input instanceof HTMLInputElement)) throw new Error("the folder field is not an input")
+  input.focus()
+  document.execCommand("insertText", false, "relative/folder")
+  await sleep(150)
+  input.form?.requestSubmit()
+  await element("the refusal", "[data-root-error]")
+  checks["settings: a relative folder is refused"] = rootRows().length === args.roots.length
+  input.select()
+  document.execCommand("insertText", false, args.extraRoot)
+  await sleep(150)
+  input.form?.requestSubmit()
+  await waitFor("the added folder", () => rootRows().length === args.roots.length + 1)
+  const added = one(`[data-session-root="${attr(args.extraRoot)}"]`)
+  checks["settings: a folder added by hand, with its source"] =
+    added?.dataset["rootSource"] === "codex"
+  if (added === null) throw new Error("the added folder is not listed")
+  await pick(added, "root-remove")
+  await waitFor("the folder taken away", () => rootRows().length === args.roots.length)
+  checks["settings: a folder taken away"] =
+    one(`[data-session-root="${attr(args.extraRoot)}"]`) === null
+
+  log("settings: back to the defaults (and at once the sample's again; nothing scans between)")
+  press(await element("Use the defaults", '[data-action="roots-defaults"]'))
+  await element("the defaults", '[data-session-roots="defaults"]')
+  const defaults = await backend.sessionRoots()
+  await backend.sessionRootsSet(args.roots)
+  checks["settings: back to the defaults"] =
+    !defaults.custom &&
+    defaults.roots.length > 0 &&
+    defaults.roots.every((root) => root.path.startsWith(`${args.home}/`))
+  checks["settings: the sample's folders are in use again"] = await sampleRootsInUse(args)
+}
+
+const rootRows = () => all("[data-session-root]")
+
+/** How much of the page there is: elements in it, and session rows among them. */
+function domNow() {
+  const view = one("[data-page-view]")
+  return {
+    sessionRows: all("[data-session-row]").length,
+    groupRows: all("[data-session-group]").length,
+    elementsInView: view === null ? 0 : view.querySelectorAll("*").length,
+    elementsInPage: document.querySelectorAll("*").length,
+    scrollTop: view === null ? 0 : Math.round(view.scrollTop),
+    scrollHeight: view === null ? 0 : view.scrollHeight,
+  }
+}
+
+async function bulkChecks(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  args: SessionsUiArgs,
+  checks: Checks,
+  report: Report
+) {
+  const big = await repoIdOf(args.bulk.repo)
+  const numbers: Record<string, unknown> = { sessions: args.bulk.sessions }
+  report["bulk"] = numbers
+
+  log(`bulk: the task list of a repository with ${args.bulk.sessions} sessions`)
+  let from = performance.now()
+  await within(
+    "the navigation to the big repository",
+    router.navigate({ to: "/repos/$repoId", params: { repoId: String(big) } }),
+    WAIT_MS
+  )
+  await waitFor("its session counts", () => countOf(args.bulk.biggestTask) !== undefined, 60_000)
+  numbers["taskListCountsMs"] = Math.round(performance.now() - from)
+  checks["bulk: the task list's counts"] =
+    same(
+      "biggest",
+      Number(countOf(args.bulk.biggestTask)),
+      args.bulk.tasks[args.bulk.biggestTask]
+    ) &&
+    same(
+      "big total",
+      one('[data-action="open-sessions"]')?.dataset["sessionTotal"],
+      String(args.bulk.sessions)
+    ) &&
+    cachedList(queryClient, big).every((data) => data === undefined)
+
+  log("bulk: the biggest task's drawer")
+  from = performance.now()
+  press(
+    await element(
+      "the biggest task's count",
+      `[data-task-row="${attr(args.bulk.biggestTask)}"] [data-session-count]`
+    )
+  )
+  await element("its rows", '[data-drawer="sessions"] [data-session-row]')
+  numbers["drawerFirstRowsMs"] = Math.round(performance.now() - from)
+  await frames()
+  const body = one('[data-drawer="sessions"] [data-list-scroller]')
+  if (body === null) throw new Error("the drawer has no list")
+  const drawerTop = all('[data-drawer="sessions"] [data-session-row]').length
+  wheelTo(body, body.scrollHeight)
+  await frames(3)
+  const drawerEnd = all('[data-drawer="sessions"] [data-session-row]').length
+  const listTotal = Number(
+    one('[data-drawer="sessions"] [data-session-list]')?.dataset["sessionTotal"] ?? "0"
+  )
+  numbers["drawer"] = {
+    rowsInList: listTotal,
+    rowsInPageAtTop: drawerTop,
+    rowsInPageAtEnd: drawerEnd,
+    elementsInDrawer: one('[data-drawer="sessions"]')?.querySelectorAll("*").length,
+  }
+  checks["bulk: the drawer of a task with hundreds of sessions keeps few rows in the page"] =
+    listTotal === args.bulk.tasks[args.bulk.biggestTask] && drawerTop <= 40 && drawerEnd <= 40
+  await closePopups()
+
+  log("bulk: every session of it, by task (asked for afresh)")
+  // The drawer asked for the list already: drop it, so the page's time includes asking.
+  queryClient.removeQueries({
+    predicate: (query) =>
+      isSessionQuery(query.queryKey) && query.queryKey[1] === big && query.queryKey[3] === "list",
+  })
+  from = performance.now()
+  await within(
+    "the navigation to its sessions",
+    router.navigate({
+      to: "/repos/$repoId/sessions",
+      params: { repoId: String(big) },
+      search: { view: "tasks" },
+    }),
+    WAIT_MS
+  )
+  await element("its first rows", '[data-page="sessions"][data-state="ready"] [data-session-row]')
+  numbers["pageFirstRowsMs"] = Math.round(performance.now() - from)
+  await frames()
+  const data = cachedList(queryClient, big).find((entry) => entry !== undefined)
+  numbers["list"] =
+    data === undefined
+      ? null
+      : {
+          total: data.total,
+          queryMs: Math.round(data.queryMs * 10) / 10,
+          gitMs: Math.round(data.gitMs * 10) / 10,
+          jsonBytes: JSON.stringify(data).length,
+        }
+  const view = one("[data-page-view]")
+  if (view === null) throw new Error("no page view")
+  const listRows = Number(one("[data-session-list]")?.dataset["sessionTotal"] ?? "0")
+  const top = domNow()
+  wheelTo(view, Math.round(view.scrollHeight / 2))
+  await frames(3)
+  const middle = domNow()
+  wheelTo(view, view.scrollHeight)
+  await frames(3)
+  const end = domNow()
+  const list = one("[data-session-list]")
+  const drawnTo = Math.max(
+    ...all("[data-session-list] > *").map((row) => row.offsetTop + row.offsetHeight)
+  )
+  const lastGroupShown = list !== null && drawnTo >= list.offsetHeight - 1
+  numbers["dom"] = { rowsInList: listRows, top, middle, end }
+  checks["bulk: the page keeps few rows in the page wherever it is scrolled"] =
+    data?.total === args.bulk.sessions &&
+    [top, middle, end].every((at) => at.sessionRows + at.groupRows <= 50) &&
+    lastGroupShown &&
+    end.scrollTop > middle.scrollTop
+
+  log("bulk: to a task and back, the list where it was")
+  wheelTo(view, Math.round(view.scrollHeight / 3))
+  await frames(4)
+  // Measured after a reader's scroll has settled: where the keeper has the reader now.
+  await sleep(400)
+  const anchor = all("[data-session-row]").find(
+    (row) => row.getBoundingClientRect().top >= view.getBoundingClientRect().top + 20
+  )
+  if (anchor === undefined) throw new Error("no row in view")
+  const anchorKey = anchor.dataset["scrollKey"] ?? ""
+  const anchorTop = anchor.getBoundingClientRect().top
+  // To a task's page (a group's head links there; which heads are in view depends on where
+  // the list is), then back the way a person would come.
+  await within(
+    "the navigation to a task",
+    router.navigate({
+      to: "/repos/$repoId/task",
+      params: { repoId: String(big) },
+      search: { branch: args.bulk.biggestTask },
+    }),
+    WAIT_MS
+  )
+  await element("the task's page", '[data-state="ready"] [data-action="back"]')
+  await frames(3)
+  // The task's back arrow goes to the task list; its top bar leads to the sessions again.
+  press(await element("the way back", "[data-back]"))
+  press(await element("the task list's Sessions", '[data-action="open-sessions"]'))
+  await waitFor(
+    "the same row back where it was",
+    () => {
+      const again = one(`[data-scroll-key="${attr(anchorKey)}"]`)
+      return again !== null && Math.abs(again.getBoundingClientRect().top - anchorTop) <= 2
+    },
+    12_000
+  ).catch(() => undefined)
+  const again = one(`[data-scroll-key="${attr(anchorKey)}"]`)
+  numbers["comingBack"] = {
+    before: Math.round(anchorTop),
+    after: again === null ? null : Math.round(again.getBoundingClientRect().top),
+  }
+  checks["bulk: coming back to the list finds it where it was left"] =
+    again !== null && Math.abs(again.getBoundingClientRect().top - anchorTop) <= 2
+
+  log(`bulk: ${seconds(IDLE_MS)} with nothing changing, nothing asked again`)
+  const fetched: Array<string> = []
+  const stop = queryClient.getQueryCache().subscribe((event) => {
+    const hash: string = event.query.queryHash
+    // A session query's hash: `["repository",<id>,"sessions",…]`.
+    if (event.type === "updated" && event.action.type === "fetch" && hash.includes(',"sessions",'))
+      fetched.push(hash)
+  })
+  await sleep(IDLE_MS)
+  stop()
+  numbers["idleFetches"] = fetched.length
+  checks["bulk: nothing is asked again while nothing changes"] = fetched.length === 0
+}
+
+async function run(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  args: SessionsUiArgs,
+  checks: Checks,
+  report: Report
+) {
+  log("roots: the sample's folders, never the defaults")
+  const chosen = await within("choosing the roots", backend.sessionRootsSet(args.roots), WAIT_MS)
+  if (!chosen.custom || !(await sampleRootsInUse(args)))
+    throw new Error("the sample's folders are not in use; not scanning")
+  log("adding the repositories")
+  for (const path of [args.repos.app, args.repos.lib, args.bulk.repo])
+    await within(`adding ${path}`, backend.repoAdd(path), WAIT_MS)
+  await queryClient.invalidateQueries()
+  log("the first scan")
+  await scanned(args, () => backend.sessionScan())
+  await appChecks(router, queryClient, args, checks, report)
+  await liveChecks(router, args, checks, report)
+  await settingsChecks(router, args, checks)
+  await bulkChecks(router, queryClient, args, checks, report)
+}
+
+export async function runSessionsUiCheck(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  args: SessionsUiArgs
+): Promise<Report> {
+  const { checks, decidedAt } = trackedChecks()
+  const report: Report = { check: "sessions-ui", checks }
+  step = "starting"
+  await judgeRun({
+    report,
+    checks,
+    decidedAt,
+    step: () => step,
+    run: () => run(router, queryClient, args, checks, report),
+    what: "the sessions-ui check to finish",
+    limitMs: PHASE_MS,
+  })
+  report["mismatches"] = mismatches
+  report["viewport"] = `${window.innerWidth}x${window.innerHeight}`
+  report["hasFocus"] = document.hasFocus()
+  return report
+}

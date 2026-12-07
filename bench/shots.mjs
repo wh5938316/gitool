@@ -13,7 +13,11 @@
 //
 // Three launches on one database: `main` (the home page before anything is added, then every
 // page), `states` (a repository moved away, one broken, two archived), `git-missing` (the git
-// chosen at the end of `states` deleted). Writes <out-dir>/index.json and index.html.
+// chosen at the end of `states` deleted). Each first points the session folders at empty
+// synthetic ones, so Settings never shows anyone's own (the defaults are a person's folders).
+// Then `sessions`, on a database of its own: the session pages, on bench/make-sessions-sample.mjs
+// (one worktree removed first, so a session's folder is gone), with a synthetic home folder so
+// that the defaults shown are synthetic too. Writes <out-dir>/index.json and index.html.
 import { execFileSync, spawnSync } from "node:child_process"
 import {
   chmodSync,
@@ -120,7 +124,16 @@ const wrapper = join(tools, "git")
 writeFileSync(wrapper, `#!/bin/sh\nexec '${realGit}' "$@"\n`)
 chmodSync(wrapper, 0o755)
 
+// Empty session folders for Settings in the first three launches.
+const sessionRoots = [
+  { source: "claudeCode", path: join(work, "agents/claude") },
+  { source: "claudeDesktop", path: join(work, "agents/claude-code-sessions") },
+  { source: "codex", path: join(work, "agents/codex") },
+]
+for (const folder of sessionRoots) mkdirSync(folder.path, { recursive: true })
+
 const args = {
+  sessionRoots,
   repo: manifest.repo,
   doomed: manifest.doomed,
   notARepository: manifest.notARepository,
@@ -131,7 +144,7 @@ const args = {
 }
 const dataDir = join(work, "data")
 
-function environment(phase) {
+function environment(phase, extra = {}) {
   const env = { PATH: BASE_PATH }
   for (const name of ["HOME", "USER", "LOGNAME", "TMPDIR", "__CF_USER_TEXT_ENCODING"])
     if (process.env[name] !== undefined) env[name] = process.env[name]
@@ -139,9 +152,10 @@ function environment(phase) {
     ...env,
     SHELL: shell,
     GITOOL_SELFTEST: "shots",
-    GITOOL_SELFTEST_ARGS: JSON.stringify({ ...args, phase }),
+    GITOOL_SELFTEST_ARGS: JSON.stringify({ ...args, ...extra.args, phase }),
     GITOOL_SELFTEST_SHOTS: out,
     GITOOL_DATA_DIR: dataDir,
+    ...extra.env,
   }
 }
 
@@ -149,13 +163,13 @@ let running
 process.on("exit", () => running?.kill("SIGKILL"))
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(1))
 
-async function launch(phase) {
+async function launch(phase, extra) {
   const report = await launchApp({
     app,
     check: "shots",
     limitMs: LAUNCH_MS,
     killAfterMs: KILL_AFTER_MS,
-    env: environment(phase),
+    env: environment(phase, extra),
     onSpawn: (child) => {
       running = child
     },
@@ -171,6 +185,30 @@ writeFileSync(join(brokenRepository, ".git/HEAD"), "this is not a ref\n")
 if (!isVoid(reports[0])) reports.push(await launch("states"))
 rmSync(wrapper)
 if (!reports.some(isVoid)) reports.push(await launch("git-missing"))
+
+// The session pages: their own sample, database and home folder.
+const sessionsSample = join(work, "sessions")
+execFileSync("node", [join(root, "bench/make-sessions-sample.mjs"), sessionsSample], {
+  stdio: "ignore",
+})
+const sessions = JSON.parse(
+  execFileSync("cat", [join(sessionsSample, "manifest.json")], { encoding: "utf8" })
+)
+git(sessions.repos.app, "worktree", "remove", sessions.mutate.removeWorktree)
+const home = join(work, "home")
+for (const folder of [
+  ".claude/projects",
+  "Library/Application Support/Claude/claude-code-sessions",
+  ".codex/sessions",
+])
+  mkdirSync(join(home, folder), { recursive: true })
+if (!reports.some(isVoid))
+  reports.push(
+    await launch("sessions", {
+      args: { sessions: { ...sessions, home } },
+      env: { HOME: home, GITOOL_DATA_DIR: join(work, "sessions-data") },
+    })
+  )
 
 const shots = reports.flatMap((report) => report.shots ?? [])
 writeFileSync(

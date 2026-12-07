@@ -15,6 +15,7 @@ import {
 import type { TaskRow } from "@/features/tasks/model"
 import { TaskFacts } from "@/features/tasks/TaskBits"
 import { TaskDescriptionInput, TaskStatusSelect } from "@/features/tasks/TaskNoteEditor"
+import type { SessionGroup } from "@/lib/bindings/SessionGroup"
 
 type Props = {
   /** The task to show; undefined closes the drawer. */
@@ -23,6 +24,8 @@ type Props = {
   repositoryName: string
   baseName: string | undefined
   now: number
+  /** The agent sessions that worked on the task (counts only). */
+  sessions?: SessionGroup
   onClose: () => void
   /** False on the task's own page, where its changes are already shown. */
   linkToChanges?: boolean
@@ -41,6 +44,7 @@ export function TaskDrawer({
   repositoryName,
   baseName,
   now,
+  sessions,
   onClose,
   linkToChanges = true,
 }: Props) {
@@ -83,7 +87,13 @@ export function TaskDrawer({
               </p>
             </section>
             <section className="flex flex-col gap-2 border-t border-line-2 pt-4">
-              <TaskFacts row={task} baseName={baseName} now={now} showNote={false} />
+              <TaskFacts
+                row={task}
+                baseName={baseName}
+                now={now}
+                sessions={sessions}
+                showNote={false}
+              />
             </section>
             <section className="flex flex-wrap gap-1.5 border-t border-line-2 pt-4">
               {linkToChanges && (

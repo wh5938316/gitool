@@ -1,7 +1,13 @@
 // Builds throwaway repositories and synthetic agent session folders for the `sessions`
 // self-test, and writes what they should give to <target-dir>/manifest.json:
 //
-//   node bench/make-sessions-sample.mjs <target-dir>
+//   node bench/make-sessions-sample.mjs <target-dir> [--bulk-sessions <n>]
+//
+// `--bulk-sessions <n>` adds a repository of its own, repos/big (40 task branches, three
+// linked worktrees), with <n> more sessions in it (Claude Code, and every tenth a Codex
+// rollout): a quarter on task/00, a few with no usable branch or on branches that are gone,
+// a third with titles. The manifest then has a `bulk` entry with what they should give;
+// without the flag the sample and its manifest are exactly what they always were.
 //
 // Every record is made up; nothing is copied from anyone's real sessions. Layout:
 //   repos/app                         main checkout (main, feat/login, feat/old, ...)
@@ -23,8 +29,10 @@ import { dirname, join } from "node:path"
 import { zstdCompressSync } from "node:zlib"
 
 const target = process.argv[2]
-if (target === undefined) {
-  console.error("usage: node bench/make-sessions-sample.mjs <target-dir>")
+const bulkAt = process.argv.indexOf("--bulk-sessions")
+const bulkSessions = bulkAt === -1 ? 0 : Number(process.argv[bulkAt + 1])
+if (target === undefined || target.startsWith("--") || !Number.isInteger(bulkSessions)) {
+  console.error("usage: node bench/make-sessions-sample.mjs <target-dir> [--bulk-sessions <n>]")
   process.exit(2)
 }
 
@@ -257,6 +265,81 @@ const claudeResume = (dir, session, configDir) =>
 
 const size = (path) => statSync(path).size
 
+/**
+ * `count` sessions in a repository of their own (`--bulk-sessions`), and what its task list
+ * and sessions page should then show. Every record is made up.
+ */
+function bulk(count) {
+  const big = join(root, "repos/big")
+  repository(big)
+  const tasks = Array.from({ length: 40 }, (_, n) => `task/${String(n).padStart(2, "0")}`)
+  for (const branch of tasks) git(big, "branch", branch)
+  // task/01..03 are checked out in worktrees: their sessions run there.
+  const worktrees = {}
+  for (const branch of tasks.slice(1, 4)) {
+    const path = join(big, ".claude/worktrees", branch.replace("/", "-"))
+    git(big, "worktree", "add", "--quiet", path, branch)
+    worktrees[branch] = path
+  }
+  const expected = { tasks: {}, withoutTask: 0, goneBranches: {} }
+  const latest = Date.parse("2026-11-20T12:00:00.000Z")
+  for (let n = 0; n < count; n += 1) {
+    const session = `b0000000-0000-4000-8000-${String(n).padStart(12, "0")}`
+    const time = new Date(latest - n * 7 * 60_000).toISOString()
+    let branch = n % 4 === 0 ? "task/00" : tasks[1 + (n % 39)]
+    if (n % 97 === 1) branch = "HEAD"
+    else if (n % 89 === 2) branch = `gone/${String(n).padStart(4, "0")}`
+    const cwd = worktrees[branch] ?? big
+    if (branch === "HEAD") expected.withoutTask += 1
+    else if (branch.startsWith("gone/")) expected.goneBranches[branch] = 1
+    else expected.tasks[branch] = (expected.tasks[branch] ?? 0) + 1
+    if (n % 10 === 5) {
+      writeRollout(
+        rollout(`rollout-${time.replaceAll(":", "-").slice(0, 19)}-${session}.jsonl`),
+        [
+          JSON.stringify({
+            timestamp: time,
+            type: "session_meta",
+            payload: {
+              id: session,
+              session_id: session,
+              timestamp: time,
+              cwd,
+              originator: "codex_cli_rs",
+              cli_version: "0.0.0",
+              source: "cli",
+              git: {
+                commit_hash: "0".repeat(40),
+                branch,
+                repository_url: "https://example.invalid/big",
+              },
+            },
+          }),
+        ],
+        false
+      )
+      continue
+    }
+    const lines = [message(session, cwd, branch, time)]
+    if (n % 3 === 0)
+      lines.push(
+        JSON.stringify({
+          type: "custom-title",
+          customTitle: `Synthetic task ${n}`,
+          sessionId: session,
+        })
+      )
+    writeTranscript(claude, cwd, session, lines)
+  }
+  return {
+    repo: big,
+    sessions: count,
+    biggestTask: "task/00",
+    worktrees,
+    ...expected,
+  }
+}
+
 const manifest = {
   root,
   repos: { app, lib, other },
@@ -365,6 +448,8 @@ const manifest = {
   sizes: { S10: size(S10) },
 }
 ids.S13 = id(13)
+
+if (bulkSessions > 0) manifest.bulk = bulk(bulkSessions)
 
 writeFileSync(join(root, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`)
 console.log(`sessions sample in ${root}`)

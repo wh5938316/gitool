@@ -5,6 +5,7 @@ pub mod branch;
 pub mod clipboard;
 pub mod diff;
 mod git;
+pub mod opener;
 pub mod repository;
 pub mod sessions;
 pub mod status;

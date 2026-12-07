@@ -6,6 +6,7 @@ import { diffRouteProbe, probeDiffRoute } from "@/bench/diff-view-check"
 import { judgeRun, trackedChecks } from "@/bench/frames"
 import { PageEvents, earlyEvents } from "@/bench/page-events"
 import { type SessionsArgs, runSessionsCheck } from "@/bench/sessions-check"
+import { type SessionsUiArgs, runSessionsUiCheck } from "@/bench/sessions-ui-check"
 import { type ShotsArgs, runShotsCheck } from "@/bench/shots-check"
 import { type TasksArgs, runTasksCheck } from "@/bench/tasks-check"
 import { type ToolsArgs, runToolsCheck } from "@/bench/tools-check"
@@ -189,6 +190,12 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const manifest = { ...args, phase } as SessionsArgs
       await backend.selftestReport(await runSessionsCheck(manifest))
+    } else if (config.mode === "sessions-ui") {
+      // The session pages on screen (bench/sessions-ui-selftest.mjs), against synthetic agent
+      // folders and a repository with thousands of sessions.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the runner's own arguments
+      const args = asRecord(config.args) as SessionsUiArgs
+      await backend.selftestReport(await runSessionsUiCheck(router, queryClient, args))
     } else {
       await backend.selftestReport({
         check: config.mode,

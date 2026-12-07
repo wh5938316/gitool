@@ -6,8 +6,10 @@ import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
 import { replaceClipboard } from "@/features/paths/clipboard"
+import { queryKeys } from "@/features/repos/query"
 import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
+import type { SessionRoot } from "@/lib/bindings/SessionRoot"
 import type { TaskStatus } from "@/lib/bindings/TaskStatus"
 
 /**
@@ -20,9 +22,19 @@ export type ShotsArgs = {
    * `main`: an empty database: the home page, then every page with the sample registered.
    * `states`: the runner moved one repository away and broke another: missing, error,
    * archive. Ends by choosing a git that the runner then deletes. `git-missing`: the page
-   * that says so, and Settings with the problem.
+   * that says so, and Settings with the problem. `sessions`: a database of its own and
+   * bench/make-sessions-sample.mjs: the session pages.
    */
-  phase: "main" | "states" | "git-missing"
+  phase: "main" | "states" | "git-missing" | "sessions"
+  /** Empty synthetic session folders, in use from the start of the first three phases. */
+  sessionRoots: Array<SessionRoot>
+  /** `sessions`: bench/make-sessions-sample.mjs's manifest, and the synthetic home folder. */
+  sessions?: {
+    root: string
+    home: string
+    repos: { app: string; lib: string }
+    roots: Array<SessionRoot>
+  }
   /** bench/make-tasks-sample.mjs --long's manifest. */
   repo: string
   doomed: string
@@ -553,6 +565,161 @@ async function gitMissingPhase(router: AnyRouter, args: ShotsArgs) {
   }
 }
 
+const drawerRow = (session: string) =>
+  `[data-drawer="sessions"] [data-session-row="${attr(session)}"]`
+/** The sample's session ids (bench/make-sessions-sample.mjs). */
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
+
+/** Opens a session row's "…" menu (in the drawer or on the page). */
+async function sessionMenu(label: string, selector: string) {
+  const row = await element(label, selector)
+  press(row.querySelector<HTMLElement>("[data-row-menu]") ?? row)
+  await element(`${label}'s menu`, "[role=menu][data-open]")
+  return row
+}
+
+/** Closes the menu open now, and only it. */
+async function closeMenu() {
+  const menu = one("[role=menu][data-open]")
+  if (menu === null) return
+  key("Escape", menu)
+  await waitFor("the menu to close", () => one("[role=menu][data-open]") === null, 5000)
+}
+
+/** The session pages on bench/make-sessions-sample.mjs's sample (its doomed worktree removed). */
+async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: ShotsArgs) {
+  const sample = args.sessions
+  if (sample === undefined) throw new Error("no sessions sample")
+  const ids = (await backend.sessionRootsSet(sample.roots)).roots.map((root) => root.path)
+  // Never scan anything but the sample's folders: the defaults are a person's.
+  const inUse = async () => {
+    const roots = await backend.sessionRoots()
+    return roots.custom && roots.roots.every((root) => root.path.startsWith(`${sample.root}/`))
+  }
+  if (ids.length === 0 || !(await inUse())) throw new Error("the sample's folders are not in use")
+  for (const path of [sample.repos.app, sample.repos.lib])
+    await within(`adding ${path}`, backend.repoAdd(path), WAIT_MS)
+  await backend.sessionScan()
+  const scanned = await pollUntil(async () => {
+    const status = await backend.sessionScanStatus()
+    return status.completed > 0 && !status.running && !status.pending
+  }, 60_000)
+  if (!scanned) throw new Error("timed out after 60 s waiting for the scan")
+  await queryClient.invalidateQueries()
+  const app = String(await repositoryId(sample.repos.app))
+
+  for (const next of ["light", "dark"] as const) {
+    await drawIn(next)
+    log(`${scheme}: sessions on the task list`)
+    await go(router, "/repos/$repoId", { repoId: app })
+    const count = await element("a count", `${taskRow("feat/login")} [data-session-count]`)
+    await snap("sessions", "task-list")
+    hover(count)
+    await element("the count's tooltip", "[data-session-count-tip]")
+    await snap("sessions", "count-tooltip")
+    leave(count)
+    await closePopups()
+    press(await element("the row's menu button", `${taskRow("feat/login")} [data-row-menu]`))
+    await element("the row's menu", '[role=menu] [data-action="task-sessions"]')
+    await snap("sessions", "task-row-menu")
+    await closePopups()
+    const link = await element("the task link", '[data-task-link="feat/login"]')
+    hover(link)
+    await element("the hover card's sessions", "[data-task-card] [data-sessions-fact]")
+    await snap("sessions", "hover-card")
+    leave(link)
+    await closePopups()
+    await waitFor("the hover card to close", () => one("[data-task-card]") === null, 5000)
+
+    log(`${scheme}: a task's sessions in the drawer`)
+    press(count)
+    const title = await element("a title", `${drawerRow(id(1))} [data-session-title]`)
+    await snap("sessions", "drawer")
+    hover(title)
+    await element("the resume command", "[data-resume-hint]")
+    await snap("sessions", "resume-tooltip")
+    leave(title)
+    await sleep(400)
+    await sessionMenu("S9", drawerRow(id(9)))
+    await snap("sessions", "row-menu")
+    await closeMenu()
+    rightClick(await element("S1", drawerRow(id(1))))
+    await element("the right-click menu", "[role=menu][data-open]")
+    await snap("sessions", "context-menu")
+    await closeMenu()
+    await sessionMenu("S9", drawerRow(id(9)))
+    press(await element("Move", '[role=menu][data-open] [data-action="session-move"]'))
+    const filter = await element("the move filter", "[data-move-filter]")
+    filter.focus()
+    document.execCommand("insertText", false, "feat/")
+    await sleep(200)
+    await snap("sessions", "move-dialog")
+    press(await element("feat/old", '[data-move-to="feat/old"]'))
+    await waitFor("the dialog to close", () => one('[data-dialog="move-session"]') === null)
+    await waitFor("S9 to leave the drawer", () => one(drawerRow(id(9))) === null)
+    await closePopups()
+    press(await element("feat/old's count", `${taskRow("feat/old")} [data-session-count]`))
+    await element("S9 moved", `${drawerRow(id(9))} [data-session-flag="moved"]`)
+    await snap("sessions", "drawer-moved")
+    await sessionMenu("S9", drawerRow(id(9)))
+    press(await element("Put back", '[role=menu][data-open] [data-action="session-put-back"]'))
+    await waitFor("S9 put back", () => one(drawerRow(id(9))) === null)
+    await closePopups()
+    press(
+      await element("feat/doomed-wt's count", `${taskRow("feat/doomed-wt")} [data-session-count]`)
+    )
+    await element("S8's folder gone", `${drawerRow(id(8))} [data-badge="folder-missing"]`)
+    await sessionMenu("S8", drawerRow(id(8)))
+    await snap("sessions", "folder-gone-menu")
+    await closePopups()
+
+    log(`${scheme}: a task's page`)
+    await go(router, "/repos/$repoId/task", { repoId: app }, { branch: "feat/login" })
+    await element("the page's session count", '[data-state="ready"] [data-session-count]')
+    await sleep(600)
+    await snap("sessions", "task-page")
+
+    log(`${scheme}: every session of the repository`)
+    for (const view of ["tasks", "none", "gone", "locations"]) {
+      await go(router, "/repos/$repoId/sessions", { repoId: app }, { view })
+      await element(
+        `the ${view} view`,
+        `[data-page="sessions"][data-view="${view}"][data-state="ready"] [data-session-row]`
+      )
+      await snap("sessions-page", view)
+    }
+
+    log(`${scheme}: Settings' sessions`)
+    await go(router, "/settings")
+    const group = await element(
+      "the session settings",
+      "[data-session-settings] [data-session-root]"
+    )
+    group.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
+    group.scrollIntoView({ block: "center" })
+    await snap("settings", "sessions")
+    press(await element("the scan's fold", "[data-scan-fold] [data-fold-toggle]"))
+    await element("what the scan read", "[data-scan-source]")
+    await sleep(400)
+    await snap("settings", "sessions-scan-read")
+    press(await element("Add a folder", "[data-root-add] [data-fold-toggle]"))
+    await sleep(400)
+    await snap("settings", "sessions-add-folder")
+    press(await element("a folder's menu", "[data-session-root] [data-row-menu]"))
+    await element("its menu", '[role=menu] [data-action="root-remove"]')
+    await snap("settings", "sessions-folder-menu")
+    await closePopups()
+    // The defaults (a synthetic home folder here), pictured, and at once the sample's again:
+    // nothing scans in between.
+    press(await element("Use the defaults", '[data-action="roots-defaults"]'))
+    await element("the defaults", '[data-session-roots="defaults"]')
+    await snap("settings", "sessions-defaults")
+    await backend.sessionRootsSet(sample.roots)
+    await queryClient.invalidateQueries({ queryKey: queryKeys.sessionRoots })
+    if (!(await inUse())) throw new Error("the sample's folders are not in use again")
+  }
+}
+
 export async function runShotsCheck(
   router: AnyRouter,
   queryClient: QueryClient,
@@ -560,17 +727,19 @@ export async function runShotsCheck(
 ): Promise<Report> {
   const report: Report = { check: "shots", phase: args.phase, shots, findings }
   step = "starting"
-  const first = { main: 0, states: 40, "git-missing": 60 }[args.phase]
+  const first = { main: 0, states: 40, "git-missing": 60, sessions: 80 }[args.phase]
   counters.light = first
   counters.dark = first
   // No animation in pictures: every transition ends at once (index.css).
   document.documentElement.dataset["motion"] = "reduce"
-  const run = () =>
-    args.phase === "main"
-      ? mainPhase(router, queryClient, args)
-      : args.phase === "states"
-        ? statesPhase(router, queryClient, args)
-        : gitMissingPhase(router, args)
+  const run = async () => {
+    // Settings shows the folders scanned for sessions: synthetic ones, never anyone's own.
+    if (args.phase !== "sessions") await backend.sessionRootsSet(args.sessionRoots)
+    if (args.phase === "main") await mainPhase(router, queryClient, args)
+    else if (args.phase === "states") await statesPhase(router, queryClient, args)
+    else if (args.phase === "git-missing") await gitMissingPhase(router, args)
+    else await sessionsPhase(router, queryClient, args)
+  }
   // No named checks: a picture is taken or the phase stops.
   const { checks, decidedAt } = trackedChecks()
   await judgeRun({

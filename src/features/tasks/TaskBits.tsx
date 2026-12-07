@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { PathLabel } from "@/features/paths/PathLabel"
+import { exactTime } from "@/features/sessions/model"
 import {
   type TaskRow,
   changeTotal,
@@ -20,6 +21,7 @@ import {
 } from "@/features/tasks/model"
 import { StatusMark } from "@/features/tasks/StatusMark"
 import type { LocationOverview } from "@/lib/bindings/LocationOverview"
+import type { SessionGroup } from "@/lib/bindings/SessionGroup"
 import type { StatusCounts } from "@/lib/bindings/StatusCounts"
 import { cn } from "@/lib/utils"
 
@@ -132,18 +134,20 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 
 /**
  * What a task row keeps out of sight: how it stands against the base and its upstream,
- * its last commit, where it is checked out (the whole path) and its note. Shown in the
- * row's hover card and in the details drawer.
+ * its last commit, where it is checked out (the whole path), the agent sessions that worked
+ * on it and its note. Shown in the row's hover card and in the details drawer.
  */
 export function TaskFacts({
   row,
   baseName,
   now,
+  sessions,
   showNote = true,
 }: {
   row: TaskRow
   baseName: string | undefined
   now: number
+  sessions?: SessionGroup
   showNote?: boolean
 }) {
   const { branch, location, note } = row
@@ -189,6 +193,20 @@ export function TaskFacts({
           </>
         )}
       </Fact>
+      {sessions !== undefined && sessions.count > 0 && (
+        <Fact label="Sessions">
+          <span data-sessions-fact={sessions.count}>
+            {sessions.count} {sessions.count === 1 ? "session" : "sessions"}
+            {sessions.lastActiveAt !== null && (
+              <span className="text-muted-foreground">
+                {" "}
+                · the last active {relativeTime(sessions.lastActiveAt / 1000, now)}
+                <span className="block">{exactTime(sessions.lastActiveAt)}</span>
+              </span>
+            )}
+          </span>
+        </Fact>
+      )}
       {showNote && note !== undefined && note.description !== "" && (
         <Fact label="Note">
           <span className="whitespace-pre-wrap text-fg">{note.description}</span>
@@ -207,12 +225,14 @@ export function TaskLink({
   repositoryId,
   baseName,
   now,
+  sessions,
   className,
 }: {
   row: TaskRow
   repositoryId: number
   baseName: string | undefined
   now: number
+  sessions?: SessionGroup
   className?: string
 }) {
   const { branch, note } = row
@@ -243,7 +263,7 @@ export function TaskLink({
             {statusLabel(note?.status ?? null)}
           </p>
         </div>
-        <TaskFacts row={row} baseName={baseName} now={now} />
+        <TaskFacts row={row} baseName={baseName} now={now} sessions={sessions} />
       </HoverCardContent>
     </HoverCard>
   )

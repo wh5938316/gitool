@@ -398,14 +398,18 @@ export async function runToolsCheck(
   const { checks, decidedAt } = trackedChecks()
   const report: Report = { check: "tools", phase: args.phase, checks }
   step = "starting"
-  const run = () =>
-    args.phase === "resolve"
+  const run = async () => {
+    // Settings lists the folders scanned for agent sessions and asks whether each is there;
+    // the defaults are this person's own, so point it at none before Settings is opened.
+    await backend.sessionRootsSet([])
+    return args.phase === "resolve"
       ? resolvePhase(router, args, checks, report)
       : args.phase === "missing"
         ? missingPhase(router, args, checks, report)
         : args.phase === "fallback"
           ? fallbackPhase(router, checks, report)
           : rememberPhase(router, queryClient, args, checks, report)
+  }
   await judgeRun({
     report,
     checks,
