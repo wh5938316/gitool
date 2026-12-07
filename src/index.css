@@ -276,6 +276,19 @@
   }
 }
 
+/* An inner box that scrolls keeps the wheel at its ends, only while it overflows (marked by
+   src/features/scroll/holds.ts); weightless, so a rule that passes the wheel on still wins. */
+:where(.holds) {
+  overscroll-behavior-y: contain;
+}
+
+/* A page's view keeps its place itself (src/features/scroll/keeper.ts): WebKit's own scroll
+   anchoring is off there. With both on, WebKit moved the view first, by its own choice of
+   anchor, the keeper found nothing left to do, and once in nine runs the view ended 4 px off. */
+[data-page-view] {
+  overflow-anchor: none;
+}
+
 /* ---------- motion ----------
    One easing (quick start, soft landing), short durations, small distances (Magpie). */
 
@@ -405,6 +418,24 @@
 }
 .mp-collapse[data-ending-style] {
   transition-duration: 0.26s;
+}
+/* What it holds comes in from a little above as it opens, and goes the same way, faster
+   (Magpie's folds: transform .32s / .2s on the ease-out, the fade .24s / .14s). */
+.mp-collapse > * {
+  transform-origin: 50% 0;
+  transition:
+    opacity 0.24s ease,
+    transform 0.32s var(--mp-ease-out);
+}
+.mp-collapse[data-starting-style] > *,
+.mp-collapse[data-ending-style] > * {
+  opacity: 0;
+  transform: translateY(-10px) scale(0.985);
+}
+.mp-collapse[data-ending-style] > * {
+  transition:
+    opacity 0.14s ease,
+    transform 0.2s var(--mp-ease-out);
 }
 
 /* Pressing gives a little; an icon button a little more. */

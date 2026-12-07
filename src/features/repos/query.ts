@@ -24,8 +24,14 @@ export const queryKeys = {
  * so there are no retries.
  */
 export function createQueryClient(): QueryClient {
-  // TanStack Query only listens for `visibilitychange`, which a desktop window that
-  // loses focus to another app never fires; `focus` is what says the person is back.
+  // TanStack Query refetches on `visibilitychange`, which a desktop window that loses focus
+  // to another app never fires; `focus` is what says the person is back, and only it
+  // refetches. Visibility is left out on purpose: a window shown or uncovered without
+  // anyone at it (the first showing of a window whose page loaded first, a display waking)
+  // would refetch everything on screen with nobody there, and the file watcher keeps what
+  // is shown in step anyway. Until the first focus or blur, "focused" follows whether the
+  // page is visible without telling anyone, so polling (`refetchInterval`) still pauses
+  // while the window is hidden.
   focusManager.setEventListener((setFocused) => {
     const onFocus = () => {
       setFocused(true)
@@ -33,22 +39,26 @@ export function createQueryClient(): QueryClient {
     const onBlur = () => {
       setFocused(false)
     }
-    const onVisibility = () => {
-      setFocused(document.visibilityState === "visible" ? undefined : false)
-    }
     window.addEventListener("focus", onFocus)
     window.addEventListener("blur", onBlur)
-    document.addEventListener("visibilitychange", onVisibility)
     return () => {
       window.removeEventListener("focus", onFocus)
       window.removeEventListener("blur", onBlur)
-      document.removeEventListener("visibilitychange", onVisibility)
     }
   })
   return new QueryClient({
     defaultOptions: {
-      queries: { staleTime: 0, retry: false, refetchOnWindowFocus: true },
-      mutations: { retry: false },
+      // Every query is a call into the app's own backend: the network has nothing to do
+      // with it. With the default mode an `offline` event (Wi-Fi gone) would pause every
+      // query, and the `online` that follows would refetch everything on screen.
+      queries: {
+        staleTime: 0,
+        retry: false,
+        refetchOnWindowFocus: true,
+        networkMode: "always",
+        refetchOnReconnect: false,
+      },
+      mutations: { retry: false, networkMode: "always" },
     },
   })
 }

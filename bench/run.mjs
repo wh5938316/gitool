@@ -18,6 +18,8 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
+import { eachLine, findReport } from "./launch.mjs"
+
 const root = resolve(import.meta.dirname, "..")
 const app = join(root, "target/release/gitool")
 const [repo, filter] = process.argv.slice(2)
@@ -68,18 +70,14 @@ function runOne(config) {
       },
       stdio: ["ignore", "pipe", "pipe"],
     })
-    let stdout = ""
-    child.stdout.on("data", (chunk) => (stdout += chunk))
-    child.stderr.on("data", (chunk) => process.stderr.write(String(chunk).replace(/^/gm, "    ")))
+    // Whole lines, decoded as UTF-8 across chunks (launch.mjs).
+    const stdout = []
+    eachLine(child.stdout, (line) => stdout.push(line))
+    eachLine(child.stderr, (line) => process.stderr.write(`    ${line}\n`))
     const timer = setTimeout(() => child.kill(), PER_RUN_TIMEOUT_MS)
     child.on("close", () => {
       clearTimeout(timer)
-      const line = stdout.split("\n").find((row) => row.startsWith("GITOOL_SELFTEST_RESULT "))
-      done(
-        line === undefined
-          ? { error: "the app exited without reporting" }
-          : JSON.parse(line.slice("GITOOL_SELFTEST_RESULT ".length))
-      )
+      done(findReport(stdout) ?? { error: "the app exited without reporting" })
     })
   })
 }
@@ -202,3 +200,31 @@ if (notRemembered.length > 0)
     `WARNING: these runs did not start with a remembered PATH, so their git calls may have waited for the login shell: ${notRemembered.join(", ")}`
   )
 console.log(`full results: ${out}`)
+
+// The verdict, as the last line and the exit code: a product view (`target: "view"`) that
+// misses a target fails the run (exit 1). The scaffolding control is a same-session
+// reference, not a product: when it alone misses, the run passes and says so, since the
+// product views met their targets in the same session (a busy machine shows in the control
+// first). The warm-up launch is never judged.
+const missed = (list) =>
+  list.map(
+    ({ name, summary }) =>
+      `${name} (${Object.entries(summary.checks)
+        .filter(([, ok]) => !ok)
+        .map(([check]) => check)
+        .join(", ")})`
+  )
+const products = results.filter(
+  ({ name }) => CONFIGS.find((c) => c.name === name)?.target === "view"
+)
+const productMisses = products.filter(({ summary }) => !summary.pass)
+const controlMisses = results.filter(
+  ({ name, summary }) => !summary.pass && !products.some((product) => product.name === name)
+)
+if (productMisses.length > 0) {
+  console.log(`diff benchmark: FAIL: ${missed(productMisses).join("; ")}`)
+  process.exit(1)
+}
+console.log(
+  `diff benchmark: PASS${controlMisses.length > 0 ? ` (the control alone missed: ${missed(controlMisses).join("; ")})` : ""}`
+)

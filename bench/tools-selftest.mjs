@@ -26,7 +26,7 @@
 //    launch, and when the remembered PATH has lost its git).
 //
 // Nothing here prints or stores PATH itself: the page reports how many folders it has.
-import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import {
   chmodSync,
   existsSync,
@@ -38,6 +38,8 @@ import {
   writeFileSync,
 } from "node:fs"
 import { join, resolve } from "node:path"
+
+import { VOID_EXIT, failedBeforeVoid, launchApp, voidLine, voidReason } from "./launch.mjs"
 
 /** One launch. */
 const LAUNCH_MS = 150_000
@@ -170,45 +172,44 @@ let running
 process.on("exit", () => running?.kill("SIGKILL"))
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(1))
 
-function launch(phase, extra = {}, data = dataDir) {
-  return new Promise((done) => {
-    const launchedAt = Date.now()
-    const child = spawn(app, [], {
-      env: finderEnvironment({
-        GITOOL_SELFTEST: "tools",
-        GITOOL_SELFTEST_ARGS: JSON.stringify({ ...args, phase }),
-        GITOOL_DATA_DIR: data,
-        ...extra,
-      }),
-      stdio: ["ignore", "pipe", "pipe"],
-    })
-    running = child
-    let stdout = ""
-    let lastStep = "(the page logged no step)"
-    child.stdout.on("data", (chunk) => (stdout += chunk))
-    child.stderr.on("data", (chunk) => {
-      const text = String(chunk)
-      for (const match of text.matchAll(/\[page\] tools \+[\d.]+s: (.*)/g)) lastStep = match[1]
-      process.stderr.write(text.replace(/^/gm, "    "))
-    })
-    let timedOut = false
-    const timer = setTimeout(() => {
-      timedOut = true
-      child.kill("SIGTERM")
-      setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS).unref()
-    }, LAUNCH_MS)
-    child.on("close", () => {
-      clearTimeout(timer)
-      running = undefined
-      const line = stdout.split("\n").find((row) => row.startsWith("GITOOL_SELFTEST_RESULT "))
-      if (line !== undefined)
-        done({ ...JSON.parse(line.slice("GITOOL_SELFTEST_RESULT ".length)), launchedAt })
-      else if (timedOut)
-        done({ phase, error: `no report within ${LAUNCH_MS / 1000} s; last step: ${lastStep}` })
-      else done({ phase, error: `the app exited without reporting; last step: ${lastStep}` })
-    })
-  })
+/**
+ * A window hidden for a while (src-tauri/src/selftest.rs, GITOOL_SELFTEST_BLACKOUT), passed
+ * on to every launch or only to GITOOL_SELFTEST_BLACKOUT_PHASE's: what a launch does while
+ * its window is not drawn.
+ */
+function blackout(phase) {
+  const wanted = process.env.GITOOL_SELFTEST_BLACKOUT
+  const only = process.env.GITOOL_SELFTEST_BLACKOUT_PHASE
+  return wanted !== undefined && (only === undefined || only === phase)
+    ? { GITOOL_SELFTEST_BLACKOUT: wanted }
+    : {}
 }
+
+async function launch(phase, extra = {}, data = dataDir) {
+  const launchedAt = Date.now()
+  const report = await launchApp({
+    app,
+    check: "tools",
+    limitMs: LAUNCH_MS,
+    killAfterMs: KILL_AFTER_MS,
+    env: finderEnvironment({
+      GITOOL_SELFTEST: "tools",
+      GITOOL_SELFTEST_ARGS: JSON.stringify({ ...args, phase }),
+      GITOOL_DATA_DIR: data,
+      ...blackout(phase),
+      ...extra,
+    }),
+    onSpawn: (child) => {
+      running = child
+    },
+  })
+  running = undefined
+  return { phase, ...report, launchedAt }
+}
+
+/** Once a launch has gone void the window is not being drawn: the rest would go void too. */
+const notRun = (phase) => ({ phase, void: { reason: "not run: an earlier launch went void" } })
+const isVoid = (report) => voidReason(report) !== undefined
 
 const first = await launch("resolve")
 console.log(JSON.stringify(first, null, 2))
@@ -216,9 +217,11 @@ const wrapperCalls = existsSync(log)
   ? readFileSync(log, "utf8").split("\n").filter(Boolean).length
   : 0
 rmSync(wrapper)
-const second = await launch("missing")
+const second = isVoid(first) ? notRun("missing") : await launch("missing")
 console.log(JSON.stringify(second, null, 2))
-const third = await launch("fallback", { SHELL: "/usr/bin/false" }, fallbackDataDir)
+const third = isVoid(second)
+  ? notRun("fallback")
+  : await launch("fallback", { SHELL: "/usr/bin/false" }, fallbackDataDir)
 console.log(JSON.stringify(third, null, 2))
 
 /** git calls through each PATH's wrapper so far, its own `--version` checks left out. */
@@ -243,11 +246,21 @@ for (const step of [
   { phase: "remembered-without-git", path: slow.c.path, before: () => rmSync(slow.b.git) },
   { phase: "remembered-shell-fails", path: slow.c.path, shell: "/usr/bin/false" },
 ]) {
+  if ([third, ...remembering].some(isVoid)) {
+    remembering.push(notRun(step.phase))
+    continue
+  }
   step.before?.()
   writeFileSync(nextPath, step.path)
   rmSync(answeredMark, { force: true })
   const before = gitCalls()
   const report = await launch(step.phase, { SHELL: step.shell ?? slowShell }, rememberDataDir)
+  if (isVoid(report)) {
+    // Its timings say nothing about the app: the page stopped where it stopped.
+    console.log(JSON.stringify(report, null, 2))
+    remembering.push(report)
+    continue
+  }
   const after = gitCalls()
   const calls = Object.fromEntries(
     Object.keys(after).map((name) => [name, after[name] - before[name]])
@@ -293,23 +306,33 @@ for (const step of [
 }
 
 const reports = [first, second, third, ...remembering]
-const failed = reports.filter((report) => report.error !== undefined)
-for (const report of failed) console.error(`${report.phase}: ${report.error}`)
-// The chosen git must really have been what ran (beyond the version check itself).
+const failed = reports.filter(
+  (report) => report.error !== undefined || failedBeforeVoid(report).length > 0
+)
+for (const report of failed)
+  console.error(
+    `${report.phase}: ${report.error ?? `failed ${failedBeforeVoid(report).join(", ")}; then ${voidReason(report)}`}`
+  )
+const voided = reports.some(isVoid)
+// The chosen git must really have been what ran (beyond the version check itself); a
+// resolve launch that went void may not have got as far as choosing it.
 const wrapperUsed = wrapperCalls > 1
-if (!wrapperUsed) console.error(`the chosen git logged ${wrapperCalls} calls; it was not used`)
+if (!wrapperUsed && !isVoid(first))
+  console.error(`the chosen git logged ${wrapperCalls} calls; it was not used`)
 console.log(
   JSON.stringify({
     loginShellGitDiffersFromBarePath: discriminating,
     wrapperCalls,
     // From launch to the repository page's task list, and to the fake shell's answer.
-    remembering: remembering.map((result) => ({ phase: result.phase, ...result.runner.timing })),
+    remembering: remembering.map((result) => ({ phase: result.phase, ...result.runner?.timing })),
   })
 )
-if (failed.length > 0 || !wrapperUsed) console.log("tools self-test: FAIL")
+const wrapperFailed = !wrapperUsed && !isVoid(first)
+if (failed.length > 0 || wrapperFailed) console.log("tools self-test: FAIL")
+else if (voided) console.log(voidLine("tools", reports))
 else if (!discriminating)
   console.log(
     "tools self-test: PASS (not discriminating: the login shell finds the same git as the bare PATH)"
   )
 else console.log("tools self-test: PASS")
-process.exit(failed.length === 0 && wrapperUsed ? 0 : 1)
+process.exit(failed.length > 0 || wrapperFailed ? 1 : voided ? VOID_EXIT : 0)

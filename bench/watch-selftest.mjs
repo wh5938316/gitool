@@ -13,9 +13,11 @@
 // page counts the automatic reloads.
 //
 // The sample is changed for good: regenerate it before the next run.
-import { execFileSync, spawn } from "node:child_process"
+import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
+
+import { VOID_EXIT, failedBeforeVoid, launchApp, voidLine, voidReason } from "./launch.mjs"
 
 const LAUNCH_MS = 440_000
 const KILL_AFTER_MS = 5000
@@ -243,62 +245,44 @@ process.on("exit", () => running?.kill("SIGKILL"))
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(1))
 
 const webkitBeforeLaunch = webkitPids()
-const report = await new Promise((finish) => {
-  const child = spawn(app, [], {
-    env: {
-      ...process.env,
-      GITOOL_SELFTEST: "watch",
-      GITOOL_SELFTEST_ARGS: JSON.stringify(manifest),
-      GITOOL_DATA_DIR: join(manifest.root, "selftest-data"),
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  })
-  running = child
-  appPid = child.pid
-  let stdout = ""
-  let lastStep = "(the page logged no step)"
-  let queue = Promise.resolve()
-  child.stdout.on("data", (chunk) => (stdout += chunk))
-  child.stderr.on("data", (chunk) => {
-    const text = String(chunk)
-    process.stderr.write(text.replace(/^/gm, "    "))
-    for (const match of text.matchAll(/\[page\] watch \+[\d.]+s: (.*)/g)) {
-      lastStep = match[1]
-      // The page is up: WebKit processes that appeared since the launch are its.
-      if (webkit.size === 0)
-        webkit = new Set([...webkitPids()].filter((pid) => !webkitBeforeLaunch.has(pid)))
-    }
-    for (const match of text.matchAll(/\[page\] watch-cue (\S+)/g)) {
-      const name = match[1]
-      queue = queue.then(async () => {
-        const action = actions[name]
-        if (action === undefined) {
-          console.error(`    [runner] unknown cue ${name}`)
-          return
-        }
-        const started = Date.now()
-        await action()
-        done[name] = { doneAt: Date.now(), ms: Date.now() - started }
-        console.error(`    [runner] ${name} done in ${done[name].ms} ms`)
-      })
-    }
-  })
-  let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    child.kill("SIGTERM")
-    setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS).unref()
-  }, LAUNCH_MS)
-  child.on("close", () => {
-    clearTimeout(timer)
-    running = undefined
-    const line = stdout.split("\n").find((row) => row.startsWith("GITOOL_SELFTEST_RESULT "))
-    if (line !== undefined) finish(JSON.parse(line.slice("GITOOL_SELFTEST_RESULT ".length)))
-    else if (timedOut)
-      finish({ error: `no report within ${LAUNCH_MS / 1000} s; last step: ${lastStep}` })
-    else finish({ error: `the app exited without reporting; last step: ${lastStep}` })
-  })
+let queue = Promise.resolve()
+const report = await launchApp({
+  app,
+  check: "watch",
+  limitMs: LAUNCH_MS,
+  killAfterMs: KILL_AFTER_MS,
+  env: {
+    ...process.env,
+    GITOOL_SELFTEST: "watch",
+    GITOOL_SELFTEST_ARGS: JSON.stringify(manifest),
+    GITOOL_DATA_DIR: join(manifest.root, "selftest-data"),
+  },
+  onSpawn: (child) => {
+    running = child
+    appPid = child.pid
+  },
+  // Whole lines only (launch.mjs): a cue split between two chunks of output is still one cue.
+  onLine: (line) => {
+    // The page is up: WebKit processes that appeared since the launch are its.
+    if (webkit.size === 0 && line.startsWith("[page] watch +"))
+      webkit = new Set([...webkitPids()].filter((pid) => !webkitBeforeLaunch.has(pid)))
+    const cue = line.match(/^\[page\] watch-cue (\S+)$/)
+    if (cue === null) return
+    const name = cue[1]
+    queue = queue.then(async () => {
+      const action = actions[name]
+      if (action === undefined) {
+        console.error(`    [runner] unknown cue ${name}`)
+        return
+      }
+      const started = Date.now()
+      await action()
+      done[name] = { doneAt: Date.now(), ms: Date.now() - started }
+      console.error(`    [runner] ${name} done in ${done[name].ms} ms`)
+    })
+  },
 })
+running = undefined
 
 // From the change being made to the page showing it.
 const latencies = {}
@@ -314,10 +298,23 @@ console.log(
 )
 
 const skipped = report.skipped ?? []
+const failedBefore = failedBeforeVoid(report)
 if (report.error !== undefined) {
   console.error(report.error)
   console.log("watch self-test: FAIL")
-} else if (skipped.length > 0)
+} else if (failedBefore.length > 0) {
+  console.error(`failed: ${failedBefore.join(", ")}; then ${voidReason(report)}`)
+  console.log("watch self-test: FAIL")
+} else if (voidReason(report) !== undefined) console.log(voidLine("watch", [report]))
+else if (skipped.length > 0)
   console.log(`watch self-test: INCOMPLETE (window not drawn; skipped ${skipped.join(", ")})`)
 else console.log("watch self-test: PASS")
-process.exit(report.error === undefined && skipped.length === 0 ? 0 : 1)
+process.exit(
+  report.error !== undefined || failedBefore.length > 0
+    ? 1
+    : voidReason(report) !== undefined
+      ? VOID_EXIT
+      : skipped.length > 0
+        ? 1
+        : 0
+)

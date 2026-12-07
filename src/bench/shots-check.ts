@@ -1,8 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
+import { judgeRun, trackedChecks } from "@/bench/frames"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { setPreference } from "@/features/appearance/preferences"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
@@ -287,6 +289,8 @@ async function tasksPages(router: AnyRouter, args: ShotsArgs, sample: number) {
   log(`${scheme}: long names`)
   await go(router, "/repos/$repoId", { repoId: String(sample) })
   const longRow = await element("the long branch's row", taskRow(args.long.branch))
+  // As the reader's own scroll (a wheel first): the page puts back any other.
+  longRow.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
   longRow.scrollIntoView({ block: "center" })
   const longLink = await element(
     "the long branch's link",
@@ -300,6 +304,18 @@ async function tasksPages(router: AnyRouter, args: ShotsArgs, sample: number) {
   await go(router, "/repos/$repoId", { repoId: String(await repositoryId(args.long.repository)) })
   await element("the long repository's list", "[data-task-row]")
   await snap("tasks", "long-repository")
+
+  log(`${scheme}: scrolled past a screen, the capsule`)
+  await go(router, "/repos/$repoId", { repoId: String(sample) })
+  await element("the task list", taskRow("feat/login"))
+  const list = await element("the list's view", "[data-page-view]")
+  // As the reader's own scroll: a wheel first.
+  list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
+  list.scrollTop = Math.round(list.clientHeight * 1.5)
+  await element("the capsule", '[data-scroll-ends][data-on="true"]')
+  await snap("tasks", "scroll-capsule")
+  list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
+  list.scrollTop = 0
 
   log(`${scheme}: a repository with no commits`)
   await go(router, "/repos/$repoId", { repoId: String(await repositoryId(args.emptyRepository)) })
@@ -341,6 +357,21 @@ async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) 
   await waitFor("the diff's lines", () => one("[data-file-row]") !== null)
   await sleep(800)
   await snap("detail", "unstaged")
+
+  log(`${scheme}: the staged tab (the segmented control's thumb under its middle option)`)
+  const unstaged = detailDiffView.get()
+  press(await element("the staged tab", '[data-tab="staged"]'))
+  await waitFor(
+    "the staged diff",
+    () => detailDiffView.get() !== unstaged && detailDiffView.get() !== null
+  )
+  await within(
+    "the staged diff to load",
+    detailDiffView.get()?.probe.loaded() ?? Promise.resolve(),
+    30_000
+  )
+  await sleep(800)
+  await snap("detail", "staged")
 
   log(`${scheme}: the committed tab`)
   const before = detailDiffView.get()
@@ -416,10 +447,26 @@ async function otherPages(router: AnyRouter, args: ShotsArgs, _sample: number) {
   await element("the refusal", '[data-tool-error="git"]')
   await snap("settings", "choose-git-refused")
 
+  log(`${scheme}: Appearance`)
+  const appearance = await element("the Appearance group", "[data-appearance]")
+  appearance.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
+  appearance.scrollIntoView({ block: "end" })
+  await snap("settings", "appearance")
+  // Chosen here in memory only (self-tests never keep a preference).
+  setPreference("motion", "reduce")
+  await snap("settings", "appearance-motion-reduced")
+  setPreference("motion", "system")
+  // The provider takes the attribute away a render later; then pictures go on with motion
+  // off whatever the preference says.
+  await pollUntil(() => document.documentElement.dataset["motion"] === undefined, 2000)
+  document.documentElement.dataset["motion"] = "reduce"
+
   log(`${scheme}: an empty archive`)
   await go(router, "/archive")
   await element("the empty archive", '[data-state="empty"]')
   await snap("archive", "empty")
+  // Every picture of this scheme was taken with motion off.
+  findings[`${scheme}MotionOffToTheEnd`] = document.documentElement.dataset["motion"] === "reduce"
 }
 
 async function statesPhase(router: AnyRouter, queryClient: QueryClient, args: ShotsArgs) {
@@ -498,6 +545,10 @@ async function gitMissingPhase(router: AnyRouter, args: ShotsArgs) {
       args.emptyRepository,
       args.brokenRepository,
     ].filter((path) => document.body.innerText.includes(path))
+    // Each path short by its kind: the repository by its name, the program by its folders.
+    findings[`${scheme}WatchProblemPaths`] = [
+      ...problems.querySelectorAll<HTMLElement>("[data-path-label]"),
+    ].map((label) => label.textContent)
     await snap("settings", "watch-problems")
   }
 }
@@ -514,18 +565,23 @@ export async function runShotsCheck(
   counters.dark = first
   // No animation in pictures: every transition ends at once (index.css).
   document.documentElement.dataset["motion"] = "reduce"
-  const run =
+  const run = () =>
     args.phase === "main"
       ? mainPhase(router, queryClient, args)
       : args.phase === "states"
         ? statesPhase(router, queryClient, args)
         : gitMissingPhase(router, args)
-  try {
-    await within(`the ${args.phase} phase to finish`, run, PHASE_MS)
-  } catch (error) {
-    report["error"] =
-      `stopped at "${step}": ${error instanceof Error ? error.message : String(error)}`
-  }
+  // No named checks: a picture is taken or the phase stops.
+  const { checks, decidedAt } = trackedChecks()
+  await judgeRun({
+    report,
+    checks,
+    decidedAt,
+    step: () => step,
+    run,
+    what: `the ${args.phase} phase to finish`,
+    limitMs: PHASE_MS,
+  })
   report["viewport"] = `${window.innerWidth}x${window.innerHeight}`
   report["hasFocus"] = document.hasFocus()
   return report

@@ -24,6 +24,7 @@ function SheetContent({ className, children, ...props }: SheetPrimitive.Popup.Pr
       <SheetPrimitive.Backdrop data-slot="sheet-overlay" className={VEIL} />
       <SheetPrimitive.Popup
         data-slot="sheet-content"
+        data-modal-popup
         className={cn(
           "mp-drawer fixed inset-y-2 right-2 z-50 flex w-[min(420px,calc(100%-16px))] flex-col overflow-hidden rounded-2xl bg-card text-sm text-card-foreground shadow-dialog outline-none",
           className

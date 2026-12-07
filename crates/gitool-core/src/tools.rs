@@ -932,6 +932,22 @@ pub fn current() -> Option<Arc<ToolEnvironment>> {
     }
 }
 
+/// The programs the installed environment runs or was told to run (git and gh, found or
+/// chosen by hand), without waiting for a resolution in progress: what a message about a
+/// failed call may name.
+#[must_use]
+pub fn programs() -> Vec<String> {
+    let Some(environment) = peek() else {
+        return Vec::new();
+    };
+    let report = environment.report();
+    [report.git, report.gh]
+        .into_iter()
+        .flat_map(|status| [status.path, status.manual_path])
+        .flatten()
+        .collect()
+}
+
 /// What the page shows: the installed environment, or this process's own.
 #[must_use]
 pub fn report() -> ToolsReport {

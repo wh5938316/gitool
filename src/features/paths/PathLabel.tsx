@@ -127,9 +127,12 @@ export function PathTooltip({
   )
 }
 
+/** A path in a message, with the form it is shortened to when it is not the message's own. */
+export type PathInText = string | { path: string; form: PathForm }
+
 /**
  * `text` (a message from the backend, say) with each of `paths` in it shown as a
- * `PathLabel`; the rest of the text as it is.
+ * `PathLabel`, shortened to its own form or else to `form`; the rest of the text as it is.
  */
 export function TextWithPaths({
   text,
@@ -137,15 +140,20 @@ export function TextWithPaths({
   form = "name",
 }: {
   text: string
-  paths: ReadonlyArray<string>
+  paths: ReadonlyArray<PathInText>
   form?: PathForm
 }) {
+  const forms = new Map(
+    paths.map((entry) =>
+      typeof entry === "string" ? [entry, form] : ([entry.path, entry.form] as const)
+    )
+  )
   return (
     <>
-      {splitByPaths(text, paths).map((part, index) =>
+      {splitByPaths(text, [...forms.keys()]).map((part, index) =>
         part.path ? (
           // oxlint-disable-next-line react/no-array-index-key -- the parts never move
-          <PathLabel key={index} path={part.text} form={form} />
+          <PathLabel key={index} path={part.text} form={forms.get(part.text) ?? form} />
         ) : (
           // oxlint-disable-next-line react/no-array-index-key -- the parts never move
           <span key={index}>{part.text}</span>

@@ -1,0 +1,686 @@
+import type { QueryClient } from "@tanstack/react-query"
+import type { AnyRouter } from "@tanstack/react-router"
+
+import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
+import { nextFrame, recordFrames } from "@/bench/measure"
+import { hover, key, leave, press } from "@/bench/pointer"
+import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { setPreference } from "@/features/appearance/preferences"
+import { replaceClipboard } from "@/features/paths/clipboard"
+import { queryKeys } from "@/features/repos/query"
+import { keeperOf } from "@/features/scroll/keeper"
+import { readerTurn } from "@/features/scroll/reader"
+import { detailDiffView } from "@/features/tasks/detail-probe"
+import { backend } from "@/lib/backend"
+
+/**
+ * The `ui` self-test: does the interface hold still, and do its motion and keys do what
+ * docs/ui-magpie-reference.md says (rules 1 to 5, 11, 13, 14; the segmented control's thumb,
+ * the sidebar's spring, reduced motion; where the focus goes when a row's menu closes)?
+ * Places are measured where they are on screen. Run by bench/ui-selftest.mjs on a sample with
+ * 400 more branches, which adds and deletes a branch from outside when asked (`ui-cue`).
+ */
+export type UiArgs = {
+  /** bench/make-tasks-sample.mjs --bulk-branches 400's manifest. */
+  repo: string
+  doomed: string
+}
+
+type Checks = Record<string, boolean>
+type Report = Record<string, unknown>
+
+const PHASE_MS = 300_000
+const WAIT_MS = 15_000
+/** How long a scripted scroll of the long list runs, in frames. */
+const SCROLL_FRAMES = 240
+/** How far each of those frames scrolls. */
+const SCROLL_STEP_PX = 40
+
+let step = "starting"
+function log(next: string) {
+  step = next
+  void backend.selftestLog(`ui +${(performance.now() / 1000).toFixed(1)}s: ${next}`)
+}
+
+/** Asks bench/ui-selftest.mjs to change the sample from outside the app. */
+const cue = (name: string) => backend.selftestLog(`ui-cue ${name}`)
+
+const one = (selector: string) => document.querySelector<HTMLElement>(selector)
+const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)]
+const attr = (value: string) => CSS.escape(value)
+
+async function waitFor(what: string, condition: () => Promise<boolean> | boolean, ms = WAIT_MS) {
+  if (!(await pollUntil(condition, ms)))
+    throw new Error(`timed out after ${seconds(ms)} waiting for ${what}`)
+}
+
+async function element(what: string, selector: string): Promise<HTMLElement> {
+  await waitFor(what, () => one(selector) !== null)
+  const found = one(selector)
+  if (found === null) throw new Error(`${what} went away`)
+  return found
+}
+
+/** A few frames drawn: whatever was asked for is laid out and painted. */
+async function frames(count = 3) {
+  await mustBeDrawn()
+  for (let frame = 0; frame < count; frame += 1)
+    await within("an animation frame", nextFrame(), 5000)
+}
+
+const view = () => one("[data-page-view]")
+const rows = () => all("[data-task-row]")
+
+/**
+ * Scrolls `scroller` to `top` as a person's wheel would, as far as the page can tell: a wheel
+ * event first (scripted ones do not scroll by themselves), then the scroll.
+ */
+function wheelTo(scroller: HTMLElement, top: number) {
+  scroller.dispatchEvent(
+    new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: top - scroller.scrollTop })
+  )
+  scroller.scrollTop = top
+}
+
+/** The row under a point of the view (left of its middle, half way down), and where it is. */
+function rowAt(scroller: HTMLElement) {
+  const box = scroller.getBoundingClientRect()
+  const x = box.left + Math.min(240, box.width / 3)
+  const y = box.top + scroller.clientHeight / 2
+  const row = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-task-row]")
+  const top = row === null || row === undefined ? Number.NaN : row.getBoundingClientRect().top
+  return {
+    branch: row?.dataset["taskRow"],
+    top,
+    scrollTop: scroller.scrollTop,
+    // Where the view is in the window, and where the row is in the view's content: a row
+    // that moved on screen because the view scrolled, or because the page around it moved.
+    viewTop: box.top,
+    inContent: top - box.top + scroller.scrollTop,
+    scrollHeight: scroller.scrollHeight,
+  }
+}
+
+/** How an inner box takes the wheel at its ends: `contain` while it is marked `.holds`. */
+const holds = (box: HTMLElement) => getComputedStyle(box).overscrollBehaviorY
+
+const sameRowSamePlace = (before: ReturnType<typeof rowAt>, after: ReturnType<typeof rowAt>) =>
+  before.branch !== undefined &&
+  before.branch === after.branch &&
+  Math.abs(before.top - after.top) <= 1
+
+const repoIdOf = async (path: string) => {
+  const found = (await backend.repoList()).find((repository) => repository.path === path)
+  if (found === undefined) throw new Error(`${path} is not registered`)
+  return found.id
+}
+
+async function openList(router: AnyRouter, id: number) {
+  await within(
+    "the navigation to the task list",
+    router.navigate({ to: "/repos/$repoId", params: { repoId: String(id) } }),
+    WAIT_MS
+  )
+  await waitFor("the task list's rows", () => rows().length > 400)
+  await frames()
+}
+
+/** The thumb of the segmented control on the task page, and the tab it should be under. */
+function thumbState() {
+  const thumb = one("[data-slot=tabs-list] > [data-seg-thumb]")
+  const active = one("[data-slot=tabs-list] > [data-active]")
+  return {
+    gliding: thumb?.getAnimations().some((animation) => animation.playState === "running"),
+    x: thumb === null ? Number.NaN : new DOMMatrixReadOnly(getComputedStyle(thumb).transform).m41,
+    width: thumb?.offsetWidth,
+    target: active?.offsetLeft,
+    targetWidth: active?.offsetWidth,
+  }
+}
+
+/** The mouse's side button `button` (3 back, 4 forward), pressed and released. */
+function side(button: number) {
+  for (const type of ["mousedown", "mouseup"])
+    document.body.dispatchEvent(new MouseEvent(type, { button, bubbles: true, cancelable: true }))
+}
+
+async function run(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  args: UiArgs,
+  checks: Checks,
+  report: Report
+) {
+  log("registering the sample")
+  await within("adding the sample", backend.repoAdd(args.repo), WAIT_MS)
+  await within("adding the second repository", backend.repoAdd(args.doomed), WAIT_MS)
+  await queryClient.invalidateQueries()
+  const id = await repoIdOf(args.repo)
+  const second = await repoIdOf(args.doomed)
+  await openList(router, id)
+  const scroller = view()
+  if (scroller === null) throw new Error("the task list has no scrolling view")
+  report["rows"] = rows().length
+
+  // The long list scrolled as a person would, a frame at a time.
+  log("scrolling the long list")
+  await animationsEnded()
+  const scrolled = await recordFrames(SCROLL_FRAMES, (frame) => {
+    const down = frame < SCROLL_FRAMES / 2
+    wheelTo(scroller, scroller.scrollTop + (down ? SCROLL_STEP_PX : -SCROLL_STEP_PX))
+  })
+  report["longListScroll"] = { ...scrolled, rows: rows().length, stepPx: SCROLL_STEP_PX }
+
+  // Rule 5: the capsule after a screen, gone at the top.
+  log("the scroll capsule")
+  const ends = await element("the scroll capsule", "[data-scroll-ends]")
+  wheelTo(scroller, 0)
+  await frames()
+  const atTop = ends.dataset["on"]
+  wheelTo(scroller, Math.round(scroller.clientHeight * 0.6))
+  await frames()
+  const underAScreen = ends.dataset["on"]
+  wheelTo(scroller, scroller.clientHeight * 3)
+  await frames()
+  const pastAScreen = ends.dataset["on"]
+  const upDisabledMidway = one("[data-action=scroll-to-top]")?.getAttribute("aria-disabled")
+  press(await element("Scroll to top", "[data-action=scroll-to-top]"))
+  const backAtTop = await pollUntil(() => scroller.scrollTop === 0, 5000)
+  await frames(4)
+  // It stays while it has the focus (or the pointer), as Magpie's does; then goes.
+  const heldWhileFocused = ends.dataset["on"]
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  await frames(4)
+  const afterTop = ends.dataset["on"]
+  wheelTo(scroller, scroller.scrollHeight)
+  await frames()
+  const atFoot = ends.dataset["on"]
+  report["capsule"] = {
+    atTop,
+    underAScreen,
+    pastAScreen,
+    upDisabledMidway,
+    backAtTop,
+    heldWhileFocused,
+    afterTop,
+    atFoot,
+  }
+  checks["capsuleShowsPastAScreen"] =
+    atTop === "false" && underAScreen === "false" && pastAScreen === "true"
+  checks["capsuleStaysWhileItHasTheFocus"] = heldWhileFocused === "true"
+  checks["capsuleScrollsToTheTopAndGoes"] =
+    backAtTop && afterTop === "false" && upDisabledMidway === "false"
+  checks["capsuleKeepsClearOfTheFoot"] = atFoot === "false"
+
+  // Rule 3: a live refresh adds a row above the reader, then takes it away again.
+  log("a live refresh while scrolled")
+  wheelTo(scroller, Math.round(scroller.scrollHeight / 3))
+  await frames(4)
+  const before = rowAt(scroller)
+  const count = rows().length
+  // What the keeper heard and did while each change came in, so a failure explains itself.
+  const keeper = keeperOf(scroller)
+  const watched = () => {
+    if (keeper === undefined) return () => ({ keeper: "none" })
+    const { putBack, held, pinned, restored } = keeper.stats
+    const start = {
+      anchors: keeper.anchorsNow(),
+      readerOpen: readerTurn(),
+      scrollTop: scroller.scrollTop,
+      scrollHeight: scroller.scrollHeight,
+    }
+    keeper.trace = []
+    return () => {
+      const trace = keeper.trace ?? []
+      keeper.trace = undefined
+      return {
+        start,
+        trace,
+        did: {
+          putBack: keeper.stats.putBack - putBack,
+          held: keeper.stats.held - held,
+          pinned: keeper.stats.pinned - pinned,
+          restored: keeper.stats.restored - restored,
+        },
+        anchorsAfter: keeper.anchorsNow(),
+        notice: one("[data-error-notice]") !== null,
+      }
+    }
+  }
+  let done = watched()
+  await cue("new-branch")
+  await waitFor("the new branch's row", () => rows().length === count + 1, 20_000)
+  await frames(4)
+  const added = { ...rowAt(scroller), keeper: done() }
+  done = watched()
+  await cue("drop-branch")
+  await waitFor("the branch's row to go", () => rows().length === count, 20_000)
+  await frames(4)
+  const dropped = { ...rowAt(scroller), keeper: done() }
+  report["liveRefresh"] = { before, added, dropped }
+  checks["rowAddedAboveMovesNothing"] =
+    sameRowSamePlace(before, added) && added.scrollTop > before.scrollTop
+  checks["rowTakenAwayAboveMovesNothing"] = sameRowSamePlace(before, dropped)
+
+  // Rule 1: a click scrolls nothing; what was clicked stays under the pointer.
+  log("clicks")
+  const middle = rowAt(scroller)
+  const target = one(`[data-task-row="${attr(middle.branch ?? "")}"]`)
+  const menuButton = target?.querySelector<HTMLElement>("[data-row-menu]")
+  if (target === null || menuButton === null || menuButton === undefined)
+    throw new Error("no row under the middle of the list")
+  const buttonTop = menuButton.getBoundingClientRect().top
+  press(menuButton)
+  await element("the row's menu", '[role="menu"][data-open]')
+  await frames()
+  const withMenu = { scrollTop: scroller.scrollTop, top: menuButton.getBoundingClientRect().top }
+  // A pick that shows a pill at the foot of the window.
+  replaceClipboard(async () => {})
+  try {
+    press(await element("Copy branch name", '[role="menu"][data-open] [data-action="copy-branch"]'))
+    await element("the status pill", "[data-status-pill]")
+  } finally {
+    replaceClipboard(undefined)
+  }
+  // The menu gone (its closing animation played): where the focus went, closed with the mouse.
+  await waitFor("the menu to close", () => one('[role="menu"]') === null, 5000)
+  await frames()
+  const afterPick = { scrollTop: scroller.scrollTop, top: menuButton.getBoundingClientRect().top }
+  const focusAfterMouseClose = document.activeElement
+  report["clicks"] = {
+    middle,
+    buttonTop,
+    withMenu,
+    afterPick,
+    focusAfterMouseClose:
+      focusAfterMouseClose instanceof HTMLElement
+        ? focusAfterMouseClose.dataset["taskLink"] !== undefined
+          ? "the row's link"
+          : focusAfterMouseClose.matches("[data-row-menu]")
+            ? "the menu button"
+            : focusAfterMouseClose.outerHTML.slice(0, 160)
+        : null,
+  }
+  checks["openingAMenuScrollsNothing"] =
+    withMenu.scrollTop === middle.scrollTop && Math.abs(withMenu.top - buttonTop) <= 1
+  checks["pickingFromAMenuScrollsNothing"] =
+    afterPick.scrollTop === middle.scrollTop && Math.abs(afterPick.top - buttonTop) <= 1
+  checks["mouseCloseLeavesTheFocusOnTheRowsLink"] =
+    focusAfterMouseClose instanceof HTMLElement &&
+    focusAfterMouseClose.dataset["taskLink"] === middle.branch
+  // Closed from the keyboard (Escape): back on the button, as Magpie does.
+  await pollUntil(() => one('[role="menu"]') === null, 3000)
+  press(menuButton)
+  const reopened = await pollUntil(() => one('[role="menu"][data-open]') !== null, 3000)
+  key("Escape", one('[role="menu"][data-open]') ?? menuButton)
+  await pollUntil(() => one('[role="menu"]') === null, 3000)
+  await frames()
+  report["keyboardClose"] = { reopened, focusIsTheButton: document.activeElement === menuButton }
+  checks["escapeReturnsTheFocusToTheMenuButton"] = reopened && document.activeElement === menuButton
+
+  // A click on a row, then a row comes in above it while the click holds it.
+  const held = rowAt(scroller)
+  const heldRow = one(`[data-task-row="${attr(held.branch ?? "")}"]`)
+  // Its middle part, not a control in it.
+  const heldPart = heldRow?.querySelector<HTMLElement>(":scope > div") ?? heldRow
+  if (heldPart === null) throw new Error("no row to click")
+  press(heldPart)
+  const heldCount = rows().length
+  await cue("new-branch")
+  await waitFor("the new branch's row", () => rows().length === heldCount + 1, 20_000)
+  await frames(4)
+  const whileHeld = rowAt(scroller)
+  report["clickHold"] = { held, whileHeld }
+  checks["clickedRowStaysUnderThePointer"] = sameRowSamePlace(held, whileHeld)
+  await cue("drop-branch")
+  await waitFor("the branch's row to go", () => rows().length === heldCount, 20_000)
+  await frames(4)
+
+  // Rule 3: to a task and back, with the list still cached, then without it.
+  for (const cache of ["warm", "evicted"] as const) {
+    log(`to a task and back (${cache} cache)`)
+    const listView = view()
+    if (listView === null) throw new Error("the list has no view")
+    wheelTo(listView, Math.round(listView.scrollHeight / 2))
+    await frames(4)
+    const left = rowAt(listView)
+    const link = await element("the row's link", `[data-task-link="${attr(left.branch ?? "")}"]`)
+    const previous = detailDiffView.get()
+    press(link)
+    await waitFor("the task's page", () => one("[data-back]") !== null)
+    await waitFor(
+      "its diff view",
+      () => detailDiffView.get() !== null && detailDiffView.get() !== previous
+    )
+    await frames()
+    if (cache === "evicted") queryClient.removeQueries({ queryKey: queryKeys.overview(id) })
+    // Back by the keyboard: Escape for one, ⌘[ for the other (rule 14).
+    if (cache === "warm") key("Escape", document.body)
+    else
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "[", metaKey: true, bubbles: true, cancelable: true })
+      )
+    await waitFor(
+      "the list again",
+      () => rows().length > 400 && one("[data-back]") === null,
+      20_000
+    )
+    const restored = await pollUntil(() => {
+      const again = view()
+      return again !== null && sameRowSamePlace(left, rowAt(again))
+    }, 10_000)
+    await frames(4)
+    const back = view()
+    const after = back === null ? undefined : rowAt(back)
+    report[`backAndForth_${cache}`] = { left, after }
+    checks[
+      cache === "warm"
+        ? "backToTheListFindsItWhereItWasLeft"
+        : "backToAListReadAgainFindsItWhereItWasLeft"
+    ] = restored && after !== undefined && sameRowSamePlace(left, after)
+  }
+
+  // Rule 14: forward again with ⌘], back with the mouse's back button, forward with its forward one.
+  log("back and forward")
+  const listHref = router.state.location.href
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "]", metaKey: true, bubbles: true, cancelable: true })
+  )
+  const forwardByKey = await pollUntil(() => one("[data-back]") !== null, 10_000)
+  await frames()
+  side(3)
+  const backByMouse = await pollUntil(() => router.state.location.href === listHref, 10_000)
+  await waitFor("the list again", () => rows().length > 400)
+  await frames()
+  side(4)
+  const forwardByMouse = await pollUntil(() => one("[data-back]") !== null, 10_000)
+  await frames()
+  report["backForward"] = { forwardByKey, backByMouse, forwardByMouse }
+  checks["commandBracketsGoBackAndForward"] = forwardByKey
+  checks["mouseSideButtonsGoBackAndForward"] = backByMouse && forwardByMouse
+
+  // The base task: checked out in the main checkout, so its page has the Unstaged and Staged
+  // tabs, and a drawer.
+  await within(
+    "the navigation to the base task",
+    router.navigate({
+      to: "/repos/$repoId/task",
+      params: { repoId: String(id) },
+      search: { branch: "main" },
+    }),
+    WAIT_MS
+  )
+  await waitFor("the base task's page", () => one('[data-tab="staged"]') !== null)
+  await frames()
+
+  // Rule 5 over the diff: the runner left a long new file in the main checkout, so the
+  // Unstaged diff runs past a screen. The capsule lies over the diff and scrolls the diff's
+  // own scroller.
+  log("the capsule over a diff")
+  await waitFor("the diff view", () => detailDiffView.get() !== null)
+  await within(
+    "the diff to load",
+    detailDiffView.get()?.probe.loaded() ?? Promise.resolve(),
+    30_000
+  )
+  const diffScroller = detailDiffView.get()?.probe.scroller() ?? null
+  if (diffScroller === null) throw new Error("the diff has no scroller")
+  await waitFor(
+    "the diff to run past a screen",
+    () => diffScroller.scrollHeight > diffScroller.clientHeight * 2
+  )
+  const diffEnds = await element("the diff's capsule", "[role=tabpanel] [data-scroll-ends]")
+  await frames()
+  const diffAtTop = diffEnds.dataset["on"]
+  wheelTo(diffScroller, Math.round(diffScroller.clientHeight * 1.5))
+  await frames(4)
+  const diffPastAScreen = diffEnds.dataset["on"]
+  press(await element("the diff's Scroll to top", "[role=tabpanel] [data-action=scroll-to-top]"))
+  const diffBackAtTop = await pollUntil(() => diffScroller.scrollTop === 0, 5000)
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  await frames(4)
+  const diffAfterTop = diffEnds.dataset["on"]
+  report["diffCapsule"] = {
+    scrollHeight: diffScroller.scrollHeight,
+    clientHeight: diffScroller.clientHeight,
+    diffAtTop,
+    diffPastAScreen,
+    diffBackAtTop,
+    diffAfterTop,
+  }
+  checks["capsuleOverTheDiffShowsPastAScreen"] = diffAtTop === "false" && diffPastAScreen === "true"
+  checks["capsuleOverTheDiffScrollsItToTheTop"] = diffBackAtTop && diffAfterTop === "false"
+
+  // Escape in a menu closes the menu only: the page's back control is not pressed with it.
+  log("Escape in a menu")
+  const hrefBefore = router.state.location.href
+  press(await element("the task's menu", "[data-top-bar] [data-row-menu]"))
+  const pageMenu = await element("the task's menu", '[role="menu"][data-open]')
+  key("Escape", pageMenu)
+  await waitFor("the menu to close", () => one('[role="menu"]') === null, 5000)
+  await frames(4)
+  report["escapeInAMenu"] = {
+    hrefBefore,
+    hrefAfter: router.state.location.href,
+    backShown: one("[data-back]") !== null,
+  }
+  checks["escapeInAMenuStaysOnThePage"] =
+    router.state.location.href === hrefBefore && one("[data-back]") !== null
+
+  // Rule 11: the drawer open, the top bar and the sidebar are inert; Escape closes the drawer
+  // alone and leaves the page where it is.
+  log("the drawer")
+  press(await element("the details button", '[data-action="task-details"]'))
+  await element("the drawer", '[data-drawer="task"]')
+  await frames()
+  const inertWithDrawer = {
+    sidebar: one("aside")?.inert,
+    topBar: one("[data-top-bar]")?.inert,
+  }
+  key("Escape", document.activeElement ?? document.body)
+  await waitFor("the drawer to close", () => one("[data-modal-popup]") === null)
+  await frames()
+  const inertAfter = { sidebar: one("aside")?.inert, topBar: one("[data-top-bar]")?.inert }
+  const stillOnTheTask = one("[data-back]") !== null
+  report["drawer"] = { inertWithDrawer, inertAfter, stillOnTheTask }
+  checks["shellIsInertUnderTheDrawer"] =
+    inertWithDrawer.sidebar === true && inertWithDrawer.topBar === true
+  checks["shellComesBackAfterTheDrawer"] =
+    inertAfter.sidebar === false && inertAfter.topBar === false
+  checks["escapeClosesTheDrawerOnly"] = stillOnTheTask
+
+  // The segmented control's thumb glides to a new tab, and stands still with less motion.
+  log("the tabs' thumb")
+  const tab = (name: string) => one(`[data-tab="${name}"]`)
+  await element("the staged tab", '[data-tab="staged"]')
+  press(tab("staged") ?? document.body)
+  await frames(2)
+  const gliding = thumbState()
+  await pollUntil(() => thumbState().gliding === false, 3000)
+  await frames()
+  const landed = thumbState()
+  setPreference("motion", "reduce")
+  await frames()
+  const reduced = document.documentElement.dataset["motion"]
+  press(tab("unstaged") ?? document.body)
+  await frames(2)
+  const still = thumbState()
+  setPreference("motion", "system")
+  await frames()
+  report["thumb"] = {
+    gliding,
+    landed,
+    reduced,
+    still,
+    motionAfter: document.documentElement.dataset["motion"] ?? null,
+  }
+  checks["thumbGlidesToTheChosenTab"] =
+    gliding.gliding === true &&
+    landed.gliding === false &&
+    Math.abs(landed.x - (landed.target ?? -1)) <= 1
+  checks["thumbStandsStillWithLessMotion"] =
+    reduced === "reduce" && still.gliding === false && Math.abs(still.x - (still.target ?? -1)) <= 1
+  checks["motionSettingCanBeUndone"] = document.documentElement.dataset["motion"] === undefined
+
+  // The sidebar's selection springs from row to row.
+  log("the sidebar's spring")
+  await within(
+    "the navigation",
+    router.navigate({ to: "/repos/$repoId", params: { repoId: String(second) } }),
+    WAIT_MS
+  )
+  const shape = await element("the sidebar's highlight", "aside ul > [data-nav-hl]")
+  const secondRow = await element(
+    "the second repository's row",
+    `aside [data-repository-path="${attr(args.doomed)}"]`
+  )
+  await pollUntil(
+    () => Math.abs(new DOMMatrixReadOnly(shape.style.transform).m42 - secondRow.offsetTop) < 0.5,
+    3000
+  )
+  const firstRow = await element(
+    "the first repository's row",
+    `aside [data-repository-path="${attr(args.repo)}"]`
+  )
+  const positions: Array<number> = []
+  const goingTo = router.navigate({ to: "/repos/$repoId", params: { repoId: String(id) } })
+  for (let frame = 0; frame < 40; frame += 1) {
+    await within("an animation frame", nextFrame(), 5000)
+    positions.push(Math.round(new DOMMatrixReadOnly(shape.style.transform).m42 * 10) / 10)
+  }
+  await within("the navigation", goingTo, WAIT_MS)
+  const between = positions.filter(
+    (y) =>
+      y > Math.min(firstRow.offsetTop, secondRow.offsetTop) + 0.5 &&
+      y < Math.max(firstRow.offsetTop, secondRow.offsetTop) - 0.5
+  ).length
+  report["sidebarSpring"] = {
+    from: secondRow.offsetTop,
+    to: firstRow.offsetTop,
+    positions,
+    framesBetween: between,
+  }
+  checks["sidebarHighlightSpringsToTheChosenRow"] =
+    between >= 3 && Math.abs((positions.at(-1) ?? Number.NaN) - firstRow.offsetTop) < 0.5
+
+  // Rule 4: an inner box takes the wheel only while it overflows. A box made for the test
+  // inside the page: scripted wheel events do not scroll, so only the marking is checked.
+  log("inner scrollers")
+  await openList(router, id)
+  const page = view()?.firstElementChild
+  if (!(page instanceof HTMLElement)) throw new Error("the list has no content")
+  const box = (tall: boolean) => {
+    const outer = document.createElement("div")
+    outer.style.cssText = "height:80px;overflow-y:auto"
+    const inner = document.createElement("div")
+    inner.style.height = tall ? "300px" : "40px"
+    outer.append(inner)
+    page.prepend(outer)
+    return outer
+  }
+  const overflowing = box(true)
+  const short = box(false)
+  // Boxes are marked once the frame after the pointer came over them has been drawn, and not
+  // while a wheel gesture goes on (holds.ts): no wheel for a while, then each box in turn.
+  await sleep(400)
+  hover(
+    overflowing.firstElementChild instanceof HTMLElement
+      ? overflowing.firstElementChild
+      : overflowing
+  )
+  const overflowingMarked = await pollUntil(() => holds(overflowing) === "contain", 2000)
+  hover(short.firstElementChild instanceof HTMLElement ? short.firstElementChild : short)
+  await frames(3)
+  await sleep(100)
+  const marks = {
+    overflowing: holds(overflowing),
+    overflowingMarked,
+    short: holds(short),
+  }
+  leave(short)
+  overflowing.remove()
+  short.remove()
+  report["innerScrollers"] = marks
+  checks["innerScrollerHoldsTheWheelOnlyWhenItOverflows"] =
+    marks.overflowing === "contain" && marks.short !== "contain"
+
+  // Rule 2 and rule 13, in Settings.
+  log("settings: typing and rows that open")
+  await within("the navigation to /settings", router.navigate({ to: "/settings" }), WAIT_MS)
+  const pathRow = await element("PATH's row", "[data-path-source]")
+  const toggle = pathRow.querySelector<HTMLElement>("[data-fold-toggle]")
+  const words = pathRow.querySelector<HTMLElement>(".text-muted-foreground")
+  if (toggle === null || words === null) throw new Error("PATH's row has no fold")
+  const expandedBefore = toggle.getAttribute("aria-expanded")
+  press(words)
+  await frames()
+  const expandedByRow = toggle.getAttribute("aria-expanded")
+  const label = pathRow.querySelector<HTMLElement>("[data-fold-panel] [data-path-label]")
+  replaceClipboard(async () => {})
+  try {
+    if (label !== null) label.click()
+    await frames()
+  } finally {
+    replaceClipboard(undefined)
+  }
+  const expandedAfterLabel = toggle.getAttribute("aria-expanded")
+  report["disclosureRow"] = { expandedBefore, expandedByRow, expandedAfterLabel }
+  checks["rowClickOpensItsFold"] = expandedBefore === "false" && expandedByRow === "true"
+  checks["aControlInTheRowKeepsItsClick"] = label !== null && expandedAfterLabel === "true"
+  // The page is now taller than the window (PATH's folders open): type where it is scrolled.
+  const settingsView = view()
+  if (settingsView === null) throw new Error("Settings has no view")
+  const choose = await element("git's fold", '[data-tool-choose="git"] [data-fold-toggle]')
+  press(choose)
+  const input = await element("git's path field", '[data-tool-input="git"]')
+  await frames(6)
+  const inputAt =
+    settingsView.scrollTop +
+    input.getBoundingClientRect().top -
+    settingsView.getBoundingClientRect().top
+  wheelTo(settingsView, Math.max(0, inputAt - 120))
+  await frames(4)
+  const typedFrom = { scrollTop: settingsView.scrollTop, top: input.getBoundingClientRect().top }
+  input.focus()
+  for (const letter of "/nonexistent/gitool/git") {
+    document.execCommand("insertText", false, letter)
+    await within("an animation frame", nextFrame(), 5000)
+  }
+  await frames()
+  const typedTo = { scrollTop: settingsView.scrollTop, top: input.getBoundingClientRect().top }
+  report["typing"] = {
+    typedFrom,
+    typedTo,
+    scrollable: settingsView.scrollHeight > settingsView.clientHeight,
+  }
+  checks["typingMovesNothing"] =
+    settingsView.scrollHeight > settingsView.clientHeight &&
+    typedFrom.scrollTop === typedTo.scrollTop &&
+    Math.abs(typedFrom.top - typedTo.top) <= 1
+  report["keeper"] = {
+    matchMediaReducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  }
+}
+
+/** Runs the check; see `UiArgs`. Reports every check by name; `error` lists the failed ones. */
+export async function runUiCheck(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  args: UiArgs
+): Promise<Report> {
+  const { checks, decidedAt } = trackedChecks()
+  const report: Report = { check: "ui", checks }
+  step = "starting"
+  await judgeRun({
+    report,
+    checks,
+    decidedAt,
+    step: () => step,
+    run: () => run(router, queryClient, args, checks, report),
+    what: "the ui check to finish",
+    limitMs: PHASE_MS,
+  })
+  report["viewport"] = `${window.innerWidth}x${window.innerHeight}`
+  report["hasFocus"] = document.hasFocus()
+  return report
+}

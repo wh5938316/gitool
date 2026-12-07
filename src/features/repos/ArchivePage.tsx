@@ -166,7 +166,13 @@ function ArchivedRow({
     <MenuRow
       label={`Actions for ${repository.name}`}
       items={items}
-      render={<li className={ROW} data-archived-row={repository.path} />}
+      render={
+        <li
+          className={ROW}
+          data-archived-row={repository.path}
+          data-scroll-key={`archived:${repository.path}`}
+        />
+      }
     >
       <FolderGit2Icon className="size-[18px] shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">

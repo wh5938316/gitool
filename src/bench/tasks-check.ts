@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
+import { judgeRun, trackedChecks } from "@/bench/frames"
 import { checkPathLabel, hoveredPath, pathsShownWhole } from "@/bench/paths-check"
 import { hover, key as pressKey, leave, press, rightClick } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
@@ -77,8 +78,9 @@ const go = (router: AnyRouter, to: string, params?: Record<string, string>) =>
 
 /**
  * Polls `condition` (which may ask the backend) until it holds; after `ms`, false, and
- * the wait is listed in the report. No animation frames: nothing checked here needs the
- * window drawn (except what `skip` records), so the check also runs while it is not.
+ * the wait is listed in the report. Polls without animation frames; a window that is not
+ * drawn ends the whole check as void anyway (`whileDrawn`), since popups that wait for
+ * their exit animations never close in it.
  */
 async function eventually(
   what: string,
@@ -807,7 +809,7 @@ export async function runTasksCheck(
   queryClient: QueryClient,
   args: TasksArgs
 ): Promise<Report> {
-  const checks: Checks = {}
+  const { checks, decidedAt } = trackedChecks()
   const report: Report = {
     check: "tasks",
     phase: args.phase,
@@ -816,21 +818,19 @@ export async function runTasksCheck(
   }
   step = "starting"
   timeouts = []
-  const run =
+  const run = () =>
     args.phase === "archive"
       ? archivePhase(router, args, checks, report)
       : mainPhase(router, queryClient, args, checks, report)
-  try {
-    await within(`the ${args.phase} phase to finish`, run, PHASE_MS)
-  } catch (error) {
-    report["error"] =
-      `stopped at "${step}": ${error instanceof Error ? error.message : String(error)}`
-  }
+  await judgeRun({
+    report,
+    checks,
+    decidedAt,
+    step: () => step,
+    run,
+    what: `the ${args.phase} phase to finish`,
+    limitMs: PHASE_MS,
+  })
   if (timeouts.length > 0) report["timeouts"] = timeouts
-  if (report["error"] !== undefined) return report
-  const failed = Object.entries(checks)
-    .filter(([, ok]) => !ok)
-    .map(([name]) => name)
-  if (failed.length > 0) report["error"] = `failed: ${failed.join(", ")}`
   return report
 }

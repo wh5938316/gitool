@@ -1,7 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
+import { judgeRun, trackedChecks } from "@/bench/frames"
 import { looksBlank, nextFrame } from "@/bench/measure"
+import { PageEvents, earlyEvents } from "@/bench/page-events"
 import { press } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
 import type { DiffViewHandle } from "@/features/diff/session"
@@ -185,11 +187,14 @@ async function run(
   window.addEventListener("focus", () => {
     focusAt.push(Date.now())
   })
-  let fetchCount = 0
-  queryClient.getQueryCache().subscribe((event) => {
-    if (event.type === "updated" && event.action.type === "fetch") fetchCount += 1
-  })
-  const fetches = () => fetchCount
+  // Every fetch since the page started, by query key, beside the events that can start one.
+  let events = earlyEvents.current
+  if (events === undefined) {
+    events = new PageEvents()
+    events.fetchesOf(queryClient)
+  }
+  const pageEvents = events
+  const fetches = () => pageEvents.events.filter((entry) => entry.event === "fetch").length
 
   log("registering the sample")
   const repo = (await ask("adding the repository", backend.repoAdd(args.repo))).repository
@@ -215,7 +220,11 @@ async function run(
   await within("reloading the diff", view.reload(), 60_000)
   await ask("a status", backend.locationStatus(args.repo))
   await ask("a fingerprint", backend.diffFingerprint(args.repo))
+  // Where PATH came from: while a remembered PATH is being confirmed, Settings' query asks
+  // again every second (queries.ts). A fresh database remembers nothing, so it must not.
+  const environment = (await ask("the environment", backend.toolsInfo())).pathSource
   const readFetches = fetches()
+  const idleFromPage = performance.now()
   log(`idle: ${seconds(idleMs)} without changes`)
   const idleFrom = Date.now()
   await sleep(idleMs)
@@ -227,6 +236,18 @@ async function run(
     ...idle,
     queryFetches: idleAfter.fetches - readFetches,
     focused: idleFocused,
+    pathSource: environment.kind,
+    // What fetched, and what happened to the page meanwhile (page time, ms).
+    fromMs: Math.round(idleFromPage),
+    fetchesDuring: pageEvents.fetchesSince(idleFromPage),
+    eventsDuring: pageEvents.since(idleFromPage).filter((entry) => entry.event !== "fetch"),
+  }
+  report["pageStart"] = {
+    visibility: pageEvents.initialVisibility,
+    focused: pageEvents.initialFocus,
+    eventsBeforeIdle: pageEvents.events.filter(
+      (entry) => entry.atMs < idleFromPage && entry.event !== "fetch"
+    ),
   }
   checks["idleRefreshesNothing"] =
     !idleFocused &&
@@ -291,7 +312,9 @@ async function run(
     windowMs: burstMs,
     ...burst,
     rescans: burstAfter.watch.rescans - burstBefore.watch.rescans,
-    lostEvents: burstAfter.watch.errors.filter((error) => error.startsWith("events were lost")),
+    lostEvents: burstAfter.watch.errors
+      .map((error) => error.message)
+      .filter((message) => message.startsWith("events were lost")),
     focused: focusedDuring(burstFrom, Date.now()),
   }
   // At most one refresh per second of the window is the design limit. Ignored writes alone
@@ -539,23 +562,17 @@ export async function runWatchCheck(
   queryClient: QueryClient,
   args: WatchArgs
 ): Promise<Report> {
-  const checks: Checks = {}
+  const { checks, decidedAt } = trackedChecks()
   const report: Report = { check: "watch", visibility: document.visibilityState, checks }
   step = "starting"
-  try {
-    await within(
-      "the watch check to finish",
-      run(router, queryClient, args, checks, report),
-      PHASE_MS
-    )
-  } catch (error) {
-    report["error"] =
-      `stopped at "${step}": ${error instanceof Error ? error.message : String(error)}`
-    return report
-  }
-  const failed = Object.entries(checks)
-    .filter(([, ok]) => !ok)
-    .map(([name]) => name)
-  if (failed.length > 0) report["error"] = `failed: ${failed.join(", ")}`
+  await judgeRun({
+    report,
+    checks,
+    decidedAt,
+    step: () => step,
+    run: () => run(router, queryClient, args, checks, report),
+    what: "the watch check to finish",
+    limitMs: PHASE_MS,
+  })
   return report
 }

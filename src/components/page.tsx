@@ -1,5 +1,11 @@
+import { useRouterState } from "@tanstack/react-router"
 import { cn } from "cn"
 import type * as React from "react"
+import { useLayoutEffect, useRef, useState } from "react"
+
+import { useModalOpen } from "@/components/modal-state"
+import { ScrollKeeper } from "@/features/scroll/keeper"
+import { ScrollEnds } from "@/features/scroll/ScrollEnds"
 
 /**
  * The page layout, after Magpie: a 46px bar across the top saying what the page is and
@@ -7,7 +13,10 @@ import type * as React from "react"
  * centred, made of section heads and cards of rows.
  */
 
-/** The bar across the top of a page: what it is on the left, its actions on the right. */
+/**
+ * The bar across the top of a page: what it is on the left, its actions on the right. Inert
+ * while a dialog or the drawer is open (Magpie's rule 11).
+ */
 export function TopBar({
   children,
   actions,
@@ -17,9 +26,11 @@ export function TopBar({
   actions?: React.ReactNode
   className?: string
 }) {
+  const covered = useModalOpen()
   return (
     <header
       data-top-bar
+      inert={covered}
       className={cn("flex h-[46px] shrink-0 items-center gap-3 pr-2.5 pl-4", className)}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">{children}</div>
@@ -42,19 +53,48 @@ export function PageTitle({
 /**
  * The page's scrolling view. Its content settles in when the page opens and is at most
  * 1200px wide; the scrollbar's room is kept, so content does not shift when it appears.
+ *
+ * It holds still (`ScrollKeeper`): a click never scrolls it, nor does typing, nor data coming
+ * in; coming back to the page finds it where it was left. Rows that mark themselves with
+ * `data-scroll-key` are what stays in place. Past a screen down, a capsule at its lower right
+ * scrolls to the top or the bottom (`ScrollEnds`).
  */
 export function PageView({ children, className, ...props }: React.ComponentProps<"div">) {
+  const view = useRef<HTMLDivElement>(null)
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const room = useRef<HTMLDivElement>(null)
+  // Where it is left is remembered per page: the route with its search.
+  const memoryKey = useRouterState({ select: (state) => state.location.href })
+  useLayoutEffect(() => {
+    if (view.current === null || content.current === null || room.current === null) return undefined
+    const keeper = new ScrollKeeper(view.current, content.current, room.current, memoryKey)
+    setScroller(view.current)
+    return () => {
+      keeper.dispose()
+    }
+  }, [memoryKey])
   return (
-    <div className="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto" data-page-view>
+    <div className="relative flex min-h-0 flex-1 flex-col">
       <div
-        className={cn(
-          "mp-view mx-auto flex w-full max-w-[1232px] flex-col px-4 pt-[3px] pb-6",
-          className
-        )}
-        {...props}
+        ref={view}
+        className="relative min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto"
+        data-page-view
       >
-        {children}
+        <div
+          ref={content}
+          className={cn(
+            "mp-view mx-auto flex w-full max-w-[1232px] flex-col px-4 pt-[3px] pb-6",
+            className
+          )}
+          {...props}
+        >
+          {children}
+        </div>
+        {/* Room kept at the foot while what was clicked stays put (`ScrollKeeper`). */}
+        <div ref={room} aria-hidden data-view-room />
       </div>
+      <ScrollEnds scroller={scroller} />
     </div>
   )
 }

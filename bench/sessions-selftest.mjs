@@ -22,6 +22,8 @@ import { appendFileSync, readFileSync, renameSync, rmSync, statSync, writeFileSy
 import { join, resolve } from "node:path"
 import { zstdCompressSync } from "node:zlib"
 
+import { eachLine, findReport } from "./launch.mjs"
+
 /** One launch; the page gives up on its own after 120 s and reports what it has. */
 const LAUNCH_MS = 180_000
 const KILL_AFTER_MS = 5000
@@ -54,13 +56,14 @@ function launch(phase, extra = {}) {
       stdio: ["ignore", "pipe", "pipe"],
     })
     running = child
-    let stdout = ""
+    // Whole lines only: a chunk of output can end in the middle of one (launch.mjs).
+    const stdout = []
     let lastStep = "(the page logged no step)"
-    child.stdout.on("data", (chunk) => (stdout += chunk))
-    child.stderr.on("data", (chunk) => {
-      const text = String(chunk)
-      for (const match of text.matchAll(/\[page\] sessions \+[\d.]+s: (.*)/g)) lastStep = match[1]
-      process.stderr.write(text.replace(/^/gm, "    "))
+    eachLine(child.stdout, (line) => stdout.push(line))
+    eachLine(child.stderr, (line) => {
+      const match = line.match(/^\[page\] sessions \+[\d.]+s: (.*)$/)
+      if (match !== null) lastStep = match[1]
+      process.stderr.write(`    ${line}\n`)
     })
     let timedOut = false
     const timer = setTimeout(() => {
@@ -71,8 +74,8 @@ function launch(phase, extra = {}) {
     child.on("close", () => {
       clearTimeout(timer)
       running = undefined
-      const line = stdout.split("\n").find((row) => row.startsWith("GITOOL_SELFTEST_RESULT "))
-      if (line !== undefined) done(JSON.parse(line.slice("GITOOL_SELFTEST_RESULT ".length)))
+      const report = findReport(stdout)
+      if (report !== undefined) done(report)
       else if (timedOut)
         done({ phase, error: `no report within ${LAUNCH_MS / 1000} s; last step: ${lastStep}` })
       else done({ phase, error: `the app exited without reporting; last step: ${lastStep}` })

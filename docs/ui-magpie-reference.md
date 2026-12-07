@@ -1,13 +1,40 @@
 # Magpie 的设计语言（参考）
 
-从 Magpie（https://github.com/yetone/magpie ，MIT）的 `internal/gui/assets/app.css`、`index.html` 和 `docs/subsystems/gui-shell.md` 的 "Shared UI rules" 一节提取，提取于 2026-12-04。它的 `app.js` 没有读，凡是由脚本驱动的行为（弹簧参数、用户自选强调色如何生效、侧栏自动切换的宽度阈值）这里都没有。落地时以上游文件为准核对数值。
+从 Magpie（https://github.com/yetone/magpie ，MIT）的 `internal/gui/assets/app.css`、`index.html` 和 `docs/subsystems/gui-shell.md` 的 "Shared UI rules" 一节提取，提取于 2026-12-04。第一轮没有读它的 `app.js`；第二轮读了滚动、动效、后退/前进相关的部分（见"第二轮落地"），用户自选强调色如何生效、侧栏自动切换的宽度阈值仍没有。落地时以上游文件为准核对数值。
 
 2026-12-05 第一轮界面改造按这份落地，数值已对着上游 `app.css` 核对（改正和补充的地方见各节"核对"）。落在代码里的位置：
 
 - 令牌：`src/index.css` 的 `--mp-*` 变量（浅色在 `:root`，深色在 `.dark`），再映射到 shadcn 的变量和 Tailwind 4 的 `@theme inline`。shadcn 的 `--accent` 映射到 `--mp-pill`（悬停底色），强调色是 `--primary`/`--tint`。
 - 组件：`src/components/ui/`（shadcn base-nova，按上面的数值改过样式），行菜单 `src/components/row-menu.tsx`，状态胶囊 `src/components/status-pill.tsx`，错误一行加详情 `src/components/error-notice.tsx`，页面骨架（顶栏、1200px 居中的主视图、分区标签、行卡片）`src/components/page.tsx`。
-- 动效：`src/index.css` 的 `mp-*` 关键帧和缓动令牌，加一条全局减少动效规则；没有弹簧。
-- 没有落地：分段控件的滑动滑块和侧栏高亮的弹簧（本轮不做），规则 1 到 5 的滚动稳定和回到顶部胶囊，规则 14 的后退/前进，减少动效的设置项（CSS 已认 `:root[data-motion="reduce"]`，自测截图时用它，但设置页没有开关），Mac 标题栏覆盖（保留系统标题栏）。
+- 动效：`src/index.css` 的 `mp-*` 关键帧和缓动令牌，加一条全局减少动效规则。
+- 没有落地：Mac 标题栏覆盖（保留系统标题栏）。第一轮没做的滚动稳定、滑块、弹簧、后退/前进、外观设置在第二轮补上，见下一节。
+
+## 第二轮落地（2026-12-05）
+
+这一轮读了上游 `app.js`、`scrollends.js`、`backforward.js`，按其中的做法和数值落地：
+
+- **规则 1 到 3（滚动稳定）**：`src/features/scroll/`。`reader.ts` 判断一次滚动是不是读者自己的（滚轮和触控板滑行 250 ms、触摸、滚动键和 Tab 400 ms、按住拖动、按住滚动条，至少再算三帧，最多 2 s）；`keeper.ts` 每个页面视图（`PageView`）一个：不是读者的滚动一律放回，锚点是视口里最先出现的几行 `data-scroll-key`，数据刷新时让锚点行留在原处；点击后 4 s 内被点的东西留在指针下（底部不够时临时垫高）；按路由记住离开时的位置，回来后等锚点行出现再放回（最多等 10 s）。和上游的出入：上游为 macOS 13 写的"连续放回"处理没有做。页面视图上关掉了 WebKit 自带的滚动锚定（`overflow-anchor: none`）：两边都开着时 WebKit 先按它自己选的锚点挪了视图，keeper 无事可做，九次里有一次视图停在差 4px 的地方。
+- **规则 4**：`holds.ts` 给真的溢出的内层滚动区加 `.holds`（`overscroll-behavior-y: contain`），不溢出的不加。和上游的出入：上游每个滚轮和指针经过事件都量一遍；这里每次滚轮手势只量一次（250 ms 内的滚轮算同一手势），指针经过在滚轮手势进行中不量，而且都等这一帧画完、布局干净时再量。
+- **规则 5**：`ScrollEnds.tsx`，样式和行为照上游：滚过一屏出现，回到顶部附近、对话框打开时、滚到底时隐藏（有指针或焦点时保留）；按下平滑滚动，减少动效时直接跳。页面视图里一个，任务页的 diff 上一个（只是盖在 diff 上并滚动它，CodeView 的渲染配置没动；diff 本身没有规则 1 到 3 的放回和锚点）。
+- **分段控件滑块**：`src/components/segment-thumb.ts`，WAAPI 280 ms、`cubic-bezier(.2,.8,.2,1)`，从当前画出的位置滑到新选项。和上游的出入：减少动效时直接放到位（上游不分）。用在任务页的标签页和设置页的分段控件（`src/components/ui/segmented.tsx`）。
+- **侧栏高亮弹簧**：`src/features/repos/nav-highlight.ts`，照上游的 NAV_SPRING（response .42、damping .84，每帧最多 1/30 s、分 4 步积分，位移小于 .25px 且速度小于 4px/s 停），按下就开始滑，取消时滑回；第一次出现淡入 240 ms。
+- **折叠**：高度 .34s 展开、.26s 收起（第一轮已有），这一轮加上内容的淡入和 `translateY(-10px) scale(.985)`（展开 .24s/.32s，收起 .14s/.2s）。
+- **减少动效和外观设置**：设置页最后一组 Appearance：配色 System/Light/Dark，动效 System/Reduced（上游是 Reduce motion 的开关，这里用同一种分段控件）。存在本机 `localStorage` 的 `theme`、`motion`；自测模式只存在内存里，不留下设置。动效选 Reduced 时 `:root[data-motion="reduce"]`，和系统的减少动态效果一样处理；切换配色时 450 ms 交叉淡化。去掉了模板带来的按 `d` 切换配色的快捷键。
+- **规则 11**：`src/components/modal-state.ts`；对话框、确认框、抽屉打开时顶栏和侧栏 `inert`，关上恢复。
+- **规则 13**：设置页可展开的行（PATH、工具的 Choose by hand、监听的问题列表）点行里任何不是控件的地方都展开或收起；展开按钮仍是键盘和读屏的入口，维护 `aria-expanded`。
+- **规则 14**：`src/features/scroll/back-forward.ts`。鼠标侧键、⌘[ / ⌘]、Escape 按下页面上可见、可用的返回控件（`[data-back]`，目前只有任务页的返回箭头）。前进只在刚后退过、中间没去别处时有效（应用不自己记历史）。有菜单、对话框、抽屉、弹出层开着（包括正在关闭的）、焦点在输入框里时不响应；有 tooltip 开着时 Escape 只关 tooltip。
+- **行菜单关闭后的焦点**：键盘关闭（Escape、回车选项）回到 "…" 按钮，同上游；鼠标关闭（点选项、点别处）放到该行自己的链接上（归档行是路径标签），因为 "…" 按钮指针离开就隐藏，焦点留在上面等于停在看不见的地方。上游是鼠标关闭时让焦点落回页面。
+
+**自测和人工检查的分界**：`ui` 自测（`bench/ui-selftest.mjs`）在屏幕上量位置和状态；侧键、⌘[、滚轮都是页面自己造的事件，证明的是页面怎么处理，不证明 WebKit 会把真实输入送到页面。下面这些要人来试：
+
+1. 真实鼠标的后退/前进键在任务页能返回、再前进；真实的 ⌘[ / ⌘]、Escape 同样。
+2. 用鼠标从行的 "…" 菜单选一项后，该行的链接上不出现焦点环；接着按 Tab 从这一行往下走。
+3. 菜单开着时点另一个按钮或输入框，焦点留在被点的东西上，不跳回行的链接。
+4. 用 Tab 走到行上，"…" 出现；回车打开菜单，Escape 关闭，焦点回到 "…" 且看得见。
+5. 归档页用鼠标关闭行菜单后，焦点落在路径标签上时不弹出路径 tooltip。
+6. 规则 4：在不溢出的内层区域滚轮，页面照常滚；溢出的区域滚到头，页面不跟着滚。
+7. 触控板滑行（手指离开后的惯性）和拖动滚动条都不会被放回。
+8. 打开系统的"减少动态效果"后，滑块、侧栏高亮、折叠、胶囊的滚动都不再有动画。
 
 ## 设计令牌（浅色 / 深色）
 
@@ -50,6 +77,7 @@
 - 弹出层：.14s 淡入、.24s 从 `translateY(-6px) scale(.94)` 放大，原点在触发元素；.15s 关闭
 - 折叠 .26s，展开 .34s
 - 减少动效：一条全局规则把所有动画和过渡设为 .01ms，另有设置项 `:root[data-motion="reduce"]`
+- 脚本驱动的（第二轮从 `app.js` 读到）：侧栏高亮弹簧 response .42、damping .84；分段控件滑块 280 ms `cubic-bezier(.2,.8,.2,1)`
 
 ## 布局
 

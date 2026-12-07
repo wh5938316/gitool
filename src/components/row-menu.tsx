@@ -1,6 +1,7 @@
 import { cn } from "cn"
 import { EllipsisIcon } from "lucide-react"
 import type * as React from "react"
+import { useRef } from "react"
 
 import { Button } from "@/components/ui/button"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu"
@@ -18,6 +19,22 @@ import {
 const REVEAL =
   "opacity-0 group-hover/row:opacity-100 group-has-focus-visible/row:opacity-100 group-data-popup-open/row:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
 
+/**
+ * Where the focus goes when a row's menu closes. Closed from the keyboard (Escape, or an item
+ * chosen with Enter): back to the "…" button, which then shows, since its focus is the
+ * keyboard's. Closed with the mouse (an item clicked, a click elsewhere): to the row's own
+ * link, which is always shown: the "…" button is hidden while the pointer is away, and a
+ * focus left on it would sit on something nobody can see. Magpie returns the focus to the
+ * button on Escape only and otherwise lets it fall to the page; here it stays in the row, so
+ * the next Tab goes on from there.
+ */
+function focusAfterClose(button: HTMLElement | null, closeType: string): boolean | HTMLElement {
+  if (closeType === "keyboard" || button === null) return true
+  const row = button.closest<HTMLElement>("[data-row-menu-row]")
+  const link = row?.querySelector<HTMLElement>("a[href], button:not([data-row-menu])")
+  return link ?? true
+}
+
 /** The "…" button at the end of a row, opening the row's actions. */
 export function RowMenuButton({
   label,
@@ -32,11 +49,13 @@ export function RowMenuButton({
   /** Shown all the time (in a page's top bar, which is not a row). */
   alwaysShown?: boolean
 }) {
+  const button = useRef<HTMLButtonElement>(null)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <Button
+            ref={button}
             variant="ghost"
             size="icon"
             aria-label={label}
@@ -47,7 +66,13 @@ export function RowMenuButton({
       >
         <EllipsisIcon />
       </DropdownMenuTrigger>
-      <DropdownMenuContent>{items}</DropdownMenuContent>
+      <DropdownMenuContent
+        finalFocus={(closeType) =>
+          alwaysShown ? true : focusAfterClose(button.current, closeType)
+        }
+      >
+        {items}
+      </DropdownMenuContent>
     </DropdownMenu>
   )
 }
@@ -72,7 +97,7 @@ export function MenuRow({
 }) {
   return (
     <ContextMenu>
-      <ContextMenuTrigger render={render}>
+      <ContextMenuTrigger render={render} data-row-menu-row>
         {children}
         <RowMenuButton label={label} items={items} className={menuClassName} />
       </ContextMenuTrigger>

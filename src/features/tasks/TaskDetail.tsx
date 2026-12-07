@@ -19,6 +19,7 @@ import { messageOf } from "@/features/diff/load"
 import type { DiffViewHandle } from "@/features/diff/session"
 import type { DiffSource } from "@/features/diff/source"
 import { useLocationStatus, useOverview, useTaskNotes } from "@/features/repos/queries"
+import { ScrollEnds } from "@/features/scroll/ScrollEnds"
 import { detailDiffView } from "@/features/tasks/detail-probe"
 import { buildTaskList, findTask, locationLabel, shortId } from "@/features/tasks/model"
 import { ChangesSummary, Where } from "@/features/tasks/TaskBits"
@@ -118,6 +119,7 @@ function DetailTopBar({
               params={{ repoId: String(repositoryId) }}
               aria-label="Back to the task list"
               data-action="back"
+              data-back
               className={buttonVariants({ variant: "ghost", size: "icon" })}
             />
           }
@@ -164,10 +166,13 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
     [overview.data, branch, location]
   )
   const view = useRef<DiffViewHandle | null>(null)
+  // The diff's own scroller, for the scroll capsule over it.
+  const [diffScroller, setDiffScroller] = useState<HTMLElement | null>(null)
   const onView = useCallback((handle: DiffViewHandle | null) => {
     if (handle === null) return undefined
     view.current = handle
     detailDiffView.set(handle)
+    setDiffScroller(handle.probe.scroller())
     // On a tab switch the closing panel stays mounted for a frame (its exit animation),
     // so its view goes away after the new one arrived: forget only what is still it.
     return () => {
@@ -375,7 +380,7 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
             <TabsContent
               key={candidate.tab}
               value={candidate.tab}
-              className="flex min-h-0 flex-1 border-t border-line"
+              className="relative flex min-h-0 flex-1 border-t border-line"
             >
               <DiffView
                 ref={onView}
@@ -383,6 +388,7 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
                 colorScheme={colorScheme}
                 className="flex-1"
               />
+              {candidate.tab === active.tab && <ScrollEnds scroller={diffScroller} />}
             </TabsContent>
           ))}
         </Tabs>

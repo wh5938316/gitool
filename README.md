@@ -268,21 +268,63 @@ node bench/make-watch-sample.mjs /tmp/gitool-watch
 node bench/watch-selftest.mjs /tmp/gitool-watch
 ```
 
-The watch check needs the window drawn for its open-diff part (scroll position); without
-frames that part is `skipped` and the runner says `INCOMPLETE`.
+```sh
+# the interface holding still, its motion and its keys, on a sample with 400 more branches
+# (built afresh every run, with a long new file so a diff runs past a screen): the long list
+# scrolled a frame at a time (its p95 frame time is printed against the 20 ms line, not
+# judged), the scroll capsule on the list and over a diff, a branch added above and taken
+# away while the list is scrolled (the same row under the same point), a click on a row and
+# a pick from its menu (nothing scrolls; where the focus goes after a mouse close and after
+# Escape), to a task and back with the list cached and evicted, ⌘[ / ⌘] / Escape and the
+# mouse's side buttons, the shell inert under the drawer, Escape in a menu, the tabs' thumb
+# gliding and standing still with less motion, the sidebar's spring, an inner box holding
+# the wheel only while it overflows, a row of Settings opening on a click, typing that moves
+# nothing. The runner adds and deletes a branch when the page asks (`ui-cue`).
+node bench/ui-selftest.mjs /tmp/gitool-ui
+```
 
-The tasks check does not wait on animation frames, so it also runs while the screen is
-locked: a window that is not drawn gets no frames and its timers are slowed to about one
-a minute, so it also keeps time through the backend (`selftest_wait`). The one check that
-needs the window drawn, the size shown in an over-limit file's header, is then listed as
-`skipped`, and the runner says `INCOMPLETE` instead of `PASS`.
+Scripted events are not a person's: the side buttons, ⌘[ and the wheel are events the page
+makes for itself, so the check shows what the page does with them, not that WebKit delivers
+them (see docs/ui-magpie-reference.md for what has to be tried by hand).
+
+### PASS, FAIL, INCOMPLETE, VOID
+
+Every runner ends with one of four words. `PASS`: every check held. `FAIL`: a check did not
+hold, or the run stopped on an error, and the report says which check or which step.
+`INCOMPLETE` (watch, tasks): the run went through but a part that needs something it did
+not have (the window drawn for a scroll position) is listed as `skipped`. `VOID`: the window
+stopped being drawn (the screen went off or locked, or the window was covered), so nothing
+after that could be judged; the run ends within seconds instead of waiting out its limits,
+says at which step frames stopped, and exits with 3. A failure decided before frames
+stopped still makes it `FAIL`. A launch during which the machine slept (the lid closed:
+the runner's own once-a-second beat stopped for more than 10 s) and then stopped (no
+report in time, or a wait that ran out) is `VOID` too, its error kept as
+`errorWhileFrozen`; checks it saw fail stay failures, and the report lists the sleep as
+`frozen`. A void run proves nothing either way: run it
+again. The diff-view check, launched without a runner, reports `void` the same way and the
+app exits with 4.
+
+A page that waits on frames (src/bench/frames.ts) gives up after 5 s without one. A check
+that failed within a second of a gap of more than a second without frames is listed as
+`unjudged`; when every failure is, the run is `VOID`, otherwise `FAIL`.
+`GITOOL_SELFTEST_BLACKOUT=<start ms>+<length ms>` hides the window for a while to try this
+without touching the screen: `4000+60000` hides it 4 s after it is first shown, for a minute;
+a start of `0` opens it hidden. The start has to come before the launch would have ended:
+on an idle machine the diff-view check and each of the tools runner's launches finish in
+under 4 s, so a blackout at 4000 ms never happens there; `300+60000` does. The tools runner
+passes it on only to the launch named in `GITOOL_SELFTEST_BLACKOUT_PHASE`, if set. Outside
+self-test mode the variable is never read.
+
+Runners read the app's output line by line: a cue or the result line cut across two reads
+is put together before it is matched.
 
 To look at a diff by hand, run the app and open the route `/diff?repo=/absolute/path`.
 
 The pages can be looked at without anyone at the window: `shots` walks every page on a
 synthetic sample (built in the system temp folder, with a fake login shell, so no real
 path shows), in both colour schemes, with the states shown on demand (row menus, a right-
-click menu, tooltips, the hover card, drawers, dialogs, empty and error states, long names),
+click menu, tooltips, the hover card, drawers, dialogs, empty and error states, long names,
+the scroll capsule, the segmented control on another tab, the Appearance settings),
 and saves a picture of each from the window's own web view (WebKit's snapshot, not a screen
 capture: no Screen Recording permission, and an unfocused window works). Neither `:hover`
 nor keyboard focus can be produced from the page (the window is not the key window, and
@@ -348,3 +390,22 @@ window uncovered and the machine idle while it runs: a hidden window gets no ani
 frames, and other load shows up as slow frames. Frame times depend on the display (its
 refresh rate and pixel density), so the runner prints the display the runs were drawn on
 and keeps it in the results file; set `GITOOL_SELFTEST_DISPLAY` to measure on another.
+
+Its last line is the verdict, and so is its exit code: `diff benchmark: FAIL: …` (exit 1)
+names each product view (`view, …`) that missed a target and which; `diff benchmark: PASS`
+(exit 0) when both product views met every target. The scaffolding control is a reference
+measured in the same session, not a product: when it alone misses, the run passes and the
+line says so (a busy machine usually shows in the control first, and the product views met
+their targets in that same session).
+
+The benchmark scrolls by setting `scrollTop`, with no wheel event, inside a page of its own.
+What the app does on each wheel event, and the shell around a task's diff, are measured by
+the `wheel` self-test: the base task of the same sample on the task page (sidebar and top bar
+mounted), scrolled a frame at a time with a wheel event on a deep code row each frame, once
+as the app is and once with the marking of inner scrollers taken away (`--all` also takes
+away the reader's watch and the dialog observer, one at a time and all together). Its frame
+times are reported, not judged:
+
+```sh
+node bench/wheel-selftest.mjs /tmp/gitool-bench-sample [--rounds 2] [--all]
+```

@@ -11,6 +11,7 @@ import {
 import { useState } from "react"
 
 import { ErrorNotice } from "@/components/error-notice"
+import { useModalOpen } from "@/components/modal-state"
 import { MenuRow } from "@/components/row-menu"
 import { Dot } from "@/components/status"
 import { copyAndAnnounce } from "@/components/status-pill"
@@ -22,6 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { messageOf } from "@/features/diff/load"
 import { PathTooltip, TextWithPaths } from "@/features/paths/PathLabel"
 import { pickRepositoryFolder } from "@/features/repos/folder-picker"
+import { NAV_HIGHLIGHT, useNavHighlight } from "@/features/repos/nav-highlight"
 import {
   useAddRepository,
   useArchiveRepository,
@@ -111,9 +113,13 @@ function NoticeLine({ notice, onDismiss }: { notice: Notice | undefined; onDismi
   )
 }
 
-/** One line of the sidebar: icon, name, and what is at its end. Shared by its three lists. */
+/**
+ * One line of the sidebar: icon, name, and what is at its end. Shared by its lists. The
+ * chosen one is raised by the list's highlight beneath it (`useNavHighlight`), which springs
+ * from row to row; a row only darkens its words, and greys on hover when it is not chosen.
+ */
 const SIDE_ROW =
-  "group/row flex h-[30px] w-full items-center rounded-lg text-sm text-fg-2 hover:bg-pill hover:text-fg has-data-[status=active]:bg-card has-data-[status=active]:font-medium has-data-[status=active]:text-fg has-data-[status=active]:shadow-edge"
+  "group/row relative z-[1] flex h-[30px] w-full items-center rounded-lg text-sm text-fg-2 transition-colors duration-200 ease-mp hover:text-fg not-has-data-[status=active]:hover:bg-pill has-data-[status=active]:font-medium has-data-[status=active]:text-fg"
 const SIDE_LINK =
   "flex h-full min-w-0 flex-1 items-center gap-[9px] rounded-lg px-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-tint [&>svg]:size-[15px] [&>svg]:shrink-0 [&>svg]:text-muted-foreground data-[status=active]:[&>svg]:text-fg"
 
@@ -134,10 +140,16 @@ export function Sidebar() {
     })
   }
   const archivedCount = archived.data?.length
+  // Inert while a dialog or the drawer is open (Magpie's rule 11).
+  const covered = useModalOpen()
+  // The list is drawn once the repositories are read; the foot at once.
+  const list = useNavHighlight()
+  const foot = useNavHighlight()
 
   return (
     <aside
       aria-label="Repositories"
+      inert={covered}
       className="flex w-[212px] shrink-0 flex-col border-r-[0.5px] border-line bg-sidebar text-sidebar-foreground"
     >
       <div className="flex h-[46px] shrink-0 items-center justify-between pr-2.5 pl-3.5">
@@ -194,7 +206,8 @@ export function Sidebar() {
         ) : repositories.data.length === 0 ? (
           <p className="px-2 py-1 text-cap text-muted-foreground">No repositories yet.</p>
         ) : (
-          <ul className="flex flex-col gap-px">
+          <ul ref={list} className="relative flex flex-col gap-px">
+            <li aria-hidden data-nav-hl hidden className={NAV_HIGHLIGHT} />
             {repositories.data.map((repository) => (
               <RepositoryItem
                 key={repository.id}
@@ -206,31 +219,36 @@ export function Sidebar() {
           </ul>
         )}
       </nav>
-      <div className="flex shrink-0 flex-col gap-px border-t-[0.5px] border-line-2 px-2.5 pt-2 pb-2.5">
-        <div className={SIDE_ROW}>
-          <Link
-            to="/archive"
-            data-archive-link
-            data-count={archivedCount ?? ""}
-            className={SIDE_LINK}
-          >
-            <ArchiveIcon />
-            <span className="min-w-0 flex-1 truncate">Archive</span>
-            {archived.isError ? (
-              <Dot tone="err" label="Could not read the archive" />
-            ) : (
-              archivedCount !== undefined &&
-              archivedCount > 0 && (
-                <span className="text-cap text-muted-foreground tabular-nums">{archivedCount}</span>
-              )
-            )}
-          </Link>
-        </div>
-        <div className={SIDE_ROW}>
-          <Link to="/settings" data-settings-link className={SIDE_LINK}>
-            <SettingsIcon />
-            <span className="min-w-0 flex-1 truncate">Settings</span>
-          </Link>
+      <div className="shrink-0 border-t-[0.5px] border-line-2 px-2.5 pt-2 pb-2.5">
+        <div ref={foot} className="relative flex flex-col gap-px">
+          <div aria-hidden data-nav-hl hidden className={NAV_HIGHLIGHT} />
+          <div className={SIDE_ROW}>
+            <Link
+              to="/archive"
+              data-archive-link
+              data-count={archivedCount ?? ""}
+              className={SIDE_LINK}
+            >
+              <ArchiveIcon />
+              <span className="min-w-0 flex-1 truncate">Archive</span>
+              {archived.isError ? (
+                <Dot tone="err" label="Could not read the archive" />
+              ) : (
+                archivedCount !== undefined &&
+                archivedCount > 0 && (
+                  <span className="text-cap text-muted-foreground tabular-nums">
+                    {archivedCount}
+                  </span>
+                )
+              )}
+            </Link>
+          </div>
+          <div className={SIDE_ROW}>
+            <Link to="/settings" data-settings-link className={SIDE_LINK}>
+              <SettingsIcon />
+              <span className="min-w-0 flex-1 truncate">Settings</span>
+            </Link>
+          </div>
         </div>
       </div>
     </aside>

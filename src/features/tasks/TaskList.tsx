@@ -161,6 +161,7 @@ function TaskListRow({
         <li
           className={ROW}
           data-task-row={branch.name}
+          data-scroll-key={`task:${branch.name}`}
           data-location-path={location?.location.path ?? ""}
           data-ahead={against?.ahead ?? ""}
           data-behind={against?.behind ?? ""}
@@ -238,6 +239,7 @@ function OtherLocationRow({
         <li
           className={ROW}
           data-location-row={location.path}
+          data-scroll-key={`location:${location.path}`}
           data-counts={countsAttribute(entry.counts)}
           data-detached={location.detached}
         />

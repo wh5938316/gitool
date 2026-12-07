@@ -1,202 +1,60 @@
 import * as React from "react"
 
-type Theme = "dark" | "light" | "system"
-type ResolvedTheme = "dark" | "light"
-
-type ThemeProviderProps = {
-  children: React.ReactNode
-  defaultTheme?: Theme
-  storageKey?: string
-}
-
-type ThemeProviderState = {
-  theme: Theme
-  setTheme: (theme: Theme) => void
-}
+import { usePreferences } from "@/features/appearance/preferences"
 
 const COLOR_SCHEME_QUERY = "(prefers-color-scheme: dark)"
-const THEME_VALUES: ReadonlyArray<string> = ["dark", "light", "system"] satisfies Array<Theme>
 
-const ThemeProviderContext = React.createContext<ThemeProviderState | undefined>(undefined)
-
-function isTheme(value: string | null): value is Theme {
-  return value !== null && THEME_VALUES.includes(value)
-}
-
-function getSystemTheme(): ResolvedTheme {
-  if (window.matchMedia(COLOR_SCHEME_QUERY).matches) {
-    return "dark"
-  }
-
-  return "light"
-}
-
-/** How long the colours take to cross over when the theme changes (Magpie: .25s). */
-const CROSSFADE_MS = 300
+/** How long the colours take to cross over when the theme changes (Magpie: .25s, kept 450 ms). */
+const CROSSFADE_MS = 450
 
 /** Lets every colour cross over to the new theme instead of snapping (see index.css). */
+let crossfadeTimer: ReturnType<typeof setTimeout> | undefined
 function crossfade(root: HTMLElement) {
   root.classList.add("mp-theming")
-  setTimeout(() => {
+  clearTimeout(crossfadeTimer)
+  crossfadeTimer = setTimeout(() => {
     root.classList.remove("mp-theming")
   }, CROSSFADE_MS)
 }
 
-function isEditableTarget(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) {
-    return false
-  }
-
-  if (target.isContentEditable) {
-    return true
-  }
-
-  const editableParent = target.closest("input, textarea, select, [contenteditable='true']")
-  if (editableParent) {
-    return true
-  }
-
-  return false
+function applyScheme(scheme: "light" | "dark") {
+  const root = document.documentElement
+  if (root.classList.contains(scheme)) return
+  // Not on the first paint: only a change crossfades.
+  if (root.classList.contains("light") || root.classList.contains("dark")) crossfade(root)
+  root.classList.remove("light", "dark")
+  root.classList.add(scheme)
 }
 
-export function ThemeProvider({
-  children,
-  defaultTheme = "system",
-  storageKey = "theme",
-  ...props
-}: ThemeProviderProps) {
-  const [theme, setThemeState] = React.useState<Theme>(() => {
-    const storedTheme = localStorage.getItem(storageKey)
-    if (isTheme(storedTheme)) {
-      return storedTheme
+/**
+ * Applies the appearance preferences to the document: the colour scheme as the `light` or
+ * `dark` class (following the system while it is "system"), and less motion as
+ * `data-motion="reduce"`. The attribute is only written when the preference changes, so a
+ * self-test that sets it itself keeps it.
+ */
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const { colorScheme, motion } = usePreferences()
+
+  React.useEffect(() => {
+    const query = window.matchMedia(COLOR_SCHEME_QUERY)
+    const apply = () => {
+      applyScheme(colorScheme === "system" ? (query.matches ? "dark" : "light") : colorScheme)
     }
+    apply()
+    if (colorScheme !== "system") return undefined
+    query.addEventListener("change", apply)
+    return () => {
+      query.removeEventListener("change", apply)
+    }
+  }, [colorScheme])
 
-    return defaultTheme
-  })
-
-  const setTheme = React.useCallback(
-    (nextTheme: Theme) => {
-      localStorage.setItem(storageKey, nextTheme)
-      setThemeState(nextTheme)
-    },
-    [storageKey]
-  )
-
-  const applyTheme = React.useCallback((nextTheme: Theme) => {
+  const appliedMotion = React.useRef<string | undefined>(undefined)
+  React.useEffect(() => {
     const root = document.documentElement
-    const resolvedTheme = nextTheme === "system" ? getSystemTheme() : nextTheme
-    if (root.classList.contains(resolvedTheme)) return
-    // Not on the first paint: only a change crossfades.
-    if (root.classList.contains("light") || root.classList.contains("dark")) crossfade(root)
-    root.classList.remove("light", "dark")
-    root.classList.add(resolvedTheme)
-  }, [])
+    if (motion === "reduce") root.dataset["motion"] = "reduce"
+    else if (appliedMotion.current === "reduce") delete root.dataset["motion"]
+    appliedMotion.current = motion
+  }, [motion])
 
-  React.useEffect(() => {
-    applyTheme(theme)
-
-    if (theme !== "system") {
-      return undefined
-    }
-
-    const mediaQuery = window.matchMedia(COLOR_SCHEME_QUERY)
-    const handleChange = () => {
-      applyTheme("system")
-    }
-
-    mediaQuery.addEventListener("change", handleChange)
-
-    return () => {
-      mediaQuery.removeEventListener("change", handleChange)
-    }
-  }, [theme, applyTheme])
-
-  React.useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat) {
-        return
-      }
-
-      if (event.metaKey || event.ctrlKey || event.altKey) {
-        return
-      }
-
-      if (isEditableTarget(event.target)) {
-        return
-      }
-
-      if (event.key.toLowerCase() !== "d") {
-        return
-      }
-
-      setThemeState((currentTheme) => {
-        const nextTheme =
-          currentTheme === "dark"
-            ? "light"
-            : currentTheme === "light"
-              ? "dark"
-              : getSystemTheme() === "dark"
-                ? "light"
-                : "dark"
-
-        localStorage.setItem(storageKey, nextTheme)
-        return nextTheme
-      })
-    }
-
-    window.addEventListener("keydown", handleKeyDown)
-
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown)
-    }
-  }, [storageKey])
-
-  React.useEffect(() => {
-    const handleStorageChange = (event: StorageEvent) => {
-      if (event.storageArea !== localStorage) {
-        return
-      }
-
-      if (event.key !== storageKey) {
-        return
-      }
-
-      if (isTheme(event.newValue)) {
-        setThemeState(event.newValue)
-        return
-      }
-
-      setThemeState(defaultTheme)
-    }
-
-    window.addEventListener("storage", handleStorageChange)
-
-    return () => {
-      window.removeEventListener("storage", handleStorageChange)
-    }
-  }, [defaultTheme, storageKey])
-
-  const value = React.useMemo(
-    () => ({
-      theme,
-      setTheme,
-    }),
-    [theme, setTheme]
-  )
-
-  return (
-    <ThemeProviderContext.Provider {...props} value={value}>
-      {children}
-    </ThemeProviderContext.Provider>
-  )
-}
-
-export const useTheme = () => {
-  const context = React.useContext(ThemeProviderContext)
-
-  if (context === undefined) {
-    throw new Error("useTheme must be used within a ThemeProvider")
-  }
-
-  return context
+  return children
 }

@@ -16,6 +16,7 @@ function AlertDialogContent({ className, ...props }: AlertDialogPrimitive.Popup.
       <AlertDialogPrimitive.Backdrop data-slot="alert-dialog-overlay" className={VEIL} />
       <AlertDialogPrimitive.Popup
         data-slot="alert-dialog-content"
+        data-modal-popup
         className={cn(
           "mp-dialog fixed top-1/2 left-1/2 z-50 flex w-[min(440px,calc(100%-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl bg-card text-card-foreground shadow-dialog outline-none",
           className

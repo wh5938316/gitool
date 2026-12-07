@@ -16,9 +16,10 @@
 //
 // Every launch has a time limit and so has the whole run; a launch that runs out is
 // stopped and reported with the last step its page logged.
-import { spawn } from "node:child_process"
 import { existsSync, readFileSync, renameSync, rmSync } from "node:fs"
 import { join, resolve } from "node:path"
+
+import { VOID_EXIT, failedBeforeVoid, launchApp, voidLine, voidReason } from "./launch.mjs"
 
 /** One launch; the page gives up on its own after 180 s and reports what it has. */
 const LAUNCH_MS = 240_000
@@ -69,61 +70,56 @@ const dataDir = join(resolve(sample), "selftest-data")
 rmSync(dataDir, { recursive: true, force: true })
 const deadline = Date.now() + TOTAL_MS
 
-function launch(phase) {
+async function launch(phase) {
   const limit = Math.min(LAUNCH_MS, deadline - Date.now())
-  if (limit <= 0)
-    return Promise.resolve({ phase, error: `not started: the run is over ${TOTAL_MS / 1000} s` })
-  return new Promise((done) => {
-    const child = spawn(app, [], {
-      env: {
-        ...process.env,
-        GITOOL_SELFTEST: "tasks",
-        GITOOL_SELFTEST_ARGS: JSON.stringify({ ...manifest, phase }),
-        GITOOL_DATA_DIR: dataDir,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    })
-    running = child
-    let stdout = ""
-    let lastStep = "(the page logged no step)"
-    child.stdout.on("data", (chunk) => (stdout += chunk))
-    child.stderr.on("data", (chunk) => {
-      const text = String(chunk)
-      for (const match of text.matchAll(/\[page\] tasks \+[\d.]+s: (.*)/g)) lastStep = match[1]
-      process.stderr.write(text.replace(/^/gm, "    "))
-    })
-    let timedOut = false
-    const timer = setTimeout(() => {
-      timedOut = true
-      child.kill("SIGTERM")
-      setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS).unref()
-    }, limit)
-    child.on("close", () => {
-      clearTimeout(timer)
-      running = undefined
-      const line = stdout.split("\n").find((row) => row.startsWith("GITOOL_SELFTEST_RESULT "))
-      if (line !== undefined) done(JSON.parse(line.slice("GITOOL_SELFTEST_RESULT ".length)))
-      else if (timedOut)
-        done({ phase, error: `no report within ${limit / 1000} s; last step: ${lastStep}` })
-      else done({ phase, error: `the app exited without reporting; last step: ${lastStep}` })
-    })
+  if (limit <= 0) return { phase, error: `not started: the run is over ${TOTAL_MS / 1000} s` }
+  const report = await launchApp({
+    app,
+    check: "tasks",
+    limitMs: limit,
+    killAfterMs: KILL_AFTER_MS,
+    env: {
+      ...process.env,
+      GITOOL_SELFTEST: "tasks",
+      GITOOL_SELFTEST_ARGS: JSON.stringify({ ...manifest, phase }),
+      GITOOL_DATA_DIR: dataDir,
+    },
+    onSpawn: (child) => {
+      running = child
+    },
   })
+  running = undefined
+  return { phase, ...report }
 }
 
+const isVoid = (report) => voidReason(report) !== undefined
 const first = await launch("main")
 console.log(JSON.stringify(first, null, 2))
-renameSync(manifest.doomed, aside)
-const second = await launch("archive")
-console.log(JSON.stringify(second, null, 2))
-putDoomedBack()
+let second
+if (isVoid(first)) {
+  // The window is not being drawn: the second launch would go void as well.
+  second = { phase: "archive", void: { reason: "not run: the main launch went void" } }
+} else {
+  renameSync(manifest.doomed, aside)
+  second = await launch("archive")
+  console.log(JSON.stringify(second, null, 2))
+  putDoomedBack()
+}
 
 const reports = [first, second]
-const failed = reports.filter((report) => report.error !== undefined)
-for (const report of failed) console.error(`${report.phase}: ${report.error}`)
+const failed = reports.filter(
+  (report) => report.error !== undefined || failedBeforeVoid(report).length > 0
+)
+for (const report of failed)
+  console.error(
+    `${report.phase}: ${report.error ?? `failed ${failedBeforeVoid(report).join(", ")}; then ${voidReason(report)}`}`
+  )
 // A check that could not run (the window was not drawn) is not a pass.
 const skipped = reports.flatMap((report) => report.skipped ?? [])
+const voided = reports.some(isVoid)
 if (failed.length > 0) console.log("tasks self-test: FAIL")
+else if (voided) console.log(voidLine("tasks", reports))
 else if (skipped.length > 0)
   console.log(`tasks self-test: INCOMPLETE (window not drawn; skipped ${skipped.join(", ")})`)
 else console.log("tasks self-test: PASS")
-process.exit(failed.length === 0 && skipped.length === 0 ? 0 : 1)
+process.exit(failed.length > 0 ? 1 : voided ? VOID_EXIT : skipped.length > 0 ? 1 : 0)

@@ -54,12 +54,13 @@ export async function pollUntil(
  * Waits for running transitions and animations to end (a page sliding in, a popover
  * fading), at most `ms`: a place or a picture taken next is where things rest. Infinite
  * ones, like a spinner, are left alone; a window that is not drawn never ends them, hence
- * the limit.
+ * the limit. Says whether they all ended.
  */
-export async function animationsEnded(ms = 2000): Promise<void> {
+export async function animationsEnded(ms = 2000): Promise<boolean> {
   const running = document
     .getAnimations()
     .filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity)
     .map((animation) => animation.finished.catch(() => undefined))
-  await Promise.race([Promise.all(running), sleep(ms)])
+  const ended = Promise.all(running).then(() => true)
+  return Promise.race([ended, sleep(ms).then(() => false)])
 }

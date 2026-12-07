@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
+import { judgeRun, trackedChecks } from "@/bench/frames"
 import { checkPathLabel } from "@/bench/paths-check"
 import { pollUntil, sleep, within } from "@/bench/wait"
 import { liveStats } from "@/features/live/refresh"
@@ -394,10 +395,10 @@ export async function runToolsCheck(
   queryClient: QueryClient,
   args: ToolsArgs
 ): Promise<Report> {
-  const checks: Checks = {}
+  const { checks, decidedAt } = trackedChecks()
   const report: Report = { check: "tools", phase: args.phase, checks }
   step = "starting"
-  const run =
+  const run = () =>
     args.phase === "resolve"
       ? resolvePhase(router, args, checks, report)
       : args.phase === "missing"
@@ -405,16 +406,14 @@ export async function runToolsCheck(
         : args.phase === "fallback"
           ? fallbackPhase(router, checks, report)
           : rememberPhase(router, queryClient, args, checks, report)
-  try {
-    await within(`the ${args.phase} phase to finish`, run, PHASE_MS)
-  } catch (error) {
-    report["error"] =
-      `stopped at "${step}": ${error instanceof Error ? error.message : String(error)}`
-    return report
-  }
-  const failed = Object.entries(checks)
-    .filter(([, ok]) => !ok)
-    .map(([name]) => name)
-  if (failed.length > 0) report["error"] = `failed: ${failed.join(", ")}`
+  await judgeRun({
+    report,
+    checks,
+    decidedAt,
+    step: () => step,
+    run,
+    what: `the ${args.phase} phase to finish`,
+    limitMs: PHASE_MS,
+  })
   return report
 }

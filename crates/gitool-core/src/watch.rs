@@ -140,7 +140,73 @@ pub struct WatchStatus {
     pub rescans: u32,
     pub reported: Vec<ReportedChanges>,
     /// The latest problems (a folder that could not be watched, a git call that failed).
-    pub errors: Vec<String>,
+    pub errors: Vec<WatchProblem>,
+}
+
+/// One problem the watcher met, with the paths its message names and what each one is, so
+/// that the page shortens each the way it shortens that kind of path everywhere else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WatchProblem {
+    pub message: String,
+    /// Each path as it appears in `message`; a path named twice is listed once.
+    pub paths: Vec<NamedPath>,
+}
+
+/// A path in a message, and what is at it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NamedPath {
+    pub path: String,
+    pub kind: PathKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PathKind {
+    /// A registered repository's main checkout.
+    Repository,
+    /// A checkout's working tree.
+    Checkout,
+    /// Any other folder.
+    Folder,
+    /// A program gitool runs (git, gh).
+    Program,
+}
+
+impl WatchProblem {
+    /// `message`, naming `paths` (those that appear in it) and the programs gitool runs that
+    /// appear in it.
+    fn new(message: String, paths: &[(&str, PathKind)]) -> Self {
+        Self::naming(message, paths, &crate::tools::programs())
+    }
+
+    fn naming(message: String, paths: &[(&str, PathKind)], programs: &[String]) -> Self {
+        let mut named: Vec<NamedPath> = Vec::new();
+        let candidates = paths
+            .iter()
+            .map(|(path, kind)| ((*path).to_owned(), *kind))
+            .chain(
+                programs
+                    .iter()
+                    .map(|path| (path.clone(), PathKind::Program)),
+            );
+        for (path, kind) in candidates {
+            if !path.is_empty()
+                && message.contains(&path)
+                && !named.iter().any(|known| known.path == path)
+            {
+                named.push(NamedPath { path, kind });
+            }
+        }
+        Self {
+            message,
+            paths: named,
+        }
+    }
 }
 
 enum Message {
@@ -709,7 +775,7 @@ struct Counts {
     ignore_checks: u32,
     batches: u32,
     reported: HashMap<i64, u32>,
-    errors: Vec<String>,
+    errors: Vec<WatchProblem>,
 }
 
 struct State {
@@ -760,11 +826,12 @@ fn run(mut state: State, receiver: &Receiver<Message>) {
 }
 
 impl State {
-    fn error(&mut self, message: String) {
+    /// Keeps a problem, naming the paths in it that are what `paths` says.
+    fn error(&mut self, message: String, paths: &[(&str, PathKind)]) {
         if self.counts.errors.len() >= ERRORS_KEPT {
             self.counts.errors.remove(0);
         }
-        self.counts.errors.push(message);
+        self.counts.errors.push(WatchProblem::new(message, paths));
     }
 
     fn publish(&self) {
@@ -807,7 +874,7 @@ impl State {
         let event = match event {
             Ok(event) => event,
             Err(error) => {
-                self.error(format!("file events: {error}"));
+                self.error(format!("file events: {error}"), &[]);
                 return;
             }
         };
@@ -889,7 +956,11 @@ impl State {
                 }
             }
         }
-        self.error(format!("events were lost under {} ({why})", path.display()));
+        let folder = path.display().to_string();
+        self.error(
+            format!("events were lost under {folder} ({why})"),
+            &[(&folder, PathKind::Folder)],
+        );
     }
 
     /// Updates the stream: watches `add`, stops watching `remove` (each counted per
@@ -918,7 +989,7 @@ impl State {
             match self.stream.update_paths(std::mem::take(&mut ops)) {
                 Ok(()) => break,
                 Err(error) => {
-                    self.error(format!("could not watch: {}", error.source));
+                    self.error(format!("could not watch: {}", error.source), &[]);
                     ops = error.remaining;
                 }
             }
@@ -942,7 +1013,8 @@ impl State {
                 true
             }
             Err(error) => {
-                self.error(format!("{}: {error}", repository.path));
+                let message = format!("{}: {error}", repository.path);
+                self.error(message, &[(&repository.path, PathKind::Repository)]);
                 self.unwatched
                     .insert(id, (repository, Unwatched::Unreadable { since: now }));
                 false
@@ -1099,7 +1171,10 @@ impl State {
                     self.publish();
                     return Settled::Gone;
                 }
-                Err(error) => self.error(format!("{}: {error}", root.display())),
+                Err(error) => {
+                    let root = root.display().to_string();
+                    self.error(format!("{root}: {error}"), &[(&root, PathKind::Repository)]);
+                }
             }
         }
         let mut locations = Vec::new();
@@ -1128,7 +1203,11 @@ impl State {
                         relevant
                     }
                     Err(error) => {
-                        self.error(format!("{}: {error}", work_tree.display()));
+                        let work_tree = work_tree.display().to_string();
+                        self.error(
+                            format!("{work_tree}: {error}"),
+                            &[(&work_tree, PathKind::Checkout)],
+                        );
                         true
                     }
                 }
@@ -1490,6 +1569,33 @@ mod tests {
         };
         assert!(change.refs);
         assert_eq!(state.counts.errors.len(), 3, "{:?}", state.counts.errors);
+    }
+
+    /// A message naming a repository and the git chosen in Settings: each path with its kind,
+    /// so the page can show `repo` for the one and `…/tools/bin/git` for the other.
+    #[test]
+    fn a_problem_says_what_each_path_is() {
+        let problem = WatchProblem::naming(
+            "/work/repo: there is no file at /opt/tools/bin/git".to_owned(),
+            &[("/work/repo", PathKind::Repository)],
+            &["/opt/tools/bin/git".to_owned(), "/usr/bin/gh".to_owned()],
+        );
+        assert_eq!(
+            problem.paths,
+            vec![
+                NamedPath {
+                    path: "/work/repo".to_owned(),
+                    kind: PathKind::Repository
+                },
+                NamedPath {
+                    path: "/opt/tools/bin/git".to_owned(),
+                    kind: PathKind::Program
+                },
+            ]
+        );
+        // A path the message does not name is not listed.
+        let lost = WatchProblem::naming("file events: gone".to_owned(), &[], &[]);
+        assert!(lost.paths.is_empty());
     }
 
     /// Collects batches from a running watcher.

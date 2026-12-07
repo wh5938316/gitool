@@ -7,14 +7,14 @@
 // The pictures are WebKit's snapshots of the app's own web view: nothing else on the screen
 // is in them and no Screen Recording permission is asked for. They show a synthetic sample
 // only: it is built under the system's temporary folder (paths there name no person), with
-// `bench/make-tasks-sample.mjs --long`, a repository with no commits and one that is broken
-// before the second launch. Each launch has the environment Finder gives an app, and a fake
+// `bench/make-tasks-sample.mjs --long --bulk-branches 40` (so the task list runs past a
+// screen), a repository with no commits and one that is broken before the second launch. Each launch has the environment Finder gives an app, and a fake
 // login shell whose PATH lists the usual folders, so Settings shows nobody's own PATH.
 //
 // Three launches on one database: `main` (the home page before anything is added, then every
 // page), `states` (a repository moved away, one broken, two archived), `git-missing` (the git
 // chosen at the end of `states` deleted). Writes <out-dir>/index.json and index.html.
-import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import {
   chmodSync,
   mkdirSync,
@@ -26,6 +26,8 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+
+import { VOID_EXIT, launchApp, voidReason } from "./launch.mjs"
 
 const LAUNCH_MS = 12 * 60 * 1000
 const KILL_AFTER_MS = 5000
@@ -56,9 +58,14 @@ const work = join(realpathSync(tmpdir()), "gitool-shots")
 rmSync(work, { recursive: true, force: true })
 mkdirSync(work, { recursive: true })
 const sample = join(work, "sample")
-execFileSync("node", [join(root, "bench/make-tasks-sample.mjs"), sample, "--long"], {
-  stdio: "ignore",
-})
+// Forty more branches, so the task list runs past a screen (the scroll capsule's picture).
+execFileSync(
+  "node",
+  [join(root, "bench/make-tasks-sample.mjs"), sample, "--long", "--bulk-branches", "40"],
+  {
+    stdio: "ignore",
+  }
+)
 const manifest = JSON.parse(
   execFileSync("cat", [join(sample, "manifest.json")], { encoding: "utf8" })
 )
@@ -142,45 +149,28 @@ let running
 process.on("exit", () => running?.kill("SIGKILL"))
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(1))
 
-function launch(phase) {
-  return new Promise((done) => {
-    const child = spawn(app, [], { env: environment(phase), stdio: ["ignore", "pipe", "pipe"] })
-    running = child
-    let stdout = ""
-    let lastStep = "(the page logged no step)"
-    child.stdout.on("data", (chunk) => (stdout += chunk))
-    child.stderr.on("data", (chunk) => {
-      const text = String(chunk)
-      for (const match of text.matchAll(/\[page\] shots \+[\d.]+s: (.*)/g)) lastStep = match[1]
-      process.stderr.write(text.replace(/^/gm, "    "))
-    })
-    let timedOut = false
-    const timer = setTimeout(() => {
-      timedOut = true
-      child.kill("SIGTERM")
-      setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS).unref()
-    }, LAUNCH_MS)
-    child.on("close", () => {
-      clearTimeout(timer)
-      running = undefined
-      const line = stdout.split("\n").find((row) => row.startsWith("GITOOL_SELFTEST_RESULT "))
-      if (line !== undefined) done(JSON.parse(line.slice("GITOOL_SELFTEST_RESULT ".length)))
-      else
-        done({
-          phase,
-          shots: [],
-          error: `${timedOut ? "no report in time" : "exited without reporting"}; last step: ${lastStep}`,
-        })
-    })
+async function launch(phase) {
+  const report = await launchApp({
+    app,
+    check: "shots",
+    limitMs: LAUNCH_MS,
+    killAfterMs: KILL_AFTER_MS,
+    env: environment(phase),
+    onSpawn: (child) => {
+      running = child
+    },
   })
+  running = undefined
+  return { phase, shots: [], ...report }
 }
 
+const isVoid = (report) => voidReason(report) !== undefined
 const reports = [await launch("main")]
 renameSync(manifest.doomed, `${manifest.doomed}.away`)
 writeFileSync(join(brokenRepository, ".git/HEAD"), "this is not a ref\n")
-reports.push(await launch("states"))
+if (!isVoid(reports[0])) reports.push(await launch("states"))
 rmSync(wrapper)
-reports.push(await launch("git-missing"))
+if (!reports.some(isVoid)) reports.push(await launch("git-missing"))
 
 const shots = reports.flatMap((report) => report.shots ?? [])
 writeFileSync(
@@ -197,7 +187,9 @@ writeFileSync(
 )
 for (const report of reports)
   console.log(
-    `${report.phase}: ${report.shots?.length ?? 0} pictures${report.error ? `; ERROR ${report.error}` : ""}`
+    `${report.phase}: ${report.shots?.length ?? 0} pictures${report.error ? `; ERROR ${report.error}` : ""}${isVoid(report) ? `; VOID ${voidReason(report)}` : ""}`
   )
 console.log(`${shots.length} pictures in ${out}`)
-process.exit(reports.some((report) => report.error !== undefined) ? 1 : 0)
+process.exit(
+  reports.some((report) => report.error !== undefined) ? 1 : reports.some(isVoid) ? VOID_EXIT : 0
+)

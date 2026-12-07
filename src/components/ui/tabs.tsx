@@ -1,5 +1,8 @@
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs"
 import { cn } from "cn"
+import { useRef } from "react"
+
+import { THUMB, useSegmentThumb } from "@/components/segment-thumb"
 
 function Tabs({ className, ...props }: TabsPrimitive.Root.Props) {
   return (
@@ -9,18 +12,24 @@ function Tabs({ className, ...props }: TabsPrimitive.Root.Props) {
 
 /**
  * Magpie's segmented control: a track two pixels round its options, the chosen one on a
- * raised thumb. (The thumb does not slide yet; that comes with the rest of the motion.)
+ * raised thumb that slides to it (`useSegmentThumb`).
  */
-function TabsList({ className, ...props }: TabsPrimitive.List.Props) {
+function TabsList({ className, children, ...props }: TabsPrimitive.List.Props) {
+  const list = useRef<HTMLDivElement>(null)
+  useSegmentThumb(list, "[data-active]")
   return (
     <TabsPrimitive.List
+      ref={list}
       data-slot="tabs-list"
       className={cn(
-        "inline-flex h-7 w-fit max-w-full items-center gap-0.5 rounded-lg bg-[var(--mp-seg-track)] p-0.5",
+        "relative inline-flex h-7 w-fit max-w-full items-center gap-0.5 rounded-lg bg-[var(--mp-seg-track)] p-0.5",
         className
       )}
       {...props}
-    />
+    >
+      <span aria-hidden data-seg-thumb className={THUMB} />
+      {children}
+    </TabsPrimitive.List>
   )
 }
 
@@ -29,7 +38,7 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
     <TabsPrimitive.Tab
       data-slot="tabs-trigger"
       className={cn(
-        "mp-press inline-flex h-6 min-w-0 items-center justify-center gap-1.5 rounded-md px-2.5 text-menu whitespace-nowrap text-ctl outline-none hover:text-fg-2 disabled:pointer-events-none disabled:opacity-50 data-active:bg-[var(--mp-seg-thumb)] data-active:font-medium data-active:text-fg data-active:shadow-edge",
+        "mp-press relative z-[1] inline-flex h-6 min-w-0 items-center justify-center gap-1.5 rounded-md px-2.5 text-menu whitespace-nowrap text-ctl outline-none hover:text-fg-2 disabled:pointer-events-none disabled:opacity-50 data-active:font-medium data-active:text-fg",
         className
       )}
       {...props}

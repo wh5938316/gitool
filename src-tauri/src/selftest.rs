@@ -33,6 +33,10 @@ const DISPLAY_ENV: &str = "GITOOL_SELFTEST_DISPLAY";
 const SHOTS_ENV: &str = "GITOOL_SELFTEST_SHOTS";
 /// How long a snapshot may take before it counts as failed.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(20);
+/// `<start>+<length>` in milliseconds: the window is hidden that long after launch and for
+/// that long, then shown again. A window that is not drawn, as a sleeping display leaves it,
+/// without touching the display: to see what a self-test does without animation frames.
+const BLACKOUT_ENV: &str = "GITOOL_SELFTEST_BLACKOUT";
 
 /// Whether this launch is a self-test.
 pub fn active() -> bool {
@@ -70,7 +74,14 @@ pub fn selftest_report(app: tauri::AppHandle, report: serde_json::Value) {
         fields.insert("display".into(), display_report(&app));
     }
     println!("{RESULT_MARKER} {report}");
-    let failed = report.get("error").is_some();
+    // 1: a check failed; 4: void (the window was not drawn, nothing judged; 3 is the timeout).
+    let code = if report.get("error").is_some() {
+        1
+    } else if report.get("void").is_some() {
+        4
+    } else {
+        0
+    };
     // The throwaway database a self-test gets when it names none (see `data_dir`).
     if std::env::var_os(gitool_core::store::DATA_DIR_ENV).is_none()
         && let Some(dir) = data_dir()
@@ -82,7 +93,7 @@ pub fn selftest_report(app: tauri::AppHandle, report: serde_json::Value) {
     {
         eprintln!("could not write the self-test result to {path}: {error}");
     }
-    app.exit(i32::from(failed));
+    app.exit(code);
 }
 
 /// Prints a line from the page on stderr. A self-test has no console anyone can see, so
@@ -274,8 +285,25 @@ pub fn prepare(app: &tauri::App) {
         return;
     }
     if let Some(window) = app.get_webview_window("main") {
-        let placement = place(&window);
+        let blackout = blackout();
+        // A blackout from the start: the window is first shown when it ends, after the page
+        // has started in a window nobody can see.
+        let from_start = blackout.is_some_and(|(start, _)| start.is_zero());
+        let placement = place(&window, !from_start);
         let _ = PLACEMENT.set(placement);
+        if let Some((start, length)) = blackout {
+            std::thread::spawn(move || {
+                if !from_start {
+                    std::thread::sleep(start);
+                    eprintln!("[selftest] window hidden ({BLACKOUT_ENV})");
+                    let _ = window.hide();
+                }
+                std::thread::sleep(length);
+                // Shown again as `place` shows it: without activating the app.
+                let _ = window.show();
+                eprintln!("[selftest] window shown again");
+            });
+        }
     }
     std::thread::spawn(|| {
         std::thread::sleep(TIMEOUT);
@@ -284,8 +312,21 @@ pub fn prepare(app: &tauri::App) {
     });
 }
 
-/// Puts the window on the chosen display and shows it. Returns what was done, for the report.
-fn place(window: &tauri::WebviewWindow) -> serde_json::Value {
+/// When to hide the window and for how long (`BLACKOUT_ENV`), if asked to.
+fn blackout() -> Option<(Duration, Duration)> {
+    let text = std::env::var(BLACKOUT_ENV).ok()?;
+    let parsed = text.split_once('+').and_then(|(start, length)| {
+        Some((start.trim().parse().ok()?, length.trim().parse().ok()?))
+    });
+    if parsed.is_none() {
+        eprintln!("{BLACKOUT_ENV}={text:?} is not <start ms>+<length ms>; ignored");
+    }
+    parsed.map(|(start, length)| (Duration::from_millis(start), Duration::from_millis(length)))
+}
+
+/// Puts the window on the chosen display and shows it (unless `show` is false: see
+/// `BLACKOUT_ENV`). Returns what was done, for the report.
+fn place(window: &tauri::WebviewWindow, show: bool) -> serde_json::Value {
     let wanted = std::env::var(DISPLAY_ENV).unwrap_or_default();
     let wanted = match wanted.as_str() {
         "" | "builtin" => "builtin",
@@ -305,8 +346,10 @@ fn place(window: &tauri::WebviewWindow) -> serde_json::Value {
     };
     let _ = window.set_always_on_top(true);
     let Some(screen) = target else {
-        let _ = window.show();
-        let _ = window.set_focus();
+        if show {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
         let reason = match wanted {
             "current" => "asked for the current display",
             _ if screens.len() < 2 => "only one display",
@@ -327,7 +370,9 @@ fn place(window: &tauri::WebviewWindow) -> serde_json::Value {
     let _ = window.set_position(tauri::LogicalPosition::new(left, top));
     // Shown without `set_focus`, which would activate the app; the app is not activated at
     // launch either (see `run`), so the app in front keeps the keyboard.
-    let _ = window.show();
+    if show {
+        let _ = window.show();
+    }
     serde_json::json!({ "placement": wanted, "activated": false })
 }
 

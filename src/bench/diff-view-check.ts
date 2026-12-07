@@ -1,4 +1,5 @@
 import { type BenchControls, type DiffBenchArgs, waitFor } from "@/bench/diff-bench"
+import { judgeRun, trackedChecks } from "@/bench/frames"
 import { deepQueryCount, looksBlank, nextFrame, waitUntilHighlighted } from "@/bench/measure"
 import { pollUntil, sleep, within } from "@/bench/wait"
 import type { DiffViewHandle } from "@/features/diff/session"
@@ -22,6 +23,8 @@ const LOAD_MS = 60_000
 const FRAMES_MS = 30_000
 /** For the edge sample to be changed on disk by whoever runs the check. */
 const CHANGE_MS = 60_000
+/** The whole check: every step above is bounded, so this only catches what is not. */
+const CHECK_MS = 600_000
 
 async function frames(count: number): Promise<void> {
   for (let frame = 0; frame < count; frame += 1) await nextFrame()
@@ -414,7 +417,7 @@ export async function runDiffViewCheck(
   controls: BenchControls,
   args: DiffBenchArgs
 ): Promise<Record<string, unknown>> {
-  const checks: Record<string, boolean> = {}
+  const { checks, decidedAt } = trackedChecks()
   const report: Record<string, unknown> = { check: "diff-view", checks }
   const clash = sameDirectory(args)
   if (clash !== undefined) {
@@ -428,30 +431,32 @@ export async function runDiffViewCheck(
     checks["diffRouteShowsTheDiff"] =
       route.loaded && route.rows > 0 && route.scrollerHeight > 0 && route.reloadButton
   }
-  try {
-    await checkMain(controls, args.repo, checks, report)
-    if (args.edgeRepo !== "") {
-      step = "edgeCases"
+  // A window that is not drawn ends the check at once, as void (src/bench/frames.ts).
+  await judgeRun({
+    report,
+    checks,
+    decidedAt,
+    step: () => step,
+    what: "the diff-view check to finish",
+    limitMs: CHECK_MS,
+    run: async () => {
+      await checkMain(controls, args.repo, checks, report)
+      if (args.edgeRepo !== "") {
+        step = "edgeCases"
+        log(step)
+        await checkEdgeCases(controls, args.edgeRepo, args.edgeChange, checks, report)
+      }
+      if (args.emptyRepo !== "") {
+        step = "empty"
+        log(step)
+        await checkEmpty(controls, args.emptyRepo, checks, report)
+      }
+      step = "gitFailure"
       log(step)
-      await checkEdgeCases(controls, args.edgeRepo, args.edgeChange, checks, report)
-    }
-    if (args.emptyRepo !== "") {
-      step = "empty"
-      log(step)
-      await checkEmpty(controls, args.emptyRepo, checks, report)
-    }
-    step = "gitFailure"
-    log(step)
-    await checkGitFailure(controls, checks, report)
-    checks["noWorkerErrors"] = workerErrorsSoFar().length === 0
-    report["workerErrors"] = workerErrorsSoFar()
-  } catch (error) {
-    report["error"] = `stopped during ${step}: ${String(error)}`
-    return report
-  }
-  const failed = Object.entries(checks)
-    .filter(([, ok]) => !ok)
-    .map(([name]) => name)
-  if (failed.length > 0) report["error"] = `failed: ${failed.join(", ")}`
+      await checkGitFailure(controls, checks, report)
+      checks["noWorkerErrors"] = workerErrorsSoFar().length === 0
+      report["workerErrors"] = workerErrorsSoFar()
+    },
+  })
   return report
 }

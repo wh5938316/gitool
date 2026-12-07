@@ -3,14 +3,21 @@ import type { AnyRouter } from "@tanstack/react-router"
 
 import { parseDiffBenchArgs } from "@/bench/diff-bench"
 import { diffRouteProbe, probeDiffRoute } from "@/bench/diff-view-check"
+import { judgeRun, trackedChecks } from "@/bench/frames"
+import { PageEvents, earlyEvents } from "@/bench/page-events"
 import { type SessionsArgs, runSessionsCheck } from "@/bench/sessions-check"
 import { type ShotsArgs, runShotsCheck } from "@/bench/shots-check"
 import { type TasksArgs, runTasksCheck } from "@/bench/tasks-check"
 import { type ToolsArgs, runToolsCheck } from "@/bench/tools-check"
+import { type UiArgs, runUiCheck } from "@/bench/ui-check"
 import { type WatchArgs, runWatchCheck } from "@/bench/watch-check"
+import { type WheelArgs, runWheelCheck } from "@/bench/wheel-check"
+import { keepPreferencesInMemory } from "@/features/appearance/preferences"
 import { backend } from "@/lib/backend"
 
 const PING_ROUNDS = 6
+/** How long the `/diff` route may take to show a diff before the diff-view check starts. */
+const DIFF_ROUTE_MS = 120_000
 
 async function pingCheck(): Promise<Record<string, unknown>> {
   const pingMs: Array<number> = []
@@ -68,8 +75,19 @@ function asRecord(value: unknown): Record<string, unknown> {
  * result to the Rust side, which prints it and quits. Does nothing in a normal launch.
  */
 export async function runSelftest(router: AnyRouter, queryClient: QueryClient): Promise<void> {
+  // From the page's first moment: what makes the query client refetch by itself can happen
+  // before any check starts (the window being shown, say).
+  const events = new PageEvents()
+  events.fetchesOf(queryClient)
   const config = await backend.selftestConfig()
+  // Only the watch check reads them; nothing else (the diff benchmark least of all) carries
+  // their listeners.
+  if (config?.mode !== "watch") events.stop()
   if (config === null) return
+  if (config.mode === "watch") earlyEvents.current = events
+  // The appearance the person chose stays theirs: nothing a test picks is kept, and a test
+  // sees the defaults (the system's scheme and motion) whatever was chosen.
+  keepPreferencesInMemory()
   // Nobody can see this window's console, so errors go to the process's stderr.
   window.addEventListener("error", (event) => {
     void backend.selftestLog(`error: ${event.message} (${event.filename}:${event.lineno})`)
@@ -96,12 +114,29 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // production view's functional check (src/bench/diff-view-check.ts).
       const parsed = parseDiffBenchArgs(asRecord(config.args))
       const task = config.mode === "diff-view" ? "check" : parsed.task
+      let stopped: Record<string, unknown> | undefined
       if (config.mode === "diff-view") {
-        // First the route a person opens by hand, then the check's own page.
+        // First the route a person opens by hand, then the check's own page. Judged like the
+        // check itself: frames that stop end it at once, as void.
         await router.navigate({ to: "/diff", search: { repo: parsed.repo } })
-        diffRouteProbe.result = await probeDiffRoute()
+        const { checks, decidedAt } = trackedChecks()
+        const probe: Record<string, unknown> = { check: "diff-view" }
+        await judgeRun({
+          report: probe,
+          checks,
+          decidedAt,
+          step: () => "the /diff route",
+          run: async () => {
+            diffRouteProbe.result = await probeDiffRoute()
+          },
+          what: "the /diff route to load",
+          limitMs: DIFF_ROUTE_MS,
+        })
+        if (probe["void"] !== undefined || probe["error"] !== undefined) stopped = probe
       }
-      await router.navigate({ to: "/bench/diff", search: { ...parsed, task, exit: true } })
+      if (stopped === undefined)
+        await router.navigate({ to: "/bench/diff", search: { ...parsed, task, exit: true } })
+      else await backend.selftestReport(stopped)
     } else if (config.mode === "tasks") {
       // Repositories, tasks and locations against a throwaway database; the arguments
       // are bench/make-tasks-sample.mjs's manifest (src/bench/tasks-check.ts).
@@ -125,6 +160,27 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the runner's own arguments
       const args = asRecord(config.args) as ShotsArgs
       await backend.selftestReport(await runShotsCheck(router, queryClient, args))
+    } else if (config.mode === "ui") {
+      // The interface holding still, its motion and its keys (bench/ui-selftest.mjs).
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
+      const args = asRecord(config.args) as UiArgs
+      await backend.selftestReport(await runUiCheck(router, queryClient, args))
+    } else if (config.mode === "wheel") {
+      // A real diff scrolled by wheel events on the task page (bench/wheel-selftest.mjs).
+      const args = asRecord(config.args)
+      const off = Array.isArray(args["off"])
+        ? args["off"].filter(
+            (name): name is WheelArgs["off"][number] =>
+              name === "holds" || name === "reader" || name === "modal"
+          )
+        : []
+      await backend.selftestReport(
+        await runWheelCheck(router, queryClient, {
+          repo: String(args["repo"]),
+          off,
+          everyEvent: args["everyEvent"] === true,
+        })
+      )
     } else if (config.mode === "sessions") {
       // The session index against synthetic agent folders (bench/sessions-selftest.mjs);
       // backend calls only, so it also runs while the window is not drawn.

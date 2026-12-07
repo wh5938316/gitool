@@ -10,10 +10,19 @@ import { Dot } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Segmented } from "@/components/ui/segmented"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  type ColorScheme,
+  type Motion,
+  setPreference,
+  usePreferences,
+} from "@/features/appearance/preferences"
 import { messageOf } from "@/features/diff/load"
 import { PathLabel, TextWithPaths } from "@/features/paths/PathLabel"
+import type { PathForm } from "@/features/paths/short-path"
 import { useSetToolPath, useTools, useWatchStatus } from "@/features/settings/queries"
+import type { PathKind } from "@/lib/bindings/PathKind"
 import type { PathSource } from "@/lib/bindings/PathSource"
 import type { Tool } from "@/lib/bindings/Tool"
 import type { ToolStatus } from "@/lib/bindings/ToolStatus"
@@ -32,9 +41,33 @@ const SOURCE_BADGES: Record<PathSource["kind"], string> = {
   inherited: "inherited",
 }
 
-/** Absolute paths in a message we did not write (a watch problem, say). */
-const PATH_IN_TEXT = /\/[^\s:,;'"()[\]]+/g
-const pathsIn = (text: string) => [...text.matchAll(PATH_IN_TEXT)].map((match) => match[0])
+/**
+ * How each kind of path a watch problem names is shortened: a program by its folders too
+ * (every git is called `git`), anything else by its last part.
+ */
+const FORMS: Record<PathKind, PathForm> = {
+  repository: "name",
+  checkout: "name",
+  folder: "name",
+  program: "tail",
+}
+
+/** What in a row is a control of its own, and the fold's content: a click there is theirs. */
+const ROW_CONTROLS =
+  "button, a, input, label, select, textarea, [role], [data-path-label], [data-fold-panel], [data-error-notice]"
+
+/**
+ * A row with a fold opens or closes it on a click anywhere on it that is not one of its
+ * controls, as a disclosure row does on the Mac (Magpie's rule 13); the fold's own toggle
+ * stays the control the keyboard and screen readers use, with its `aria-expanded`. A click
+ * that ends a text selection does nothing.
+ */
+function toggleFoldOnClick(event: React.MouseEvent<HTMLElement>) {
+  const target = event.target
+  if (!(target instanceof Element) || target.closest(ROW_CONTROLS) !== null) return
+  if (!(window.getSelection()?.isCollapsed ?? true)) return
+  event.currentTarget.querySelector<HTMLElement>("[data-fold-toggle]")?.click()
+}
 
 /** A settings row: a name, a short description only where it helps (wrapping), and what is set. */
 function SettingRow({
@@ -98,7 +131,7 @@ function Fold({
         />
         {label}
       </CollapsiblePrimitive.Trigger>
-      <CollapsiblePrimitive.Panel keepMounted className="mp-collapse">
+      <CollapsiblePrimitive.Panel keepMounted className="mp-collapse" data-fold-panel>
         <div className="pt-1.5 pb-0.5">{children}</div>
       </CollapsiblePrimitive.Panel>
     </CollapsiblePrimitive.Root>
@@ -110,8 +143,11 @@ function PathRow({ source, entries }: { source: PathSource; entries: Array<strin
   const asking = source.kind === "remembered" && source.reason === null
   const reason = source.kind === "fallback" || source.kind === "remembered" ? source.reason : null
   return (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- a pointer shortcut only: the fold's own toggle button is the keyboard's and screen readers' control (rule 13)
     <div
       className={cn(ROW, "flex-col items-stretch gap-1 py-3")}
+      data-scroll-key="setting:path"
+      onClick={toggleFoldOnClick}
       data-path-source={source.kind}
       data-path-asking={source.kind === "remembered" ? String(asking) : undefined}
     >
@@ -213,8 +249,11 @@ function ToolRow({ tool, status }: { tool: Tool; status: ToolStatus }) {
     (path): path is string => path !== null && path !== ""
   )
   return (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- a pointer shortcut only: the fold's own toggle button is the keyboard's and screen readers' control (rule 13)
     <div
       className={cn(ROW, "flex-col items-stretch gap-1 py-3")}
+      data-scroll-key={`tool:${tool}`}
+      onClick={toggleFoldOnClick}
       data-tool={tool}
       data-tool-path={status.path ?? ""}
       data-tool-version={status.version ?? ""}
@@ -334,6 +373,7 @@ function Watching() {
       <SectionHead label="Watching" className="mt-4" />
       <ListCard data-watch-status>
         <SettingRow
+          data-scroll-key="setting:watch"
           name="Changes made outside gitool"
           description={
             <>
@@ -356,19 +396,86 @@ function Watching() {
           )}
         </SettingRow>
         {errors.length > 0 && (
-          <div className={cn(ROW, "min-h-0 py-2")}>
+          // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- a pointer shortcut only: the fold's own toggle button is the keyboard's and screen readers' control (rule 13)
+          <div
+            className={cn(ROW, "min-h-0 py-2")}
+            data-scroll-key="setting:watch-problems"
+            onClick={toggleFoldOnClick}
+          >
             <Fold label="The latest problems" defaultOpen={false} data-watch-problems="">
               <ul className="flex flex-col gap-1">
-                {errors.map((error) => (
-                  <li key={error} className="text-cap [overflow-wrap:anywhere] text-fg-2">
-                    {/* Paths in the watcher's messages are shown short, like every path. */}
-                    <TextWithPaths text={error} paths={pathsIn(error)} />
+                {errors.map((error, index) => (
+                  // The same message can come twice; the list is only ever replaced whole.
+                  // oxlint-disable-next-line react/no-array-index-key -- see above
+                  <li key={index} className="text-cap [overflow-wrap:anywhere] text-fg-2">
+                    {/* Each path short, the way its kind is shortened everywhere. */}
+                    <TextWithPaths
+                      text={error.message}
+                      paths={error.paths.map((named) => ({
+                        path: named.path,
+                        form: FORMS[named.kind],
+                      }))}
+                    />
                   </li>
                 ))}
               </ul>
             </Fold>
           </div>
         )}
+      </ListCard>
+    </>
+  )
+}
+
+const SCHEMES = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+] as const satisfies ReadonlyArray<{ value: ColorScheme; label: string }>
+
+const MOTIONS = [
+  { value: "system", label: "System" },
+  { value: "reduce", label: "Reduced" },
+] as const satisfies ReadonlyArray<{ value: Motion; label: string }>
+
+/** The colour scheme and motion, each following the system unless chosen here. */
+function Appearance() {
+  const chosen = usePreferences()
+  return (
+    <>
+      <SectionHead label="Appearance" className="mt-4" />
+      <ListCard data-appearance>
+        <SettingRow
+          name="Colour scheme"
+          className="items-center"
+          data-scroll-key="setting:color-scheme"
+        >
+          <Segmented
+            label="Colour scheme"
+            value={chosen.colorScheme}
+            options={SCHEMES}
+            onChange={(value) => {
+              setPreference("colorScheme", value)
+            }}
+            data-preference="colorScheme"
+          />
+        </SettingRow>
+        <SettingRow
+          data-scroll-key="setting:motion"
+          name="Motion"
+          description="Reduced: nothing slides or springs, as with the system's Reduce Motion."
+          className="items-center"
+        >
+          <Segmented
+            label="Motion"
+            value={chosen.motion}
+            options={MOTIONS}
+            onChange={(value) => {
+              setPreference("motion", value)
+            }}
+            data-preference="motion"
+          />
+        </SettingRow>
       </ListCard>
     </>
   )
@@ -405,6 +512,7 @@ export function SettingsPage() {
           </ListCard>
         )}
         <Watching />
+        <Appearance />
       </PageView>
     </>
   )
