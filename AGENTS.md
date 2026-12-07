@@ -32,6 +32,8 @@
   - 许可上的限制见 `docs/requirements.md` 的“界面”一节：仓库公开之前要先看那一条。
 - **改了界面要截图自己看**：`node bench/shots.mjs <目录>` 在合成样本上走一遍各页，两种配色都存图。截图用 WebView 自己的快照（`selftest_snapshot`），不要用 `screencapture` 或任何要屏幕录制权限的东西，也不要用系统级的鼠标键盘注入（cliclick、AppleScript、CGEvent 之类）；新的页面状态加进 `src/bench/shots-check.ts`。
 - **页面不乱动**（Magpie 的滚动规则，`src/features/scroll`）：会滚动的页面用 `PageView`（`src/components/page.tsx`），列表的行带 `data-scroll-key`，这样点击、打字、数据刷新都不会让读者正在看的那一行移位。`[data-page-view]` 上关掉了浏览器自带的滚动锚定（`overflow-anchor: none`），位置只由 `keeper.ts` 管，不要再加第二套。不要在 `wheel`、`scroll` 这类每帧都来的事件里读布局（`scrollHeight`、`getComputedStyle` 等）：diff 滚动时每帧都在换行，读一次就强制排版一次；`holds.ts` 的做法是每个滚轮手势量一次，并等这一帧画完再量。改了滚轮路径或外壳里的全局监听后跑 `node bench/wheel-selftest.mjs <基准样本目录>`（在任务页里用滚轮事件滚大 diff，只报告帧时间），基准测不到这条路径。
+- **弹出来的东西打开之后也不乱动**：对话框一律顶边固定（`src/components/ui/dialog.tsx` 的 `DIALOG_PLACE`，距离是 `src/index.css` 的 `--mp-dialog-top`），不要垂直居中，内容变多只往下长。要等数据的对话框先画和结果同形的占位（`OperationDialog` 的 `readingShape`）。菜单里随异步答案变化的文字要定宽、定高；菜单里有哪些项在打开那一刻定下，开着的时候不增不减（菜单关上就卸载，下次打开重新读）。
+  - 合成样本上答案几乎立刻回来，“等待中”的状态在自测里一闪而过，这类毛病就是这样漏掉的。要检查等待中的状态，用 `src/bench/hold-still.ts` 的 `holdPreviews()` 把答案扣住再放行，不要在产品代码里加延迟。
 - **unsafe**：工作区禁止 unsafe，`src-tauri` 改成 deny，只有 `selftest.rs` 里调 WebKit 截图的 `snapshot` 模块用 `#[allow(unsafe_code)]`。新的 unsafe 同样限定在一个模块里并写明理由。
 - **代码和注释用英文，文档用中文。** 注释写"为什么"和不明显的约束，不复述代码。
 - 给纯逻辑写测试。Rust 测试可以用真实的 git 建临时仓库（见 `diff.rs` 的测试）。
@@ -80,6 +82,11 @@ node bench/launch.mjs ping
 - 基准只测过单栏视图、1280×768。
 - 登录 shell 只在启动时问一次。之后改了 shell 配置里的 PATH，或新装了 git/gh，要重启应用，或在设置里手动指定路径。启动时先用上次记住的 PATH（存在本机数据库里），shell 的回答不同才换上并整页重读一次；`tools::settle` 和设置页改路径共用一把写锁，不要绕开它直接 `tools::install`。
 - 会话索引：Codex 由别的线程启动的子线程（subagent、guardian_review，本机约占 Codex 记录的 94%）入库但不在查询里出现，以后要显示只需改查询，不用重扫。归不到任何已登记仓库的会话目前没有命令能列出来，所以手动改绑只能从某个仓库的会话列表里发起。Claude Code 的恢复目录取"项目文件夹名与之对应的那个 cwd"，没有用真实的 `claude --resume` 验证过。首次扫描在开发机上约 30 s（读 6.6 GB，CPU 约 5.5 s，限速一半），之后每次约 60 ms。
+- 对话框和菜单的位置（2026-12-07）：
+  - 只在合成样本、1280×768 的窗口、预览被扣住 450 ms 的情况下检查过。没有测过的：真实仓库上预览要多久、预览在进场动画中途（0.24 秒内）就回来、更大的窗口和外接屏上遮罩的模糊会不会掉帧、“减少动效”打开时的实际表现。
+  - 预览回来时仍然会变的：对话框的标题文字；开 PR 的表单底部往下长约 40px（分支名长、说明多时更多），因为占位的行数是按样本估的。
+  - 打开菜单时仓库的 PR 还没读到的话，“Open pull request…” 会一直显示到下次打开；点它时预览会说明为什么不能开。
+  - 合并冲突的对话框正文顶上多出约 12px 空白（说明为空时仍画了一个空列表），是原有的小毛病，没改。
 - 图标（2026-12-07 换成 Nucleo micro）：
   - 换完后基准跑了 2 遍，两遍都以退出码 1 结束：第 1 遍默认上限视图 p95 22 ms，第 2 遍不设上限视图 p95 22 ms，其余视图和对照都是 19 ms，负载约 6，负责人自己开着的一个 gitool 也在运行。和上一个构建没有交替比过，所以没有结论。diff 相关的改动只有 `DiffStatus` 里“加载中”和“没有改动”两个图标，有文件显示出来后它们就不在页面里了。
   - 没有在应用里看过的：草稿 PR 的标记（操作样本里没有草稿 PR）、diff 加载时的转圈。它们只在图标总览图里看过。

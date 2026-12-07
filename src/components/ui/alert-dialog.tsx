@@ -3,7 +3,7 @@ import { cn } from "cn"
 import type * as React from "react"
 
 import { Button } from "@/components/ui/button"
-import { VEIL } from "@/components/ui/dialog"
+import { DIALOG_PLACE, VEIL } from "@/components/ui/dialog"
 
 /** A confirmation: Magpie's dialog, narrower, with the question as its head. */
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {
@@ -18,7 +18,8 @@ function AlertDialogContent({ className, ...props }: AlertDialogPrimitive.Popup.
         data-slot="alert-dialog-content"
         data-modal-popup
         className={cn(
-          "mp-dialog fixed top-1/2 left-1/2 z-50 flex w-[min(440px,calc(100%-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl bg-card text-card-foreground shadow-dialog outline-none",
+          "mp-dialog flex w-[min(440px,calc(100%-48px))] flex-col overflow-hidden rounded-3xl bg-card text-card-foreground shadow-dialog outline-none",
+          DIALOG_PLACE,
           className
         )}
         {...props}

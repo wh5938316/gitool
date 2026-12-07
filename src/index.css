@@ -360,6 +360,18 @@
   animation: mp-pop-out 0.15s var(--mp-ease-out) forwards;
 }
 
+/*
+ * Where a dialog's top edge sits (components/ui/dialog.tsx): 12% of the window down, between
+ * 48px (Magpie leaves the top bar's height free above and below a modal, for dragging the
+ * window) and 160px (in a tall window a dialog stays near where the eye starts). Not centred:
+ * a dialog that grows grows downwards only. 48px stay free below it, as above; at 768px high
+ * that leaves 628px, room for the pull request form with its commands open.
+ */
+:root {
+  --mp-dialog-top: clamp(48px, 12vh, 160px);
+  --mp-dialog-max-height: calc(100% - var(--mp-dialog-top) - 48px);
+}
+
 /* The modal's veil and the dialog lifting onto it. */
 @keyframes mp-dialog-in {
   from {

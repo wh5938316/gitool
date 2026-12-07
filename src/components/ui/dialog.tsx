@@ -22,6 +22,16 @@ function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
 }
 
 /**
+ * Where every dialog sits: its top edge `--mp-dialog-top` below the window's top (index.css),
+ * never centred, so a dialog whose content grows or shrinks (a preview coming in, a list
+ * narrowing as one types) changes only downwards and its head stays where it is being read.
+ * What does not fit above the bottom band scrolls inside. It rises into place from its top
+ * edge, so its entrance moves that edge only by the rise.
+ */
+export const DIALOG_PLACE =
+  "fixed top-(--mp-dialog-top) left-1/2 z-50 max-h-(--mp-dialog-max-height) -translate-x-1/2 origin-top"
+
+/**
  * Magpie's dialog: 600px wide at most, 14px corners, a 48px head and a 48px button bar
  * with what is between them scrolling.
  */
@@ -38,7 +48,8 @@ function DialogContent({
         data-slot="dialog-content"
         data-modal-popup
         className={cn(
-          "mp-dialog fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-96px)] w-[min(600px,calc(100%-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl bg-card text-sm text-card-foreground shadow-dialog outline-none",
+          "mp-dialog flex w-[min(600px,calc(100%-48px))] flex-col overflow-hidden rounded-3xl bg-card text-sm text-card-foreground shadow-dialog outline-none",
+          DIALOG_PLACE,
           className
         )}
         {...props}

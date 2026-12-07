@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
 import { judgeRun, trackedChecks } from "@/bench/frames"
+import { holdPreviews } from "@/bench/hold-still"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
@@ -791,9 +792,16 @@ async function operationsPhase(router: AnyRouter, queryClient: QueryClient, args
     await closePopups()
 
     log(`${scheme}: what a task's actions would do`)
-    press(await element("the menu button", `${taskRow("feat/conflict")} [data-row-menu]`))
-    await element("the menu", "[role=menu][data-open]")
-    await snap("operations", "menu-checking")
+    // Held back, so the picture is of "Checking…" for sure (on the sample the answers come
+    // back within milliseconds), and the next one of the same menu answered.
+    const asking = holdPreviews()
+    try {
+      press(await element("the menu button", `${taskRow("feat/conflict")} [data-row-menu]`))
+      await element("the menu", "[role=menu][data-open]")
+      await snap("operations", "menu-checking")
+    } finally {
+      asking.release()
+    }
     await actionsAsked()
     await snap("operations", "menu-unavailable")
     press(await element("Merge", '[role=menu][data-open] [data-action="operation-merge"]'))
@@ -903,6 +911,39 @@ async function operationsPhase(router: AnyRouter, queryClient: QueryClient, args
     leave(note)
     await closePopups()
   }
+
+  // Last, so that the pictures before keep their numbers.
+  log("dialogs while their previews are read")
+  await within("choosing gh again", backend.toolPathSet("gh", sample.gh), WAIT_MS)
+  await queryClient.invalidateQueries()
+  for (const next of ["light", "dark"] as const) {
+    await drawIn(next)
+    await go(router, "/repos/$repoId", { repoId: String(app) })
+    await element("the task list", taskRow("feat/clean"))
+    await snapReading("feat/clean", "operation-merge", "merge-reading")
+    await snapReading("main", "operation-pull", "pull-reading")
+    await go(router, "/repos/$repoId", { repoId: String(hub) })
+    await element("the task list", taskRow("feat/ready"))
+    await snapReading("feat/ready", "operation-openPullRequest", "pull-request-reading")
+  }
+}
+
+/** Picks `action` from `branch`'s menu with its preview held back: a picture of the dialog meanwhile. */
+async function snapReading(branch: string, action: string, state: string) {
+  await closePopups()
+  press(await element(`${branch}'s menu button`, `${taskRow(branch)} [data-row-menu]`))
+  await element(`${branch}'s menu`, "[role=menu][data-open]")
+  await actionsAsked()
+  const held = holdPreviews()
+  try {
+    press(await element(action, `[role=menu][data-open] [data-action="${action}"]`))
+    await element("the dialog while it reads", '[data-dialog="operation"][data-reading="true"]')
+    await snap("operations", state)
+  } finally {
+    held.release()
+  }
+  await dialogReady(state)
+  await closeDialog()
 }
 
 export async function runShotsCheck(

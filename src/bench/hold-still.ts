@@ -1,0 +1,200 @@
+import { summarizeFrames } from "@/bench/measure"
+import { backend } from "@/lib/backend"
+
+/**
+ * What a menu and a dialog do while a real repository is still being read. On the samples an
+ * operation's preview comes back within a few milliseconds, so the state a person sees for
+ * hundreds of milliseconds on a real repository ("Checking…", the dialog before its preview)
+ * never shows long enough to be looked at. These helpers hold the answers back until the check
+ * lets them go, and measure what moves meanwhile.
+ */
+
+/** Answers held back until `release`; `asked` counts the previews asked meanwhile. */
+export type Hold = { release: () => void; asked: () => number }
+
+async function afterRelease<T>(answer: Promise<T>, released: Promise<void>): Promise<T> {
+  // A refusal waits for the release like an answer does, without counting as unhandled meanwhile.
+  answer.catch(() => undefined)
+  await released
+  return answer
+}
+
+/**
+ * Holds the answers of operation previews (the menu's and the dialog's) until released. The
+ * backend's two functions are swapped for wrappers for that long and put back on release, so
+ * nothing in the app's own code knows; outside a self-test this is never called. The previews
+ * themselves are asked at once, as always: only their answers wait.
+ */
+export function holdPreviews(): Hold {
+  const { operationPreview, operationPreviews } = backend
+  let asked = 0
+  let open: (() => void) | undefined
+  const released = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  backend.operationPreview = (repositoryId, operation) => {
+    asked += 1
+    return afterRelease(operationPreview(repositoryId, operation), released)
+  }
+  backend.operationPreviews = (repositoryId, operations) => {
+    asked += 1
+    return afterRelease(operationPreviews(repositoryId, operations), released)
+  }
+  return {
+    asked: () => asked,
+    release: () => {
+      backend.operationPreview = operationPreview
+      backend.operationPreviews = operationPreviews
+      open?.()
+    },
+  }
+}
+
+/** The dialog's entrance (index.css): it rises this far and grows from this scale. */
+export const DIALOG_RISE_PX = 8
+export const DIALOG_SCALE = 0.98
+const ENTRANCE = "mp-dialog-in"
+
+/** Whether `element` is playing the dialog's entrance. */
+export const entering = (element: Element | null) =>
+  element
+    ?.getAnimations()
+    .some(
+      (animation) => animation instanceof CSSAnimation && animation.animationName === ENTRANCE
+    ) ?? false
+
+/** One animation frame of a dialog: where its top edge was drawn, and what it was doing. */
+export type DialogFrame = {
+  /** Since the recording started (just before the click), ms. */
+  t: number
+  /** Its top edge as drawn (transforms included), px; null before it is in the page. */
+  top: number | null
+  /** Its layout height (no transforms), px. */
+  height: number | null
+  entering: boolean
+  /** Its preview was still being read. */
+  reading: boolean
+}
+
+const tenth = (value: number) => Math.round(value * 10) / 10
+
+/**
+ * Records `target()`'s top edge on every animation frame until `stop`, which returns the
+ * frames and the time between them.
+ */
+export function recordFrames(target: () => HTMLElement | null) {
+  const frames: Array<DialogFrame> = []
+  const intervals: Array<number> = []
+  const started = performance.now()
+  let last: number | undefined
+  let on = true
+  const tick = (now: number) => {
+    if (!on) return
+    if (last !== undefined) intervals.push(now - last)
+    last = now
+    const element = target()
+    frames.push({
+      t: tenth(now - started),
+      top: element === null ? null : tenth(element.getBoundingClientRect().top),
+      height: element === null ? null : element.offsetHeight,
+      entering: entering(element),
+      reading: element?.dataset["reading"] === "true",
+    })
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+  return {
+    stop: () => {
+      on = false
+      return { frames, intervals }
+    },
+  }
+}
+
+export type EntranceVerdict = {
+  /** Where the top edge came to rest (the last frame). */
+  restTop: number | null
+  shownFrames: number
+  enteringFrames: number
+  /** Frames after the entrance while the preview was still read: the wait was seen. */
+  heldAfterEntrance: number
+  /** Frames after the preview came. */
+  answered: number
+  /** How far the top edge moved, from its highest to its lowest, after the entrance. */
+  movedAfterEntrance: number
+  /** How far below its rest the top edge was drawn during the entrance, at most. */
+  belowRestDuringEntrance: number
+  /** How far above its rest, at most (the entrance only ever rises into place). */
+  aboveRestDuringEntrance: number
+  allowedDuringEntrance: number
+  holds: boolean
+}
+
+/**
+ * Whether a dialog's top edge held still: after its entrance it moves at most `tolerance`
+ * px, and during it it is never further from where it rests than the entrance itself moves
+ * it (`allowedDuringEntrance`). Only judged when the recording saw the dialog wait for its
+ * preview after the entrance and then saw the preview come.
+ */
+export function judgeEntrance(
+  frames: ReadonlyArray<DialogFrame>,
+  allowedDuringEntrance: number,
+  tolerance = 1
+): EntranceVerdict {
+  const shown = frames.filter((frame): frame is DialogFrame & { top: number } => frame.top !== null)
+  const restTop = shown.at(-1)?.top ?? null
+  const lastEntering = shown.findLastIndex((frame) => frame.entering)
+  const during = shown.slice(0, lastEntering + 1)
+  const after = shown.slice(lastEntering + 1)
+  const tops = after.map((frame) => frame.top)
+  const movedAfterEntrance = tops.length === 0 ? 0 : Math.max(...tops) - Math.min(...tops)
+  const rest = restTop ?? 0
+  const belowRestDuringEntrance = Math.max(0, ...during.map((frame) => frame.top - rest))
+  const aboveRestDuringEntrance = Math.max(0, ...during.map((frame) => rest - frame.top))
+  const heldAfterEntrance = after.filter((frame) => frame.reading).length
+  const answered = after.filter((frame) => !frame.reading).length
+  return {
+    restTop,
+    shownFrames: shown.length,
+    enteringFrames: shown.filter((frame) => frame.entering).length,
+    heldAfterEntrance,
+    answered,
+    movedAfterEntrance: tenth(movedAfterEntrance),
+    belowRestDuringEntrance: tenth(belowRestDuringEntrance),
+    aboveRestDuringEntrance: tenth(aboveRestDuringEntrance),
+    allowedDuringEntrance: tenth(allowedDuringEntrance),
+    holds:
+      restTop !== null &&
+      heldAfterEntrance > 0 &&
+      answered > 0 &&
+      movedAfterEntrance <= tolerance &&
+      belowRestDuringEntrance <= allowedDuringEntrance + tolerance &&
+      aboveRestDuringEntrance <= tolerance,
+  }
+}
+
+/**
+ * How far the entrance moves `element`'s top edge at most: its rise, plus what growing from
+ * `DIALOG_SCALE` moves it about its transform origin (nothing when the origin is the top).
+ */
+export function entranceAllowance(element: HTMLElement): number {
+  const originY = Number.parseFloat(getComputedStyle(element).transformOrigin.split(" ")[1] ?? "0")
+  return DIALOG_RISE_PX + (1 - DIALOG_SCALE) * (Number.isFinite(originY) ? originY : 0)
+}
+
+/** The frames as lines for a report: time, top edge, height, and what the dialog was doing. */
+export function framesForReport(recorded: {
+  frames: ReadonlyArray<DialogFrame>
+  intervals: ReadonlyArray<number>
+}) {
+  return {
+    frames: recorded.frames.map(
+      (frame) =>
+        `${frame.t.toFixed(1)} ms: ${frame.top === null ? "-" : `top ${frame.top.toFixed(1)}`}${
+          frame.height === null ? "" : ` h ${frame.height}`
+        }${frame.entering ? " entering" : ""}${frame.reading ? " reading" : ""}`
+    ),
+    intervals: summarizeFrames(recorded.intervals),
+    intervalsMs: recorded.intervals.map(tenth),
+  }
+}

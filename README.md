@@ -511,7 +511,8 @@ pages' launch the sample's, with a synthetic home folder so the defaults picture
 synthetic too. gh in Settings is a fake one under the temporary folder (the real one is refused
 offline). A last launch pictures the operations on bench/make-operations-sample.mjs: menus
 while asking and answered, the dialogs (conflicts, merge, first push, pull, running, output,
-cancelled, sign-in failure, pull request form, failed fetch), pull request marks and the quiet
+cancelled, sign-in failure, pull request form, failed fetch), the dialogs while their previews
+are read (merge, pull, pull request form), pull request marks and the quiet
 note when they cannot be read. Neither `:hover`
 nor keyboard focus can be produced from the page (the window is not the key window, and
 WebKit does not count a script's focus as the keyboard's), so the pictures show what open

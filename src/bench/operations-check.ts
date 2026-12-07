@@ -2,7 +2,15 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
 import { judgeRun, trackedChecks } from "@/bench/frames"
-import { hover, key as pressKey, leave, press } from "@/bench/pointer"
+import {
+  entering,
+  entranceAllowance,
+  framesForReport,
+  holdPreviews,
+  judgeEntrance,
+  recordFrames,
+} from "@/bench/hold-still"
+import { hover, key as pressKey, leave, press, rightClick } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
@@ -108,6 +116,126 @@ async function fromRowMenu(branch: string, action: string) {
   const item = openMenuItem(action)
   if (item === null) throw new Error(`the menu of ${branch} has no ${action}`)
   press(item)
+}
+
+/** At least this long between pressing an action and letting its preview's answer come. */
+const HELD_MS = 450
+
+const px = (value: number) => Math.round(value * 10) / 10
+
+/** The open menu's box as laid out, and how many of its actions are still "Checking…". */
+function menuBox() {
+  const menu = openMenu()
+  const rect = menu?.getBoundingClientRect()
+  const actions = all('[role="menu"][data-open] [data-action^="operation-"]')
+  return {
+    left: px(rect?.left ?? Number.NaN),
+    right: px(rect?.right ?? Number.NaN),
+    top: px(rect?.top ?? Number.NaN),
+    width: px(rect?.width ?? Number.NaN),
+    height: menu?.offsetHeight ?? 0,
+    items: actions.length,
+    checking: actions.filter((item) => item.dataset["available"] === "").length,
+  }
+}
+
+/** Until the open menu's own animations (its opening scale and fade) have ended. */
+async function menuSettled() {
+  const animations = openMenu()?.getAnimations() ?? []
+  await Promise.race([
+    Promise.all(animations.map((animation) => animation.finished.catch(() => undefined))),
+    sleep(2000),
+  ])
+}
+
+/**
+ * Opens a menu (`open`) with the answers of its actions held back, measures it once it has
+ * opened and while every action still says "Checking…", lets the answers come, and measures
+ * it again: the two boxes, for the menu to keep its edges.
+ */
+async function menuWhileAsked(what: string, open: () => Promise<void>) {
+  const held = holdPreviews()
+  try {
+    await open()
+    await menuSettled()
+    const asking = menuBox()
+    held.release()
+    await eventually(`the actions of ${what} to be asked`, actionsReady)
+    await sleep(300)
+    await menuSettled()
+    return { asking, answered: menuBox(), asked: held.asked() }
+  } finally {
+    held.release()
+  }
+}
+
+/** Both boxes the same to a pixel, the first taken while every action was "Checking…". */
+function keptItsEdges({
+  asking,
+  answered,
+}: {
+  asking: ReturnType<typeof menuBox>
+  answered: ReturnType<typeof menuBox>
+}) {
+  const same = (key: "left" | "right" | "top" | "width") =>
+    Math.abs(asking[key] - answered[key]) <= 1
+  return (
+    asking.items > 0 &&
+    asking.checking === asking.items &&
+    answered.checking === 0 &&
+    asking.items === answered.items &&
+    same("left") &&
+    same("right") &&
+    same("top") &&
+    same("width")
+  )
+}
+
+/**
+ * Picks `action` from the open menu with its preview's answer held back, and records the
+ * dialog's top edge on every frame from the press until half a second after the answer came:
+ * the answer is let through once the dialog has finished coming in, and not before
+ * `HELD_MS`. Leaves the dialog open, its preview read.
+ */
+async function dialogWhileAsked(what: string, action: string) {
+  const item = openMenuItem(action)
+  if (item === null) throw new Error(`the open menu has no ${action}`)
+  const held = holdPreviews()
+  const recorder = recordFrames(dialog)
+  let heldMs = 0
+  try {
+    const pressed = performance.now()
+    press(item)
+    await eventually(
+      `the ${what} dialog to come in`,
+      () => dialog() !== null && !entering(dialog())
+    )
+    const left = HELD_MS - (performance.now() - pressed)
+    if (left > 0) await sleep(left)
+    heldMs = performance.now() - pressed
+    held.release()
+    await eventually(`the ${what} dialog's preview`, () => dialog()?.dataset["reading"] === "false")
+    await sleep(500)
+  } finally {
+    held.release()
+  }
+  const recorded = recorder.stop()
+  const shown = dialog()
+  const allowed = shown === null ? 0 : entranceAllowance(shown)
+  const verdict = judgeEntrance(recorded.frames, allowed)
+  return {
+    verdict,
+    report: {
+      ...verdict,
+      heldMs: px(heldMs),
+      transformOrigin: shown === null ? null : getComputedStyle(shown).transformOrigin,
+      reducedMotion:
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+        document.documentElement.dataset["motion"] === "reduce",
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+      ...framesForReport(recorded),
+    },
+  }
 }
 
 /** Waits for the dialog's preview, opens its commands, and reports what it says. */
@@ -233,17 +361,17 @@ async function appPhase(
     () => Number(one('[data-action="fetch"]')?.dataset["lastFetched"] ?? "0") > before
   )
 
-  log("app: the menu of a task")
-  await openRowMenu("feat/conflict")
-  const items = () => all('[role="menu"][data-open] [data-action^="operation-"]')
-  const atOpen = { height: menuHeight(), items: items().length }
+  log("app: the menu of a task, its answers held back")
+  const rowMenu = await menuWhileAsked("feat/conflict's menu", () => openRowMenu("feat/conflict"))
+  report["menu"] = rowMenu
   await required("the actions of feat/conflict to be asked", actionsReady)
-  await sleep(300)
-  const answered = { height: menuHeight(), items: items().length }
-  report["menu"] = { atOpen, answered }
   // Off GitHub there is no "Open pull request…": three actions.
   checks["menuHoldsStillWhenTheAnswersCome"] =
-    atOpen.items === 3 && answered.items === 3 && Math.abs(atOpen.height - answered.height) < 1
+    rowMenu.asking.items === 3 &&
+    rowMenu.answered.items === 3 &&
+    Math.abs(rowMenu.asking.height - rowMenu.answered.height) < 1 &&
+    Math.abs(menuHeight() - rowMenu.answered.height) < 1
+  checks["menuKeepsItsEdgesWhenTheAnswersCome"] = keptItsEdges(rowMenu)
   checks["noPullRequestActionOffGitHub"] = openMenuItem("operation-openPullRequest") === null
   const item = (action: string) => openMenuItem(action)
   const detail = (action: string) =>
@@ -272,6 +400,18 @@ async function appPhase(
     conflict.blockers.length > 0 &&
     !conflict.confirmEnabled
   await noDialog()
+
+  log("app: the right-click menu of a task, its answers held back")
+  const contextMenu = await menuWhileAsked("feat/conflict's right-click menu", async () => {
+    await noMenuOpen()
+    const target = row("feat/conflict")
+    if (target === null) throw new Error("no feat/conflict row")
+    rightClick(target)
+    await required("the right-click menu of feat/conflict", () => openMenu() !== null)
+  })
+  report["contextMenu"] = contextMenu
+  checks["rightClickMenuKeepsItsEdgesWhenTheAnswersCome"] = keptItsEdges(contextMenu)
+  await noMenuOpen()
 
   log("app: pull main, in its folder")
   await fromRowMenu("main", "operation-pull")
@@ -324,8 +464,12 @@ async function appPhase(
       () => rowData("feat/new", "ownUpstream") === "true"
     ))
 
-  log("app: merge, then push main")
-  await fromRowMenu("feat/clean", "operation-merge")
+  log("app: merge, its preview held back, then push main")
+  await openRowMenu("feat/clean")
+  await required("the actions of feat/clean to be asked", actionsReady)
+  const mergeOpening = await dialogWhileAsked("merge", "operation-merge")
+  report["mergeDialogFrames"] = mergeOpening.report
+  checks["mergeDialogTopHoldsStill"] = mergeOpening.verdict.holds
   const mergeClean = await readDialog("merge")
   report["merge"] = mergeClean
   checks["mergeConfirmationNamesBranchAndFolderNeverBase"] =
@@ -483,9 +627,17 @@ async function hubPhase(
     () => pill()?.textContent.includes(`Opened #${args.pullRequests.merged} on GitHub`) === true
   )
 
-  log("hub: opening a pull request")
-  await fromRowMenu("feat/ready", "operation-openPullRequest")
-  await required("the form", () => one("[data-pull-request-form]") !== null)
+  log("hub: opening a pull request, its preview held back")
+  await openRowMenu("feat/ready")
+  await required("the actions of feat/ready to be asked", actionsReady)
+  const pullRequestOpening = await dialogWhileAsked("pull request", "operation-openPullRequest")
+  report["pullRequestDialogFrames"] = pullRequestOpening.report
+  checks["pullRequestDialogTopHoldsStill"] = pullRequestOpening.verdict.holds
+  // The form as its preview filled it in, not what stands in for it while it is read.
+  await required(
+    "the form",
+    () => one("[data-pull-request-form]") !== null && dialog()?.dataset["reading"] === "false"
+  )
   const title = one('[data-field="title"]')
   const body = one('[data-field="body"]')
   checks["theFormStartsFromTheLastCommit"] =
@@ -543,7 +695,12 @@ async function hubPhase(
       one(`[data-pull-request="${args.pullRequests.open}"]`) !== null
   )
   const pageMenu = one("[data-top-bar] [data-row-menu]")
-  if (pageMenu !== null) press(pageMenu)
+  const taskPageMenu = await menuWhileAsked("the task page's menu", async () => {
+    if (pageMenu !== null) press(pageMenu)
+    await required("the task page's menu", () => openMenu() !== null)
+  })
+  report["taskPageMenu"] = taskPageMenu
+  checks["taskPageMenuKeepsItsEdgesWhenTheAnswersCome"] = keptItsEdges(taskPageMenu)
   checks["theTaskPageMenuHasTheActions"] = await eventually(
     "the task page's actions",
     () => openMenuItem("operation-pull") !== null && openMenuItem("pull-request-open") !== null

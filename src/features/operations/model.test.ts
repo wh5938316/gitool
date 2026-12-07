@@ -6,6 +6,7 @@ import {
   addEvent,
   isOpen,
   lastLine,
+  menuKinds,
   menuLabel,
   operationFor,
   outputText,
@@ -24,6 +25,14 @@ const run = (events: Array<RunEvent>) =>
   events.reduce<Array<StepOutput>>((steps, event) => addEvent(steps, event), [])
 
 describe("operations", () => {
+  it("offers Open pull request… only where one can be opened", () => {
+    expect(menuKinds(true, false)).toEqual(["pull", "push", "merge", "openPullRequest"])
+    expect(menuKinds(false, false)).toEqual(["pull", "push", "merge"])
+    expect(menuKinds(true, true)).toEqual(["pull", "push", "merge"])
+    // Not known yet: offered, and its preview says why it cannot run.
+    expect(menuKinds(undefined, false)).toEqual(["pull", "push", "merge", "openPullRequest"])
+  })
+
   it("builds the operations of a task's menu", () => {
     expect(operationFor("push", "feat/x")).toEqual({ kind: "push", branch: "feat/x" })
     expect(operationFor("openPullRequest", "feat/x")).toEqual({

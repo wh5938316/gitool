@@ -1,3 +1,5 @@
+import { useState } from "react"
+
 import {
   ArrowDownToLineIcon,
   ArrowUpFromLineIcon,
@@ -10,9 +12,9 @@ import {
 import { copyAndAnnounce } from "@/components/status-pill"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import {
-  MENU_KINDS,
   type MenuKind,
   isOpen,
+  menuKinds,
   menuLabel,
   operationFor,
 } from "@/features/operations/model"
@@ -45,17 +47,12 @@ function detailOf(answer: PreviewAnswer | undefined, pending: boolean) {
 /**
  * Pull, Push, Merge into <branch>… and Open pull request… for a task's menu (or, when its
  * pull request is open, Open on GitHub and Copy link). What each would do is asked when the
- * menu opens, in one call; each item has two lines from the start, so nothing moves when the
- * answers come. One that cannot run is drawn disabled with the reason on its second line,
- * and still opens its dialog, where the whole reason is.
+ * menu opens, in one call. Nothing in the menu moves when the answers come: each item has two
+ * lines from the start, and the second is as wide from the start ("Checking…" or the answer,
+ * cut short), so the menu keeps its width and its edges. One that cannot run is drawn faint
+ * with the reason on its second line, and still opens its dialog, where the whole reason is.
  */
-export function OperationItems({
-  repositoryId,
-  branch,
-  into,
-  pullRequest,
-  onGitHub,
-}: {
+export function OperationItems(props: {
   repositoryId: number
   branch: string
   /** The local branch a merge goes into (the base branch without its remote). */
@@ -64,11 +61,14 @@ export function OperationItems({
   /** Whether the repository is on GitHub; unknown (undefined) until its pull requests were asked. */
   onGitHub: boolean | undefined
 }) {
-  const open = isOpen(pullRequest) ? pullRequest : null
-  // No "Open pull request…" where there can be none: off GitHub, or when one is open.
-  const kinds = MENU_KINDS.filter(
-    (kind) => kind !== "openPullRequest" || (onGitHub !== false && open === null)
-  )
+  const { repositoryId, branch } = props
+  // Settled when the menu opens (it is mounted only while open): pull requests read while it
+  // is open, or the repository turning out not to be on GitHub, neither add nor take away an
+  // item under the pointer, nor ask the actions again. The next opening shows them.
+  const [{ into, open, kinds }] = useState(() => {
+    const pull = isOpen(props.pullRequest) ? props.pullRequest : null
+    return { into: props.into, open: pull, kinds: menuKinds(props.onGitHub, pull !== null) }
+  })
   const previews = useMenuPreviews(repositoryId, branch, kinds)
   return (
     <>
@@ -90,7 +90,12 @@ export function OperationItems({
               <span className={cn(detail.available === false && "text-faint")}>
                 {menuLabel(kind, into)}
               </span>
-              <span data-action-detail className="max-w-64 truncate text-cap text-muted-foreground">
+              {/* As wide and as high whatever it says: the menu's width and edges never follow
+                  the answer. */}
+              <span
+                data-action-detail
+                className="h-lh w-64 truncate text-cap text-muted-foreground"
+              >
                 {detail.text}
               </span>
             </span>

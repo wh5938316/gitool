@@ -8,6 +8,20 @@ import type { Upstream } from "@/lib/bindings/Upstream"
 export const MENU_KINDS = ["pull", "push", "merge", "openPullRequest"] as const
 export type MenuKind = (typeof MENU_KINDS)[number]
 
+/**
+ * The operations a task's menu offers: no "Open pull request…" where there can be none (off
+ * GitHub, or with one open). While it is not known yet whether the repository is on GitHub
+ * (its pull requests not read), it is offered, and its preview says why it cannot run.
+ */
+export function menuKinds(
+  onGitHub: boolean | undefined,
+  pullRequestOpen: boolean
+): Array<MenuKind> {
+  return MENU_KINDS.filter(
+    (kind) => kind !== "openPullRequest" || (onGitHub !== false && !pullRequestOpen)
+  )
+}
+
 export function operationFor(kind: MenuKind, branch: string): Operation {
   return kind === "openPullRequest" ? { kind, branch, form: null } : { kind, branch }
 }

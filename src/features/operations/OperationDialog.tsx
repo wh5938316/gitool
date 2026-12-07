@@ -36,6 +36,7 @@ import {
   operationDialog,
 } from "@/features/operations/runner"
 import { PathLabel, TextWithPaths } from "@/features/paths/PathLabel"
+import type { Operation } from "@/lib/bindings/Operation"
 import type { Preview } from "@/lib/bindings/Preview"
 import type { PullRequestForm } from "@/lib/bindings/PullRequestForm"
 import type { RunResult } from "@/lib/bindings/RunResult"
@@ -211,26 +212,62 @@ function Line({
   )
 }
 
-/** The pull request's title, description, target branch and draft, as GitHub asks for them. */
-function PullRequestFields({ form, disabled }: { form: PullRequestForm; disabled: boolean }) {
+/** A bar inside a field, where a value from the preview will be. */
+function ValueBar({ className }: { className: string }) {
+  return (
+    <Skeleton
+      aria-hidden
+      className={cn("pointer-events-none absolute top-1/2 left-2 h-3 -translate-y-1/2", className)}
+    />
+  )
+}
+
+const NO_FORM: PullRequestForm = { title: "", body: "", base: "", draft: false }
+
+/**
+ * The pull request's title, description, target branch and draft, as GitHub asks for them.
+ * Without a form (its preview, which brings the defaults, is still read): the same fields,
+ * disabled and empty, with a bar where the title and the target branch will be; the same
+ * elements then take the values, so nothing above them moves.
+ */
+function PullRequestFields({
+  form,
+  disabled,
+}: {
+  form: PullRequestForm | null
+  disabled: boolean
+}) {
   const id = useId()
+  const reading = form === null
+  const shown = form ?? NO_FORM
+  const off = disabled || reading
+  const edit = (change: Partial<PullRequestForm>) => {
+    if (form !== null) editForm({ ...form, ...change })
+  }
   const field = "flex flex-col gap-1"
   const label = "text-cap font-medium text-muted-foreground"
   return (
-    <div className="flex flex-col gap-2.5" data-pull-request-form>
+    <div
+      className="flex flex-col gap-2.5"
+      data-pull-request-form={reading ? undefined : true}
+      data-pull-request-form-reading={reading ? true : undefined}
+    >
       <div className={field}>
         <label htmlFor={`${id}-title`} className={label}>
           Title
         </label>
-        <Input
-          id={`${id}-title`}
-          value={form.title}
-          disabled={disabled}
-          data-field="title"
-          onChange={(event) => {
-            editForm({ ...form, title: event.target.value })
-          }}
-        />
+        <div className="relative">
+          <Input
+            id={`${id}-title`}
+            value={shown.title}
+            disabled={off}
+            data-field={reading ? undefined : "title"}
+            onChange={(event) => {
+              edit({ title: event.target.value })
+            }}
+          />
+          {reading && <ValueBar className="w-56" />}
+        </div>
       </div>
       <div className={field}>
         <label htmlFor={`${id}-body`} className={label}>
@@ -238,13 +275,13 @@ function PullRequestFields({ form, disabled }: { form: PullRequestForm; disabled
         </label>
         <Textarea
           id={`${id}-body`}
-          value={form.body}
-          disabled={disabled}
-          data-field="body"
-          placeholder="Optional"
+          value={shown.body}
+          disabled={off}
+          data-field={reading ? undefined : "body"}
+          placeholder={reading ? undefined : "Optional"}
           className="max-h-40"
           onChange={(event) => {
-            editForm({ ...form, body: event.target.value })
+            edit({ body: event.target.value })
           }}
         />
       </div>
@@ -253,29 +290,74 @@ function PullRequestFields({ form, disabled }: { form: PullRequestForm; disabled
           <label htmlFor={`${id}-base`} className={label}>
             Into
           </label>
-          <Input
-            id={`${id}-base`}
-            value={form.base}
-            disabled={disabled}
-            data-field="base"
-            onChange={(event) => {
-              editForm({ ...form, base: event.target.value })
-            }}
-          />
+          <div className="relative">
+            <Input
+              id={`${id}-base`}
+              value={shown.base}
+              disabled={off}
+              data-field={reading ? undefined : "base"}
+              onChange={(event) => {
+                edit({ base: event.target.value })
+              }}
+            />
+            {reading && <ValueBar className="w-16" />}
+          </div>
         </div>
         <label className="flex h-7 items-center gap-1.5 text-xs text-fg-2">
           <input
             type="checkbox"
-            checked={form.draft}
-            disabled={disabled}
-            data-field="draft"
+            checked={shown.draft}
+            disabled={off}
+            data-field={reading ? undefined : "draft"}
             className="accent-tint"
             onChange={(event) => {
-              editForm({ ...form, draft: event.target.checked })
+              edit({ draft: event.target.checked })
             }}
           />
           Draft
         </label>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * About how many lines each operation's preview says before its commands, item by item, at
+ * the dialog's width (as the samples' previews come out; a longer name wraps sooner).
+ */
+const LINES_EXPECTED: Record<Operation["kind"], ReadonlyArray<number>> = {
+  fetch: [2],
+  pull: [1, 1],
+  push: [2],
+  merge: [2],
+  openPullRequest: [2, 1],
+}
+
+/**
+ * What stands in for the preview while it is read, in the shape of what is coming: the pull
+ * request's fields, as many lines as the operation usually says, and the commands' fold. The
+ * dialog is about as tall from the start, and what difference there is shows at its foot.
+ * Called as a function, not mounted as a component: its outer element and the fields are then
+ * the very ones `Body` goes on with once the preview comes.
+ */
+function readingShape(kind: Operation["kind"]) {
+  return (
+    <div className="flex flex-col gap-3" data-state="loading">
+      {kind === "openPullRequest" && <PullRequestFields form={null} disabled />}
+      <ul className="flex flex-col gap-1 text-sm" aria-hidden>
+        {LINES_EXPECTED[kind].map((lines, item) => (
+          // oxlint-disable-next-line react/no-array-index-key -- a fixed list of placeholders, never reordered
+          <li key={item} className="flex flex-col">
+            {Array.from({ length: lines }, (_, line) => (
+              <span key={line} className="flex h-lh items-center">
+                <Skeleton className={cn("h-3", line === lines - 1 ? "w-3/5" : "w-11/12")} />
+              </span>
+            ))}
+          </li>
+        ))}
+      </ul>
+      <div className="flex h-7 items-center" aria-hidden>
+        <Skeleton className="h-3 w-24" />
       </div>
     </div>
   )
@@ -369,12 +451,7 @@ function Body({ state }: { state: DialogState }) {
   if (preview === null) {
     if (state.previewError !== null)
       return <ErrorNotice title="Could not read the repository" message={state.previewError} />
-    return (
-      <div className="flex flex-col gap-2" data-state="loading">
-        <Skeleton className="h-3.5 w-80" />
-        <Skeleton className="h-3.5 w-64" />
-      </div>
-    )
+    return readingShape(state.operation.kind)
   }
   const form = state.form
   const paths = knownPaths(preview)
