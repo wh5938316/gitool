@@ -35,6 +35,7 @@ import {
   spansOf,
 } from "@/features/staging/lines"
 import {
+  type BoxState,
   type LineStanding,
   type StagedLines,
   HEAD_BOX,
@@ -42,6 +43,7 @@ import {
   coreSide,
   decodeFileLines,
   diffMatches,
+  headBox,
   headPress,
   isStaged,
   itemIdOfKey,
@@ -62,6 +64,7 @@ import type { FilePick } from "@/lib/bindings/FilePick"
 import type { HiddenChange } from "@/lib/bindings/HiddenChange"
 import type { Operation } from "@/lib/bindings/Operation"
 import type { RunResult } from "@/lib/bindings/RunResult"
+import type { Staged } from "@/lib/bindings/Staged"
 import type { Uncommitted } from "@/lib/bindings/Uncommitted"
 import type { UncommittedFile } from "@/lib/bindings/UncommittedFile"
 
@@ -134,6 +137,13 @@ type Touched = {
   towardWhole: boolean | undefined
   /** The permission change, pressed on its row: what the press made it. */
   towardMode: boolean | undefined
+  /**
+   * Asked for in the list (a file's box, a range of them, select-all, a hidden change's box):
+   * the list's own box shows it is on its way (faint). A tick asked for in the diff (a line
+   * number, a drag, a strip, the permission row) leaves the list's box as it was until it can
+   * show the outcome: one change, never a faint step in between (the owner saw it flicker).
+   */
+  fromList: boolean
 }
 
 const NOTHING_TOWARD: ReadonlyMap<string, boolean> = new Map()
@@ -716,6 +726,78 @@ export class StagingController {
     }
   }
 
+  /**
+   * How the list draws a record's box now: as the core read it, faint while a tick asked for
+   * in the list is on its way. A tick asked for in the diff never makes it faint; a press on a
+   * line number (or a drag, or the permission row) shows at once what the file will be (as the
+   * diff's marks do), when that can be worked out from what is known of its staged lines;
+   * otherwise the box stays as it was until the list is read back. Either way it changes once.
+   */
+  listState(key: string): { staged: Staged; faint: boolean } | undefined {
+    const file = this.data.get()?.byKey.get(key)
+    if (file === undefined) return undefined
+    const waiting = this.pending.get().get(key)
+    if (waiting === undefined) return { staged: file.staged, faint: false }
+    if (waiting.fromList) return { staged: file.staged, faint: true }
+    return { staged: this.pressedOutcome(key, file, waiting) ?? file.staged, faint: false }
+  }
+
+  /** The head box (select-all) as the list draws it: from every record's `listState`. */
+  headState(): BoxState | undefined {
+    const data = this.data.get()
+    if (data === undefined) return undefined
+    return headBox({
+      ...data.uncommitted,
+      files: data.records.map(({ key, file }) => ({
+        ...file,
+        staged: this.listState(key)?.staged ?? file.staged,
+      })),
+    })
+  }
+
+  /**
+   * What a file will be once the presses on its way are through, worked out as the core works
+   * it out: undefined when anything on its way is not a press (a strip's run, lines between),
+   * or when its staged lines are not known line by line.
+   */
+  private pressedOutcome(key: string, file: UncommittedFile, waiting: Touched): Staged | undefined {
+    if (!byLines(file)) {
+      if (waiting.towardWhole === undefined) return undefined
+      return waiting.towardWhole ? "all" : "none"
+    }
+    if (waiting.whole || waiting.lines.some((line) => !waiting.toward.has(lineKey(line))))
+      return undefined
+    const standing = this.standing(key)
+    const counts = file.lines
+    if (standing === undefined || standing.kind === "unknown" || counts === null) return undefined
+    const total = counts.added + counts.removed
+    let staged =
+      standing.kind === "none"
+        ? 0
+        : standing.kind === "all"
+          ? total
+          : [...standing.lines.removed, ...standing.lines.added].reduce(
+              (sum, run) => sum + run.last - run.first + 1,
+              0
+            )
+    for (const [line, wanted] of waiting.toward) {
+      const [side = "", number = ""] = line.split(":")
+      const was = isStaged(standing, {
+        side: side === "deletions" ? "deletions" : "additions",
+        lineNumber: Number(number),
+      })
+      if (wanted && was !== true) staged += 1
+      if (!wanted && was === true) staged -= 1
+    }
+    const content: Staged = staged <= 0 ? "none" : staged >= total ? "all" : "partly"
+    if (file.mode === null) return content
+    // Lines and permissions staged apart: all only when both are, none only when neither is.
+    const mode = waiting.towardMode ?? file.mode.staged
+    if (content === "none" && !mode) return "none"
+    if (content === "all" && mode) return "all"
+    return "partly"
+  }
+
   /** Whether nothing can be ticked here now (a merge under way, unresolved conflicts, …). */
   private blocked(): boolean {
     return (this.data.get()?.uncommitted.blockers.length ?? 0) > 0
@@ -871,6 +953,7 @@ export class StagingController {
           toward: new Map([...(before?.toward ?? []), ...touched.toward]),
           towardWhole: touched.towardWhole ?? before?.towardWhole,
           towardMode: touched.towardMode ?? before?.towardMode,
+          fromList: (before?.fromList ?? false) || touched.fromList,
         })
       }
     this.pending.set(next)
@@ -879,12 +962,18 @@ export class StagingController {
 
   /** The record keys and lines an intent touches, as far as can be said before its turn. */
   private touches(intent: Intent): Array<[string, Touched]> {
+    const fromList =
+      intent.kind === "file" ||
+      intent.kind === "files" ||
+      intent.kind === "all" ||
+      intent.kind === "hidden"
     const whole: Touched = {
       whole: true,
       lines: [],
       toward: NOTHING_TOWARD,
       towardWhole: undefined,
       towardMode: undefined,
+      fromList,
     }
     const some = (lines: ReadonlyArray<SideLine>): Touched => ({
       whole: false,
@@ -892,6 +981,7 @@ export class StagingController {
       toward: NOTHING_TOWARD,
       towardWhole: undefined,
       towardMode: undefined,
+      fromList,
     })
     if (intent.kind === "hidden") return [[hiddenKey(intent.change), whole]]
     if (intent.kind === "all") {
@@ -932,6 +1022,7 @@ export class StagingController {
             toward: new Map(lines.map((line) => [lineKey(line), staging])),
             towardWhole: undefined,
             towardMode: undefined,
+            fromList: false,
           },
         ],
       ]
@@ -1057,6 +1148,15 @@ export class StagingController {
   async refresh(): Promise<void> {
     this.counts.reads += 1
     const fresh = await this.read()
+    // Read back at the end of the tick under way: it is through, so the list and what is on
+    // its way change together (one render), never the new list while the box is still faint.
+    if (this.active !== undefined) {
+      this.active = undefined
+      this.data.set(keyed(fresh))
+      this.askApart()
+      this.showPending()
+      return
+    }
     this.setData(fresh)
   }
 

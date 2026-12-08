@@ -950,3 +950,77 @@ describe("a file whose staged content matches none of its lines", () => {
     expect(controller.marksFor(newFile.fileDiff)?.above).toBeUndefined()
   })
 })
+
+/**
+ * Every state the list's box of src/a.ts is drawn in, from now on, without repeats: read once
+ * the changes of one moment are all in (as a render sees them, after the stores it reads).
+ */
+function watchBox(controller: InstanceType<typeof StagingController>) {
+  const seen: Array<string> = []
+  const read = () => {
+    const state = controller.listState("src/a.ts")
+    const text = state === undefined ? "gone" : `${state.staged}${state.faint ? " faint" : ""}`
+    if (seen.at(-1) !== text) seen.push(text)
+  }
+  let queued = false
+  const note = () => {
+    if (queued) return
+    queued = true
+    queueMicrotask(() => {
+      queued = false
+      read()
+    })
+  }
+  read()
+  controller.pending.subscribe(note)
+  controller.data.subscribe(note)
+  return seen
+}
+
+// What the core reads back after old 5 and new 4 were staged.
+const twoStaged = () =>
+  file({
+    staged: "partly",
+    fingerprint: "f1",
+    lines: { removed: 3, added: 2, stagedRemoved: 1, stagedAdded: 1 },
+    stagedLines: { removed: [{ first: 5, last: 5 }], added: [{ first: 4, last: 4 }] },
+  })
+
+describe("the list's box while a tick is on its way", () => {
+  it("goes straight to the outcome of a press on a line number, never faint, never back", async () => {
+    runs.length = 0
+    const { controller } = controllerWith([listOf([file()]), listOf([twoStaged()])])
+    const seen = watchBox(controller)
+    controller.sendDrag(range(5, 4), fileDiff)
+    await idle(controller)
+    expect(seen).toEqual(["none", "partly"])
+    expect(controller.headState()).toBe("mixed")
+  })
+
+  it("changes once for a run's strip, after the list is read back, never faint", async () => {
+    runs.length = 0
+    const runStaged = file({
+      staged: "partly",
+      fingerprint: "f1",
+      lines: { removed: 3, added: 2, stagedRemoved: 2, stagedAdded: 1 },
+      stagedLines: { removed: [{ first: 4, last: 5 }], added: [{ first: 4, last: 4 }] },
+    })
+    const { controller } = controllerWith([listOf([file()]), listOf([runStaged])])
+    const seen = watchBox(controller)
+    clickNumber(controller, "src/a.ts", "deletions", 4, { strip: true })
+    await idle(controller)
+    expect(seen).toEqual(["none", "partly"])
+  })
+
+  it("is faint while a tick asked for in the list is on its way, then the outcome", async () => {
+    runs.length = 0
+    const { controller } = controllerWith([
+      listOf([file()]),
+      listOf([file({ staged: "all", fingerprint: "f1" })]),
+    ])
+    const seen = watchBox(controller)
+    controller.clickFile("src/a.ts")
+    await idle(controller)
+    expect(seen).toEqual(["none", "none faint", "all"])
+  })
+})

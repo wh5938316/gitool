@@ -571,8 +571,14 @@ or a terminal staged shows ticked too.
 - Nothing is drawn before the core answers but a press on a line number: its lines are drawn as
   the press made them, not faint, from the press until the tick is through (part of the marks,
   so the viewer's own redraws keep them; the owner saw them flicker back otherwise). Any other
-  tick on its way makes its marks faint. Everything is redrawn from the list read back after it
-  (where lines are equal, the one staged may not be the one clicked; a refused press goes back). Ticks run one after another, each planned on the list read after the
+  tick on its way makes its marks faint. The list's box of a file goes faint only for a tick
+  asked for in the list itself (its box, a range of boxes, select-all); for a tick asked for in
+  the diff it changes once, straight to the outcome: at the press for a press on a line number
+  (worked out from its staged lines as the core does, when they are known line by line), when
+  the list is read back otherwise (the owner saw it flicker). The list read back at the end of a
+  tick and the end of its being on its way are one change. Everything is redrawn from the list
+  read back after it (where lines are equal, the one staged may not be the one clicked; a
+  refused press goes back). Ticks run one after another, each planned on the list read after the
   one before (`operations::run_now`, never `afterOperation`: no pull request read per tick).
   Line, run and range ticks go only when the diff's `index` line names the blobs the core read
   (`headBlob`, `worktreeBlob`); otherwise both are read again and the bar says so. A refusal or

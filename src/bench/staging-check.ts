@@ -548,6 +548,37 @@ const ownBox = (itemId: string, side: "deletions" | "additions", lineNumber: num
     : getComputedStyle(number, "::before").content
 }
 
+/**
+ * Every state the list draws a record's box in (`StagingController.listState`), from now until
+ * `stop`, without repeats: read once the changes of one moment are in, as a render sees them.
+ */
+function watchListBox(key: string) {
+  const controller = staging()
+  const seen: Array<string> = []
+  const read = () => {
+    const state = controller.listState(key)
+    const text = state === undefined ? "gone" : `${state.staged}${state.faint ? " faint" : ""}`
+    if (seen.at(-1) !== text) seen.push(text)
+  }
+  let queued = false
+  const note = () => {
+    if (queued) return
+    queued = true
+    queueMicrotask(() => {
+      queued = false
+      read()
+    })
+  }
+  read()
+  const stops = [controller.pending.subscribe(note), controller.data.subscribe(note)]
+  return {
+    stop: () => {
+      for (const stop of stops) stop()
+      return seen
+    },
+  }
+}
+
 /** A drag's drawn cells as one comparable value, whatever their order. */
 const drawn = (lines: ReadonlyArray<string>) => JSON.stringify(lines.toSorted())
 
@@ -644,6 +675,8 @@ async function aLineAndARange(args: StagingArgs, checks: Checks, report: Report)
   if (to === null) throw new Error(`line ${newFirst} of lines.txt is not drawn`)
   const third = gutter("diff:lines.txt", "additions", newSecond)
   if (third === null) throw new Error(`line ${newSecond} of lines.txt is not drawn`)
+  // The list's box of lines.txt from here until the tick is through: what each moment draws.
+  const boxSeen = watchListBox("lines.txt")
   // Pressed: the line switches at once (drawn as it will be). Over the next two lines, then
   // back: the drag shrinks again, the pressed line staying switched.
   pointer("pointerdown", from)
@@ -679,6 +712,12 @@ async function aLineAndARange(args: StagingArgs, checks: Checks, report: Report)
   )
   // The drag's drawing gives way to the marks two frames after the tick is through.
   await frames(4)
+  const listBox = boxSeen.stop()
+  report["listBoxWhileTicking"] = listBox
+  // One change straight to the outcome: never faint (the tick was asked for in the diff), never
+  // back to how it was.
+  checks["theListsBoxChangesOnceForAPressInTheDiff"] =
+    listBox.length === 2 && listBox.every((state) => !state.endsWith("faint"))
   const others = marks("lines.txt", [
     ["additions", newSecond],
     ["additions", newLast],

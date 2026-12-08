@@ -28,7 +28,7 @@ import { FILE_HEADER_HEIGHT } from "@/features/diff/options"
 import type { DiffSession } from "@/features/diff/session"
 import { useStore } from "@/features/diff/store"
 import type { Pending, StagingController } from "@/features/staging/controller"
-import { HEAD_BOX, boxOf, headBox } from "@/features/staging/model"
+import { HEAD_BOX, boxOf } from "@/features/staging/model"
 import { StageBox } from "@/features/staging/StageBox"
 import { words } from "@/features/staging/words"
 import type { HiddenChange } from "@/lib/bindings/HiddenChange"
@@ -72,6 +72,7 @@ const FileRow = memo(function FileRow({
   row,
   top,
   current,
+  staged,
   pending,
   blocked,
   order,
@@ -80,6 +81,9 @@ const FileRow = memo(function FileRow({
   row: Extract<Row, { kind: "file" }>
   top: number
   current: boolean
+  /** As the box is drawn now (`StagingController.listState`): the outcome of a press on its way. */
+  staged: UncommittedFile["staged"]
+  /** Faint: a tick asked for in the list is on its way. */
   pending: boolean
   blocked: boolean
   /** The file rows in the order shown, for a Shift-click; undefined in the flat list. */
@@ -87,11 +91,11 @@ const FileRow = memo(function FileRow({
   controller: StagingController
 }) {
   const { file, key, depth } = row
-  const box = boxOf(file.staged)
+  const box = boxOf(staged)
   return (
     <div
       data-stage-row={key}
-      data-staged={file.staged}
+      data-staged={staged}
       // Why the file is ticked only whole, for the self-test: not shown (the owner asked for no
       // hint on these rows; its strip and the list's box tick it whole anyway).
       data-whole-only={file.whole?.reason}
@@ -163,13 +167,16 @@ function RowView({
   controller: StagingController
 }) {
   const style = { height: ROW_HEIGHT, transform: `translateY(${top}px)` }
+  // Read on every list render (it follows the ticks on their way and the list read back).
+  const view = row.kind === "file" ? controller.listState(row.key) : undefined
   if (row.kind === "file")
     return (
       <FileRow
         row={row}
         top={top}
         current={row.file.path === current}
-        pending={pending.has(row.key)}
+        staged={view?.staged ?? row.file.staged}
+        pending={view?.faint ?? false}
         blocked={blocked}
         order={order}
         controller={controller}
@@ -235,7 +242,8 @@ export function StagingList({
   const tree = usePreferences().fileList === "tree"
   const [folded, toggle] = useFolded(session)
   const blocked = (data?.uncommitted.blockers.length ?? 0) > 0
-  const all = data === undefined ? undefined : headBox(data.uncommitted)
+  // Recomputed whenever the list or the ticks on their way change (both read above).
+  const all = data === undefined ? undefined : controller.headState()
 
   const files = useListFiles(
     useMemo(() => (data?.records ?? []).map(({ key, file }) => ({ key, path: file.path })), [data])
