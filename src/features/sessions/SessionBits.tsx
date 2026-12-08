@@ -7,6 +7,7 @@ import {
   ChatBotIcon,
   CheckIcon,
   CloneIcon,
+  ExternalLinkIcon,
   FolderOpenIcon,
   FolderXmarkIcon,
   IdBadgeIcon,
@@ -19,6 +20,7 @@ import { announce, copyAndAnnounce } from "@/components/status-pill"
 import { Badge } from "@/components/ui/badge"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { messageOf } from "@/features/diff/load"
 import { copyText } from "@/features/paths/clipboard"
 import { COPIED_FOR_MS, PathLabel } from "@/features/paths/PathLabel"
 import { lastPart } from "@/features/paths/short-path"
@@ -32,6 +34,7 @@ import {
   shortAgo,
 } from "@/features/sessions/model"
 import { openSessionFolder } from "@/features/sessions/open-folder"
+import { openInClaudeDesktop } from "@/features/sessions/open-in-desktop"
 import type { Location } from "@/lib/bindings/Location"
 import type { SessionGroup } from "@/lib/bindings/SessionGroup"
 import type { SessionInfo } from "@/lib/bindings/SessionInfo"
@@ -296,7 +299,12 @@ function Flags({ info }: { info: SessionInfo }) {
   )
 }
 
-/** A session's actions, in its row's menu and its right-click menu alike. */
+/**
+ * A session's actions, in its row's menu and its right-click menu alike. "Open session" comes
+ * first and opens it in Claude Desktop (the owner works there most; the row's mark already says
+ * which tool the session is from, so the item does not name the app), only for a session the
+ * backend says Desktop can open; greyed out once its record is gone.
+ */
 export function SessionMenuItems({
   info,
   now,
@@ -311,6 +319,22 @@ export function SessionMenuItems({
   const name = sessionName(info, now)
   return (
     <>
+      {info.opensInDesktop && (
+        <DropdownMenuItem
+          data-action="open-in-desktop"
+          disabled={info.recordMissing}
+          onClick={() => {
+            openInClaudeDesktop(info.key).then(
+              () => announce("Handed the session to Claude Desktop"),
+              (error: unknown) =>
+                announce(`Could not open in Claude Desktop: ${messageOf(error)}`, true)
+            )
+          }}
+        >
+          <ExternalLinkIcon />
+          Open session
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem
         data-action="copy-resume"
         onClick={() => {

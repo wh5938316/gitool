@@ -10,6 +10,7 @@ import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait
 import { setPreference } from "@/features/appearance/preferences"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
+import { replaceDesktopOpener } from "@/features/sessions/open-in-desktop"
 import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
@@ -722,6 +723,26 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     await element("S8's folder gone", `${drawerRow(id(8))} [data-badge="folder-missing"]`)
     await sessionMenu("S8", drawerRow(id(8)))
     await snap("sessions", "folder-gone-menu")
+    await closePopups()
+
+    // D2 is the sample's one session of `~/.claude` (the home folder is synthetic: every
+    // transcript is in another configuration folder), so the one with "Open session".
+    log(`${scheme}: opening a session in Claude Desktop`)
+    // The pill of putting S9 back would still be in the picture.
+    await waitFor("the status pill to go", () => one("[data-status-pill]") === null, 5000)
+    press(await element("feat/inside's count", `${taskRow("feat/inside")} [data-session-count]`))
+    await sessionMenu("D2", drawerRow(id(20)))
+    await snap("sessions", "desktop-menu")
+    // `open` failing as it does without Desktop: the core's words for its error -10814.
+    replaceDesktopOpener(() => Promise.reject("no app opens claude:// links (not installed?)"))
+    try {
+      press(await element("Open session", '[role=menu][data-open] [data-action="open-in-desktop"]'))
+      await element("the failure", '[data-status-pill="failed"]')
+      await snap("sessions", "desktop-failed")
+    } finally {
+      replaceDesktopOpener(undefined)
+    }
+    await waitFor("the status pill to go", () => one("[data-status-pill]") === null, 5000)
     await closePopups()
 
     log(`${scheme}: a task's page`)

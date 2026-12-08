@@ -27,7 +27,7 @@ use crate::worktree;
 
 use super::db::{self, Kind, Origin, PlaceRow, SessionRow, Span};
 use super::parse::{GITBUTLER_WORKSPACE, usable_branch};
-use super::paths::{Normalizer, Resumer, is_within, normalize, resume_command};
+use super::paths::{DesktopLink, Normalizer, Resumer, is_within, normalize, resume_command};
 use super::roots::default_config_dir;
 use super::{
     RepositorySessions, SessionBinding, SessionEntry, SessionGroup, SessionInfo, SessionSource,
@@ -426,23 +426,59 @@ pub fn session_folder(store: &Store, key: i64) -> Result<String, FolderError> {
     Ok(directory)
 }
 
-/// What describing many sessions shares: answers about directories, asked once each.
-struct InfoContext<'a> {
-    home: &'a Path,
-    normalizer: Normalizer,
-    directories: HashMap<String, bool>,
+/// Why a session cannot be opened in Claude Desktop.
+#[derive(Debug, thiserror::Error)]
+pub enum LinkError {
+    #[error("no indexed session has key {0}")]
+    UnknownSession(i64),
+    #[error("only Claude Code sessions open in Claude Desktop, not Codex's")]
+    NotClaude,
+    #[error("the session is kept in another configuration folder than ~/.claude")]
+    OtherConfigFolder,
+    #[error("the session id is not a UUID")]
+    NotAUuid,
+    #[error("the agent has deleted its record of the session")]
+    RecordGone,
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }
 
-/// A session as the page shows it.
-fn info(
-    key: i64,
-    row: SessionRow,
-    fallback_cwd: Option<String>,
-    binding: Option<SessionBinding>,
-    context: &mut InfoContext<'_>,
-) -> SessionInfo {
-    let home = context.home;
-    let normalizer = &mut context.normalizer;
+impl From<rusqlite::Error> for LinkError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Store(StoreError::Sqlite(error))
+    }
+}
+
+/// The link that has Claude Desktop open the session with `key`; the page names the session,
+/// never a link or an id. Refused for a Codex session; for one kept in another configuration
+/// folder than `~/.claude` (its resume command names `CLAUDE_CONFIG_DIR`): the link goes to
+/// whichever app registered `claude://`, which would not know it; for an id that is not a UUID;
+/// and when the agent has deleted the session's record (`SessionInfo.record_missing`). A Desktop
+/// session whose transcript was never found is taken to be in `~/.claude`, as for its resume
+/// command. `home` is where `~/.claude` is looked for, as for [`for_repository`].
+///
+/// # Errors
+/// Fails as above, when the key is unknown, or when the index cannot be read.
+pub fn desktop_link(store: &Store, key: i64, home: &Path) -> Result<DesktopLink, LinkError> {
+    let mut rows = db::session_rows(store.connection(), &[key])?;
+    let row = rows.remove(&key).ok_or(LinkError::UnknownSession(key))?;
+    let target = resume_target(&row, home, &mut Normalizer::default());
+    let link = link_for(&row, &target)?;
+    if !row.record_present {
+        return Err(LinkError::RecordGone);
+    }
+    Ok(link)
+}
+
+/// How a stored session is resumed: which agent it is and which program resumes it, and the
+/// configuration folder it was found in when that is not the program's default.
+struct ResumeTarget {
+    source: SessionSource,
+    resumer: Resumer,
+    config_root: Option<String>,
+}
+
+fn resume_target(row: &SessionRow, home: &Path, normalizer: &mut Normalizer) -> ResumeTarget {
     let (source, resumer, default_root) = match row.kind {
         Kind::Codex => (
             SessionSource::Codex,
@@ -466,11 +502,53 @@ fn info(
     let default_root = default_root.map(|dir| normalizer.get(&dir.to_string_lossy()));
     let config_root = row
         .config_root
+        .clone()
         .filter(|root| Some(normalizer.get(root)) != default_root);
+    ResumeTarget {
+        source,
+        resumer,
+        config_root,
+    }
+}
+
+/// The session's Desktop link, whether or not its record is still there.
+fn link_for(row: &SessionRow, target: &ResumeTarget) -> Result<DesktopLink, LinkError> {
+    if target.resumer != Resumer::Claude {
+        return Err(LinkError::NotClaude);
+    }
+    if target.config_root.is_some() {
+        return Err(LinkError::OtherConfigFolder);
+    }
+    DesktopLink::for_session(&row.session_id).ok_or(LinkError::NotAUuid)
+}
+
+/// What describing many sessions shares: answers about directories, asked once each.
+struct InfoContext<'a> {
+    home: &'a Path,
+    normalizer: Normalizer,
+    directories: HashMap<String, bool>,
+}
+
+/// A session as the page shows it.
+fn info(
+    key: i64,
+    row: SessionRow,
+    fallback_cwd: Option<String>,
+    binding: Option<SessionBinding>,
+    context: &mut InfoContext<'_>,
+) -> SessionInfo {
+    let target = resume_target(&row, context.home, &mut context.normalizer);
+    let opens_in_desktop = link_for(&row, &target).is_ok();
+    let ResumeTarget {
+        source,
+        resumer,
+        config_root,
+    } = target;
     let directory = directory_of(row.resume_cwd, row.desktop_cwd, fallback_cwd);
     SessionInfo {
         key,
         source,
+        opens_in_desktop,
         resume_command: resume_command(
             resumer,
             &row.session_id,

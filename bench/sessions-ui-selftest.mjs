@@ -11,12 +11,13 @@
 // page points the scan at the sample's folders before it scans anything.
 //
 // The page asks for a change from outside with a `sessions-ui-cue <name>` line on stderr:
-// `add-session` writes one more transcript, `rename-branch` renames feat/old, and
+// `add-session` writes one more transcript, `remove-desktop-record` deletes D2's Desktop record
+// (its session stays, marked record gone), `rename-branch` renames feat/old, and
 // `remove-worktree` removes a linked worktree. Prints the numbers for the repository with
 // <n> sessions (time to its counts and its first rows, the list's size and timings, how many
 // rows and elements are in the page at its top, middle and end).
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
 import { VOID_EXIT, failedBeforeVoid, launchApp, voidLine, voidReason } from "./launch.mjs"
@@ -108,6 +109,19 @@ const actions = {
         timestamp: "2026-11-20T10:55:00.000Z",
       })}\n`
     )
+  },
+  // Found by the session id it names, so this needs nothing of the sample's file names.
+  "remove-desktop-record": () => {
+    const index = manifest.roots.find((entry) => entry.source === "claudeDesktop").path
+    const folder = join(index, "acct/org")
+    const records = readdirSync(folder).filter(
+      (name) =>
+        name.startsWith("local_") &&
+        name.endsWith(".json") &&
+        JSON.parse(readFileSync(join(folder, name), "utf8")).cliSessionId === manifest.ids.D2
+    )
+    if (records.length !== 1) throw new Error(`expected one record of D2, found ${records.length}`)
+    rmSync(join(folder, records[0]))
   },
   "rename-branch": () => git(manifest.repos.app, "branch", "-m", ...manifest.mutate.renameBranch),
   "remove-worktree": () =>

@@ -1042,6 +1042,136 @@ fn the_default_configuration_directory_needs_no_variable() {
 }
 
 #[test]
+fn claude_sessions_of_the_default_configuration_folder_open_in_desktop() {
+    let scratch = scratch();
+    let home = scratch.path.join("home");
+    let default = ClaudeRoot::new(home.join(".claude"));
+    let second = ClaudeRoot::new(scratch.path.join("claude-second"));
+    let repo_dir = scratch.path.join("r");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    git(&repo_dir, &["init", "--quiet"]);
+    git(
+        &repo_dir,
+        &["commit", "--quiet", "--allow-empty", "-m", "x"],
+    );
+    let repo_dir = repo_dir.canonicalize().unwrap();
+    let cwd = path_text(&repo_dir);
+    let t = "2026-11-20T10:00:00Z";
+    let uuid = |n: u32| format!("00000000-0000-4000-8000-{n:012}");
+    // On the command line, in ~/.claude.
+    default.session(&uuid(1), &cwd, "main", t);
+    // In a second configuration folder (CLAUDE_CONFIG_DIR).
+    second.session(&uuid(2), &cwd, "main", t);
+    default.session("not-a-uuid", &cwd, "main", t);
+    // Its transcript is deleted below.
+    default.session(&uuid(3), &cwd, "main", t);
+    // Started in Desktop: its transcript in ~/.claude, and one never found.
+    default.session(&uuid(5), &cwd, "main", t);
+    let desktop = scratch.path.join("desktop");
+    desktop_record(
+        &desktop,
+        "d-5",
+        &json!({"sessionId": "local_d-5", "cliSessionId": uuid(5), "cwd": cwd, "title": "From Desktop"}),
+    );
+    desktop_record(
+        &desktop,
+        "d-4",
+        &json!({"sessionId": "local_d-4", "cliSessionId": uuid(4), "cwd": cwd, "title": "Desktop only"}),
+    );
+    let codex = scratch.path.join("codex");
+    write_rollout(
+        &codex.join("sessions/2026/11/20/rollout-c.jsonl"),
+        &[codex_head(&uuid(6), &cwd, "main", json!({}))],
+        false,
+    );
+    let roots = [
+        default.root(),
+        second.root(),
+        SessionRoot {
+            source: SessionSource::ClaudeDesktop,
+            path: path_text(&desktop),
+        },
+        SessionRoot {
+            source: SessionSource::Codex,
+            path: path_text(&codex),
+        },
+    ];
+    let mut store = Store::open_in_memory().unwrap();
+    let repo = crate::repository::add(&mut store, &repo_dir)
+        .unwrap()
+        .repository
+        .id;
+    run(&mut store, &roots);
+    std::fs::remove_file(default.transcript(&cwd, &uuid(3))).unwrap();
+    run(&mut store, &roots);
+
+    let shape = shape_of(&store, repo, &repo_dir);
+    let result = for_repository(&store, &shape, &home, true).unwrap();
+    let info = |id: &str| result.sessions.iter().find(|s| s.session_id == id).unwrap();
+    let opens: Vec<(String, SessionSource, bool)> = [
+        uuid(1),
+        uuid(2),
+        "not-a-uuid".to_owned(),
+        uuid(3),
+        uuid(4),
+        uuid(5),
+        uuid(6),
+    ]
+    .iter()
+    .map(|id| (id.clone(), info(id).source, info(id).opens_in_desktop))
+    .collect();
+    assert_eq!(
+        opens,
+        vec![
+            (uuid(1), SessionSource::ClaudeCode, true),
+            (uuid(2), SessionSource::ClaudeCode, false),
+            ("not-a-uuid".to_owned(), SessionSource::ClaudeCode, false),
+            (uuid(3), SessionSource::ClaudeCode, true),
+            (uuid(4), SessionSource::ClaudeDesktop, true),
+            (uuid(5), SessionSource::ClaudeDesktop, true),
+            (uuid(6), SessionSource::Codex, false),
+        ]
+    );
+    assert!(info(&uuid(3)).record_missing);
+    assert!(info(&uuid(2)).resume_command.contains("CLAUDE_CONFIG_DIR="));
+    assert!(!info(&uuid(4)).resume_command.contains("CLAUDE_CONFIG_DIR="));
+
+    let key = |id: &str| info(id).key;
+    for n in [1, 4, 5] {
+        let link = desktop_link(&store, key(&uuid(n)), &home).unwrap();
+        assert_eq!(
+            link.as_str(),
+            format!("claude://resume?session={}", uuid(n))
+        );
+    }
+    assert!(matches!(
+        desktop_link(&store, key(&uuid(2)), &home),
+        Err(LinkError::OtherConfigFolder)
+    ));
+    assert!(matches!(
+        desktop_link(&store, key("not-a-uuid"), &home),
+        Err(LinkError::NotAUuid)
+    ));
+    assert!(matches!(
+        desktop_link(&store, key(&uuid(3)), &home),
+        Err(LinkError::RecordGone)
+    ));
+    assert!(matches!(
+        desktop_link(&store, key(&uuid(6)), &home),
+        Err(LinkError::NotClaude)
+    ));
+    assert!(matches!(
+        desktop_link(&store, 999_999, &home),
+        Err(LinkError::UnknownSession(999_999))
+    ));
+    // ~/.claude is the home folder's: under another home, that folder is a second one.
+    assert!(matches!(
+        desktop_link(&store, key(&uuid(1)), Path::new(NO_HOME)),
+        Err(LinkError::OtherConfigFolder)
+    ));
+}
+
+#[test]
 fn the_indexer_scans_when_asked_and_reports() {
     let scratch = scratch();
     let claude = ClaudeRoot::new(scratch.path.join("claude"));

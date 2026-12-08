@@ -29,10 +29,11 @@ use ts_rs::TS;
 pub use db::{BindError, bind, unbind};
 pub use indexer::{Schedule, SessionIndexer, open_for_scan};
 pub use matching::{
-    FolderError, RepositoryShape, ShapeLocation, for_repository, read_shape, session_folder,
+    FolderError, LinkError, RepositoryShape, ShapeLocation, desktop_link, for_repository,
+    read_shape, session_folder,
 };
 pub use parse::usable_branch;
-pub use paths::{Resumer, is_within, normalize, resume_command, shell_quote};
+pub use paths::{DesktopLink, Resumer, is_within, normalize, resume_command, shell_quote};
 pub use roots::{ROOTS_SETTING, RootsError, default_roots, describe, roots, set_roots};
 pub use scan::{ScanLimits, scan};
 
@@ -255,6 +256,11 @@ pub struct SessionInfo {
     /// even when the directory is gone: it says so on its own, and works again if the
     /// directory comes back.
     pub resume_command: String,
+    /// Claude Desktop can be asked to open it (`desktop_link`): a Claude Code or Desktop
+    /// session from the default configuration folder (its resume command names none) whose id
+    /// is a UUID. Says nothing of whether its record is still there (`record_missing`); opening
+    /// is refused when it is not.
+    pub opens_in_desktop: bool,
     /// None of the files it was read from exists any more (the agent cleaned it up); the
     /// index keeps it.
     pub record_missing: bool,

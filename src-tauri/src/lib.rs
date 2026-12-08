@@ -778,6 +778,26 @@ async fn session_open_folder(app: tauri::AppHandle, session: i64) -> Result<Stri
     .await
 }
 
+/// Has Claude Desktop open a session through its `claude://resume?session=<id>` link and says
+/// which link it was. The page names the session, never a link or an id: the link is made in
+/// the core, from the session's id, and only for a session that has one there. A self-test
+/// never opens anything (Desktop would come up in front of whoever is at the machine): it gets
+/// the link back unopened, to check what would have been opened.
+#[tauri::command]
+async fn session_open_in_desktop(app: tauri::AppHandle, session: i64) -> Result<String, String> {
+    let link = with_store(app, move |store| {
+        sessions::desktop_link(store, session, &sessions::home()).map_err(|error| error.to_string())
+    })
+    .await?;
+    if selftest::active() {
+        return Ok(link.as_str().to_owned());
+    }
+    blocking(move || {
+        gitool_core::opener::open_desktop_link(&link).map(|()| link.as_str().to_owned())
+    })
+    .await
+}
+
 fn describe_roots(store: &Store) -> Result<SessionRoots, String> {
     let variable = |name: &str| std::env::var(name).ok();
     let (roots, custom) =
@@ -851,6 +871,7 @@ pub fn run() {
             session_bind,
             session_unbind,
             session_open_folder,
+            session_open_in_desktop,
             session_roots,
             session_roots_set,
             operation_previews,

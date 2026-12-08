@@ -33,6 +33,8 @@ function info(key: number, extra: Partial<SessionInfo> = {}): SessionInfo {
     directory: "/w/app",
     directoryExists: true,
     resumeCommand: `cd /w/app && claude --resume id-${key}`,
+    // The ids here are not UUIDs: the backend would not offer Desktop for them.
+    opensInDesktop: false,
     recordMissing: false,
     deletedInApp: false,
     archived: false,

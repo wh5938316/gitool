@@ -7,6 +7,7 @@ import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { replaceOpener } from "@/features/sessions/open-folder"
+import { replaceDesktopOpener } from "@/features/sessions/open-in-desktop"
 import { isSessionQuery } from "@/features/sessions/scan-status"
 import { backend } from "@/lib/backend"
 import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
@@ -16,12 +17,17 @@ import type { SessionRoot } from "@/lib/bindings/SessionRoot"
  * The `sessions-ui` self-test: the session pages on screen, against synthetic agent folders
  * (bench/make-sessions-sample.mjs --bulk-sessions), with bench/sessions-ui-selftest.mjs
  * changing the sample from outside when asked (`sessions-ui-cue`). The task list's counts and
- * leftovers, a task's sessions in the drawer, each row's menu (copy the resume command, open
- * the folder, copy the id, move by hand and put back), the repository's sessions by task and
- * by checkout, the counts following a scan, a renamed branch and a removed worktree without a
- * reload, Settings' folders and Scan now, and a repository with thousands of sessions: how
- * long its list takes and how much of it is in the page. Never writes the real clipboard and
- * never opens a folder; never scans unless the sample's folders are the ones in use.
+ * leftovers, a task's sessions in the drawer, each row's menu (open in Claude Desktop, copy
+ * the resume command, open the folder, copy the id, move by hand and put back), the
+ * repository's sessions by task and by checkout, the counts following a scan, a renamed branch
+ * and a removed worktree without a reload, Settings' folders and Scan now, and a repository
+ * with thousands of sessions: how long its list takes and how much of it is in the page. Never
+ * writes the real clipboard, never opens a folder or Claude Desktop; never scans unless the
+ * sample's folders are the ones in use.
+ *
+ * The app runs with a synthetic home folder whose `.claude` holds no transcript, so every
+ * transcript in the sample is in "another configuration folder" and only D2 (a Desktop record
+ * whose transcript was never found, taken to be in `~/.claude`) opens in Claude Desktop.
  */
 export type SessionsUiArgs = {
   /** The sample's root (canonical), under the system's temporary folder. */
@@ -240,6 +246,19 @@ const expectGroups = (kind: string, record: Record<string, Array<string>>) =>
       .toSorted((a, b) => a[0].localeCompare(b[0]))
   )
 
+/** The sessions drawer, or the page when none is open. */
+const sessionsDrawer = () => one('[data-drawer="sessions"]') ?? document.body
+
+/** A session row's key, what the backend's session commands take. */
+const keyOf = (row: HTMLElement | null) => Number(row?.dataset["sessionKey"] ?? Number.NaN)
+
+/** Whether the backend refuses to open `session` in Claude Desktop. */
+const desktopRefuses = (session: number) =>
+  backend.sessionOpenInDesktop(session).then(
+    () => false,
+    () => true
+  )
+
 /** The list a query holds for one repository, if it was asked for. */
 function cachedList(queryClient: QueryClient, repositoryId: number) {
   const queries = queryClient.getQueryCache().findAll({
@@ -411,6 +430,22 @@ async function appChecks(
   checks["menu: copy resume command, open folder, copy id, move; the same on a right-click"] =
     same("menu", fromButton, ["copy-resume", "open-folder", "copy-session-id", "session-move"]) &&
     same("right-click menu", fromRightClick, fromButton)
+  const c1 = rowOf("C1")
+  if (c1 === null) throw new Error("C1 is not in feat/login's drawer")
+  press(c1.querySelector<HTMLElement>("[data-row-menu]") ?? c1)
+  await element("C1's menu", "[role=menu][data-open]")
+  const codexMenu = menuActions()
+  await closeMenu()
+  report["codexMenu"] = codexMenu
+  // S9's transcript is in a second configuration folder (CLAUDE_CONFIG_DIR): the link would go
+  // to whichever app registered claude://, which does not have it.
+  checks[
+    "desktop: no Open session (Claude Desktop) for Codex, nor for another configuration folder"
+  ] =
+    !fromButton.includes("open-in-desktop") &&
+    same("C1's menu", codexMenu, ["copy-resume", "open-folder", "copy-session-id", "session-move"])
+  const codexKey = keyOf(c1)
+  const otherFolderKey = keyOf(rowOf("S9"))
 
   const copied: Array<string> = []
   replaceClipboard(async (text) => {
@@ -462,6 +497,7 @@ async function appChecks(
     replaceOpener(undefined)
   }
   await closePopups()
+  await desktopChecks(byId, args, checks, report, { codexKey, otherFolderKey })
 
   log("app: moving S9 to feat/old by hand")
   await within(
@@ -591,6 +627,124 @@ async function appChecks(
   checks["page: put back, it has no task again"] = true
 }
 
+/**
+ * D2 (Claude Code Desktop, `~/.claude`) in feat/inside's drawer: "Open session" (in Claude
+ * Desktop) first in its menu, by that name, the link the backend makes for it, what the status pill says when it is handed
+ * over and when `open` fails; and the backend refusing the sessions that have no link.
+ */
+async function desktopChecks(
+  byId: Map<string, string>,
+  args: SessionsUiArgs,
+  checks: Checks,
+  report: Report,
+  refused: { codexKey: number; otherFolderKey: number }
+) {
+  log("app: D2 opens in Claude Desktop, first in its menu")
+  const d2Id = args.ids["D2"] ?? "?"
+  press(await element("feat/inside's count", `[data-task-row="feat/inside"] [data-session-count]`))
+  await element("the sessions drawer", '[data-drawer="sessions"] [data-session-list]')
+  const d2 = await waitForRow(byId, "D2", sessionsDrawer)
+  press(d2.querySelector<HTMLElement>("[data-row-menu]") ?? d2)
+  await element("D2's menu", "[role=menu][data-open]")
+  const fromButton = menuActions()
+  const label = one('[role=menu][data-open] [data-action="open-in-desktop"]')?.textContent.trim()
+  await closeMenu()
+  rightClick(await waitForRow(byId, "D2", sessionsDrawer))
+  await element("D2's right-click menu", "[role=menu][data-open]")
+  const fromRightClick = menuActions()
+  await closeMenu()
+  report["desktopMenu"] = fromButton
+  checks[
+    "desktop: Open session comes first for a session of ~/.claude; the same on a right-click"
+  ] =
+    same("D2's menu", fromButton, [
+      "open-in-desktop",
+      "copy-resume",
+      "open-folder",
+      "copy-session-id",
+      "session-move",
+    ]) &&
+    same("D2's right-click menu", fromRightClick, fromButton) &&
+    same("its name", label, "Open session")
+
+  const d2Key = keyOf(await waitForRow(byId, "D2", sessionsDrawer))
+  const asked: Array<number> = []
+  const links: Array<string> = []
+  replaceDesktopOpener(async (session) => {
+    asked.push(session)
+    // The backend makes the link and opens nothing in a self-test.
+    const link = await backend.sessionOpenInDesktop(session)
+    links.push(link)
+    return link
+  })
+  try {
+    await pick(await waitForRow(byId, "D2", sessionsDrawer), "open-in-desktop")
+    await waitFor("the link to be asked for", () => links.length === 1)
+    checks["desktop: it asks for the session by key and gets its claude:// link"] =
+      same("asked", asked, [d2Key]) && same("link", links[0], `claude://resume?session=${d2Id}`)
+    await waitFor("the status pill", () =>
+      /Handed the session to Claude Desktop/.test(one('[data-status-pill="ok"]')?.textContent ?? "")
+    )
+    checks["desktop: the status pill says it was handed over, and shows no id"] = !(
+      one("[data-status-pill]")?.textContent ?? ""
+    ).includes(d2Id)
+    await sleep(300)
+
+    log("app: a failed open says why")
+    // The core's words for open's error -10814 (opener.rs), as the backend would reject.
+    const reason = "no app opens claude:// links (not installed?)"
+    replaceDesktopOpener(() => Promise.reject(reason))
+    await pick(await waitForRow(byId, "D2", sessionsDrawer), "open-in-desktop")
+    await waitFor("the failure in the status pill", () =>
+      (one('[data-status-pill="failed"]')?.textContent ?? "").includes(reason)
+    )
+    // The pill cuts what does not fit with an ellipsis; this one has to be read whole.
+    const text = one('[data-status-pill="failed"] .truncate')
+    report["desktopFailurePill"] = {
+      text: text?.textContent,
+      width: text?.clientWidth,
+      needs: text?.scrollWidth,
+    }
+    checks["desktop: a failed open is said in the status pill, with why, not cut short"] =
+      text !== null && text.scrollWidth <= text.clientWidth
+  } finally {
+    replaceDesktopOpener(undefined)
+  }
+  checks[
+    "backend: Desktop links are refused for Codex, another configuration folder, an unknown session"
+  ] =
+    Number.isFinite(refused.codexKey) &&
+    Number.isFinite(refused.otherFolderKey) &&
+    (await desktopRefuses(refused.codexKey)) &&
+    (await desktopRefuses(refused.otherFolderKey)) &&
+    (await desktopRefuses(-1))
+  await closePopups()
+}
+
+/**
+ * After D2's Desktop record was deleted (`remove-desktop-record`) and a scan: its menu still
+ * has "Open session", greyed out, and the backend refuses it.
+ */
+async function desktopRecordGoneChecks(byId: Map<string, string>, checks: Checks) {
+  log("live: D2's record gone, Open session greyed out")
+  press(await element("feat/inside's count", `[data-task-row="feat/inside"] [data-session-count]`))
+  await waitFor("D2 to be marked record gone", () => {
+    const row = rowsInView(byId, sessionsDrawer()).find((entry) => entry.label === "D2")?.row
+    return (row?.querySelector('[data-session-flag="record-gone"]') ?? null) !== null
+  })
+  const d2 = await waitForRow(byId, "D2", sessionsDrawer)
+  press(d2.querySelector<HTMLElement>("[data-row-menu]") ?? d2)
+  const item = await element(
+    "Open session",
+    '[role=menu][data-open] [data-action="open-in-desktop"]'
+  )
+  checks["live: a session whose record is gone cannot be opened in Claude Desktop"] =
+    item.hasAttribute("data-disabled") &&
+    menuActions()[0] === "open-in-desktop" &&
+    (await desktopRefuses(keyOf(d2)))
+  await closePopups()
+}
+
 /** A session's row in view (in `scope`, the drawer or the page), once it is there. */
 async function waitForRow(
   byId: Map<string, string>,
@@ -623,6 +777,8 @@ async function liveChecks(router: AnyRouter, args: SessionsUiArgs, checks: Check
 
   log("live: a new session, a scan, no reload")
   await cue("add-session")
+  // Read by the same scan; looked at once the rest of this part is done.
+  await cue("remove-desktop-record")
   let from = performance.now()
   await scanned(args, () => backend.sessionScan())
   await waitFor(
@@ -685,6 +841,7 @@ async function liveChecks(router: AnyRouter, args: SessionsUiArgs, checks: Check
       () => true
     ))
   await closePopups()
+  await desktopRecordGoneChecks(byId, checks)
 }
 
 async function settingsChecks(router: AnyRouter, args: SessionsUiArgs, checks: Checks) {

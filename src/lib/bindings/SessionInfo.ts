@@ -36,6 +36,13 @@ directory: string, directoryExists: boolean,
  */
 resumeCommand: string, 
 /**
+ * Claude Desktop can be asked to open it (`desktop_link`): a Claude Code or Desktop
+ * session from the default configuration folder (its resume command names none) whose id
+ * is a UUID. Says nothing of whether its record is still there (`record_missing`); opening
+ * is refused when it is not.
+ */
+opensInDesktop: boolean, 
+/**
  * None of the files it was read from exists any more (the agent cleaned it up); the
  * index keeps it.
  */

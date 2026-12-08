@@ -1,5 +1,5 @@
 //! Directory paths as the agents wrote them, made comparable with the paths git reports,
-//! and the shell command that resumes a session.
+//! and what resumes a session: the shell command, and the link Claude Desktop opens.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -136,6 +136,63 @@ pub fn resume_command(
     )
 }
 
+/// The link that has Claude Desktop open a Claude Code session: `claude://resume?session=<id>`,
+/// with the id `claude --resume` takes (Desktop's index calls it `cliSessionId`; not the index's
+/// own `local_<uuid>`).
+///
+/// Not a documented interface. The owner found that it opens the session in Desktop; Claude
+/// Code's documentation mentions it only in the example of one error message ("Couldn't open
+/// Claude Desktop"), with no parameters, versions or promise that it stays. It looks like the
+/// link `/desktop` and `claude --desktop --resume <id>` hand to Desktop (a guess: nothing says
+/// so). Whatever app registered `claude://` gets it, so a session another configuration folder
+/// holds (a second Desktop started with `CLAUDE_CONFIG_DIR`) gets no link.
+///
+/// Built only from an id shaped like a UUID (8-4-4-4-12 hex digits): nothing else (`&`, `#`, a
+/// second parameter) can get into the link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopLink {
+    link: String,
+    id_at: usize,
+}
+
+impl DesktopLink {
+    const PREFIX: &'static str = "claude://resume?session=";
+
+    /// The link for the session `id`; `None` unless `id` is a UUID.
+    #[must_use]
+    pub fn for_session(id: &str) -> Option<Self> {
+        is_uuid(id).then(|| Self {
+            link: format!("{}{id}", Self::PREFIX),
+            id_at: Self::PREFIX.len(),
+        })
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.link
+    }
+
+    /// The session id in it.
+    #[must_use]
+    pub fn session_id(&self) -> &str {
+        &self.link[self.id_at..]
+    }
+}
+
+/// Whether `text` is a UUID as Claude Code writes its session ids: 8-4-4-4-12 hexadecimal
+/// digits (either case), nothing before or after.
+fn is_uuid(text: &str) -> bool {
+    const DASHES: [usize; 4] = [8, 13, 18, 23];
+    text.len() == 36
+        && text.bytes().enumerate().all(|(at, byte)| {
+            if DASHES.contains(&at) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,5 +270,34 @@ mod tests {
             resume_command(Resumer::Codex, "t-1", "/w/\"q\"", Some("/x/codex home")),
             "cd '/w/\"q\"' && CODEX_HOME='/x/codex home' codex resume t-1"
         );
+    }
+
+    // Synthetic ids only.
+    #[test]
+    fn a_desktop_link_is_made_from_a_uuid_and_nothing_else() {
+        let id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+        let link = DesktopLink::for_session(id).unwrap();
+        assert_eq!(
+            link.as_str(),
+            "claude://resume?session=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        );
+        assert_eq!(link.session_id(), id);
+        assert!(DesktopLink::for_session("0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D").is_some());
+        for refused in [
+            "",
+            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d&x=1",
+            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c&x",
+            "local_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            "local_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b",
+            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d0",
+            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4",
+            "0a1b2c3d4e5f-4a6b-8c7d-9e0f1a2b3c4d-",
+            "0a1b2c3g-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4\u{e9}",
+            " 0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4",
+            "s-a",
+        ] {
+            assert_eq!(DesktopLink::for_session(refused), None, "{refused:?}");
+        }
     }
 }

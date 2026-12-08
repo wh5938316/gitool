@@ -230,6 +230,15 @@ export const backend = {
    */
   sessionOpenFolder: (session: number) => invoke<string>("session_open_folder", { session }),
 
+  /**
+   * Has Claude Desktop open a session (by its `key`, never a link or an id) through its
+   * `claude://resume?session=<id>` link, and resolves with the link once `open` has handed it
+   * over. Rejects, with words for the window, for a session without `opensInDesktop`, one whose
+   * record is gone, or when `open` fails (no app opens claude:// links, say). In a self-test
+   * nothing is opened: the link comes back all the same.
+   */
+  sessionOpenInDesktop: (session: number) => invoke<string>("session_open_in_desktop", { session }),
+
   /** The folders scanned for session records, and whether each exists. */
   sessionRoots: () => invoke<SessionRoots>("session_roots"),
 

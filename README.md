@@ -161,13 +161,36 @@ Code Desktop, Codex's in the text colour; the name on hover), its title or, with
 name for a checkout; whole on hover, copied on click; struck through and marked "gone" when
 it is not there), when it was last active there ("3 h ago", the exact time on hover) and any
 flags (moved by hand, deleted in Desktop, archived, record gone). A click on its name copies
-its resume command (shown whole on hover). Its menu ("…" or a right-click): copy the resume
-command, open the folder in Finder (not offered when the folder is gone), copy the session
-id, move it to another task of the repository (a dialog that narrows the branches as you
-type) and, once moved, put it back where it was found. Opening the folder goes by the
-session's key: the backend looks the folder up and runs `/usr/bin/open` on it, so the page
-cannot have just any folder opened; in a self-test nothing is opened and the folder comes
-back unopened.
+its resume command (shown whole on hover). Its menu ("…" or a right-click): "Open session",
+which opens it in Claude Desktop (first, and only for the sessions that can be, below; the
+row's mark already says which tool a session is from, so the item does not name the app), copy
+the resume command, open the folder in Finder (not offered when the folder is gone), copy the
+session id, move it to another task of the repository (a dialog that narrows the branches as
+you type) and, once moved, put it back where it was found. Opening the folder goes by the session's key: the
+backend looks the folder up and runs `/usr/bin/open` on it, so the page cannot have just any
+folder opened; in a self-test nothing is opened and the folder comes back unopened.
+
+**Open session.** `/usr/bin/open -u claude://resume?session=<id>`, the id being the
+one `claude --resume` takes (Desktop's index calls it `cliSessionId`, not its own
+`local_<uuid>`). This link is not a documented interface: the owner found that it opens the
+session in Claude Code Desktop, and Claude Code's documentation mentions it only in the example
+of one error message ("Couldn't open Claude Desktop"), with no parameters, versions or promise
+that it stays; it looks like what `/desktop` and `claude --desktop --resume <id>` hand to
+Desktop, which is a guess. Offered for Claude Code and Desktop sessions whose id is a UUID and
+whose resume command names no `CLAUDE_CONFIG_DIR`: the link goes to whichever app registered
+`claude://`, which would not know a session another configuration folder keeps (a second
+Desktop started with `CLAUDE_CONFIG_DIR`, say). A Desktop session whose transcript was never
+found counts as one of `~/.claude`, as for its resume command. Not for Codex. Greyed out once
+the record is gone. Like opening the folder it goes by the session's key, the link made in the
+backend from an id that has to look like a UUID (so nothing else can get into it); in a
+self-test nothing is opened and the link comes back unopened, and under `cargo test` the
+opener refuses. The status pill says it was handed to Desktop, or why not: "no app opens
+claude:// links (not installed?)" when `open` fails with LaunchServices' -10814 (the error the
+documentation shows for a Mac without Desktop), otherwise `open`'s own words without the link
+or the id. What the documentation says of continuing a session in Desktop
+(`claude --desktop --resume`): it needs a Claude subscription sign-in; a session open in
+another terminal or still running in the background is not moved over; Desktop continues the
+same session, not a copy.
 
 Settings has the folders scanned (each with its source and whether it is there), adding one
 (typed or chosen), stopping one, going back to the defaults, and the scan: running and how
@@ -605,7 +628,8 @@ click menu, the task page's menu button and status select drawn pressed (from th
 stylesheets' :active rules), tooltips, the hover card, drawers, dialogs, empty and error states, long names,
 the scroll capsule, the segmented control on another tab, the Appearance settings, and the
 session pages: counts, their tooltip, the drawer, a row's menus, the move dialog, a moved
-session, a folder that is gone, the sessions page's four views, Settings' session folders,
+session, a folder that is gone, a menu with "Open session" (Claude Desktop) and the status
+pill of a failed open, the sessions page's four views, Settings' session folders,
 the last scan and the defaults), and saves a picture of each from the window's own web view (WebKit's snapshot, not a screen
 capture: no Screen Recording permission, and an unfocused window works). The session folders
 in Settings are synthetic in every launch: empty ones in the first three, and in the session
@@ -643,7 +667,11 @@ node bench/sessions-selftest.mjs /tmp/gitool-sessions
 # shell: the task list's counts and leftovers (and no full list asked for), a task's drawer
 # (names, marks, times, folders), each row's menu and its right-click twin (copy the resume
 # command and the id with the clipboard replaced, open the folder with the opener replaced and
-# the backend's answer checked), moving a session by hand and putting it back, the
+# the backend's answer checked; "Open session" (Claude Desktop) first for D2, the sample's one
+# session of the synthetic home's ~/.claude, and absent for Codex and another configuration
+# folder, the link the backend makes for it, the status pill after it and after a failed open
+# (not cut short), the backend refusing the others, and the item greyed out once the runner
+# deletes D2's record), moving a session by hand and putting it back, the
 # repository's sessions in each view, the counts following a scan, a renamed branch and a
 # removed worktree without a reload (the runner changes the sample on `sessions-ui-cue`),
 # Settings' folders (add, refuse a relative one, stop, the defaults and back) and Scan now;

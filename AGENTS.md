@@ -24,6 +24,10 @@
 - **测试和自测是离线的**（`guard.rs`）：`cargo test` 和带 `GITOOL_SELFTEST` 的进程里，git 只允许 `file` 协议、不读全局和系统配置，不在临时目录下的 gh 一律不运行，改仓库的操作拒绝临时目录以外的仓库。样本放在系统临时目录，远端用本地裸仓库，gh 用 `bench/fake-gh.mjs`；每个样本仓库要自己配提交身份。不要为了让某个测试通过去放宽这道护栏，也不要查询真实仓库来了解 gh 的输出，看 `--help` 和手册。会在测试仓库里提交、之后又复制或逐文件比较这个仓库的测试，要先设 `maintenance.auto false` 和 `gc.auto 0`：否则 git 在提交之后自动打包对象，文件会在比较中途消失。
 - **扫描状态只订阅一次**：`sessionScanSubscribe` 只在 `src/features/sessions/scan-status.ts` 里调用，后端只保留一个订阅通道，第二个订阅会顶掉第一个；别处用 `onScanStatus` 或 `useScanStatus`。会话查询的键带着分支和检出的指纹（`shapeKey`），分支或 worktree 变了才重取，改文件不会。
 - **打开目录只认会话的 key**：`session_open_folder` 不收路径，目录在核心 crate 里按 key 解析（`sessions::session_folder`），页面因此没法让应用打开任意目录。`opener.rs` 用绝对路径调 `/usr/bin/open`，属于上面“用绝对路径调的系统程序”那一类例外。自测里它什么都不打开，只把目录交回来供检查。
+- **打开会话也只认会话的 key**（菜单里的 “Open session”，把会话交给 Claude Desktop）：`session_open_in_desktop` 只收 key，链接由 `sessions::desktop_link` 在核心里拼（`claude://resume?session=<id>`，id 必须是 UUID；Codex、非默认配置目录、记录已删的会话拒绝），`opener::open_desktop_link` 只收 `DesktopLink`，所以页面没法让应用打开任意链接。不要放宽 `open_url` 只认 https 的限制。
+  - 绝不在测试、自测或命令行里真的执行 `open claude://…`：离线模式（`cargo test`、自测）下 `open_desktop_link` 什么都不运行，自测里命令把链接原样交回供检查。样本里的会话 id 一律手写合成。
+  - 这条链接不是有文档承诺的接口：它是负责人观察到可用的，官方文档只在 “Couldn't open Claude Desktop” 那条报错示例里出现。文档记载的等价做法是 `claude --desktop --resume <id>`，链接失效时可以改走它。
+  - 自测在合成的 home 下跑，样本里的 transcript 相对这个 home 都算“另一套配置目录”，所以窗口里只有 D2（Desktop 有索引、没有 transcript）有这一项。要在窗口里测别的会话，得让它的 transcript 落在合成 home 的 `.claude` 里。
 - **大数据不走 JSON**：补丁这类内容用 `tauri::ipc::Response`（原始字节）或 `Channel` 流式传。
 - **依赖版本现查**：`npm view <包> version`、`cargo info <crate>`。Tauri 相关包锁精确版本，其余用最新稳定版。
 - **大 diff 的滚动测试默认不跑**：基准（`bench/run.mjs`）、`bench/wheel-selftest.mjs`、`bench/line-marks-selftest.mjs` 都会在侧屏开窗口滚动大 diff。负责人 2026-12-07 的原话：“后面不需要再进行大规模diff滚动测试了，不是已经过了嘛，再反复测试也没有意义，还在侧屏晃的我不舒服”。下面的具体做法是主会话据这句话定的，负责人没有逐条确认。改了 diff 的加载、渲染或滚动、认为确实可能变慢时，不要自己跑：在汇报里写明为什么想跑，由主会话去问负责人，同意了才跑一遍；没跑就在汇报里写“没有测滚动性能”。命令在 `README.md`。基准同时检查代码是否真的上了色：只看帧率会被"什么都没画"的配置骗。
@@ -121,6 +125,10 @@ node bench/launch.mjs ping
   - 行菜单打开时一次取回几个操作的预览，要多久没有测过。
   - TanStack Query 的 `invalidateQueries` 在这个查询的第一次读取还没结束时不会再读一遍，刚做完操作的状态因此可能显示不出来；`src/features/operations/queries.ts` 的 `readOverviewAgain` 先等正在进行的读取结束再重读，别处遇到同样情况照这样做。
 - 会话页面：
+  - “Open session” 没有被任何测试真的打开过：链接在本机能不能打开那条会话、没有应用认 `claude://` 时的判断（`open` 的 stderr 里有 `-10814`，依据只有文档那条示例）、其他失败时 `open` 的原话，都要负责人亲手点才知道。命令行起的、默认目录下的会话只有单测覆盖。在 Desktop 里删除了的会话、Desktop 记录还在而 transcript 已经没了的会话仍然显示这一项，点了会怎样没试过。
+  - `opener::desktop_failure` 先查 `-10814`、后去掉会话 id：id 的最后一段恰好以 `10814` 开头时，别的失败会被说成“没装”。下次动这段时把去 id 挪到前面。
+  - `sessions-ui` 自测和截图里“没有应用认 `claude://`”的失败文案是照 `opener.rs` 抄的一份（`sessions-ui-check.ts`、`shots-check.ts`），不是核心的 `desktop_failure` 产生的；改核心的文案时两处要一起改。
+  - 记录已删的会话上 “Open session” 置灰但文字不变（“Open folder” 置灰时换了文字）。状态胶囊在窗口底部居中，会盖住会话抽屉底部的 “All sessions of …” 按钮，是原有的布局。
   - 一个仓库的完整会话列表一次用 JSON 传回，2,000 条约 1.5 MB（合成样本上首屏 77 ms），列表开着时每次扫描结束都会重取。变慢时改成按组取或传原始字节。
   - 打开目录时，一组已知的包扩展名（`.app`、`.xcodeproj` 等）和带 `Contents/Info.plist` 的目录改成在 Finder 里选中；不在这个名单里的包仍会被 `open` 交给对应的应用。
   - 没有人见过的：真的在 Finder 里打开目录、“Choose…” 选择器、扫描进行中的进度（样本扫描只要 2 到 3 ms）。2,000 条列表只测了首屏时间和 DOM 大小，滚动的帧时间没有测。
