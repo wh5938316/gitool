@@ -289,6 +289,28 @@ leaves out the global and system git configuration (`GIT_CONFIG_GLOBAL=/dev/null
 repository outside those folders. Tests use local bare repositories as remotes and a fake gh
 script; no test has run a real push or a real `gh pr create`.
 
+## Commits
+
+A task's Commits tab lists what its branch has that the base does not, newest first, 50 at a
+time; the history it shares with the base comes on demand below, a page at a time, and the
+base's own branch lists its history. A row says the subject, the author, when, the short hash
+(a click copies the whole one) and two marks: "not pushed" (not on what a push of the branch
+would go to: its upstream when that has the branch's own name, else the remote it would push
+to, else any remote; the same rule as the push preview) and "merge". The rest of the message,
+the address and the exact times are in the hover card on the subject; the "…" menu (and a
+right-click) copies the hash or the whole message and never changes anything. A click on a
+commit shows it over the list (in the URL as `commit`): its subject, author and time, the
+message folded under them, and its changes in the diff view, a merge against its first parent
+and a first commit against nothing; the way back (or Escape) finds the list where it was.
+Everything is read-only (`git log -z`, `rev-list`, `for-each-ref`, `merge-base`). A list is read
+again only when a tip it depends on moves (the branch, the base, the push target's branches),
+never because a file changed; a commit's diff never reloads on its own.
+
+```sh
+# the first pages on a 20,000-commit repository made with git fast-import in a temporary folder
+cargo run --release -p gitool-core --example commits
+```
+
 ## Data
 
 - git state is read live on every view, whenever the window regains focus and whenever the
@@ -459,6 +481,19 @@ node bench/ui-selftest.mjs /tmp/gitool-ui
 # remotes, what gh was asked and the description it got on stdin.
 node bench/operations-selftest.mjs /tmp/gitool-operations
 
+# the Commits tab on screen, on bench/make-commits-sample.mjs (built afresh every run): order,
+# "not pushed" against each kind of push target (an upstream of its own name, a branch that
+# follows another, no upstream), the merge mark, a name that is not UTF-8, a long title on one
+# line, copying the hash and the whole message (never the real clipboard), the menu (reads
+# only), the hover card, the shared history and the base's list a page at a time with no row
+# moving, a merge's diff against its first parent and the first commit's against nothing,
+# Escape and the way back to the same place, a task without commits of its own, the list and a
+# commit keeping their shape while their answers are held back. The runner then checks that
+# nothing in the repository changed (`commits-cue read-only`), edits a file (no page is read
+# again) and puts a commit on the branch (each part read again once, as deep as it was shown,
+# the row in view staying put).
+node bench/commits-selftest.mjs /tmp/gitool-commits
+
 # the same operations without a window: previews and runs every one on the sample (and
 # changes it: make it again before the self-test)
 node bench/make-operations-sample.mjs /tmp/gitool-operations
@@ -521,7 +556,10 @@ offline). A last launch pictures the operations on bench/make-operations-sample.
 while asking and answered, the dialogs (conflicts, merge, first push, pull, running, output,
 cancelled, sign-in failure, pull request form, failed fetch), the dialogs while their previews
 are read (merge, pull, pull request form), pull request marks and the quiet
-note when they cannot be read. Neither `:hover`
+note when they cannot be read. One more pictures the Commits tab on
+bench/make-commits-sample.mjs: the list with both marks, the hover card, a row's menu, the
+earlier history, a merge's diff, a message unfolded, the first commit, the base's list, a task
+without commits, and the list and a commit while they are read. Neither `:hover`
 nor keyboard focus can be produced from the page (the window is not the key window, and
 WebKit does not count a script's focus as the keyboard's), so the pictures show what open
 menus reveal, never a focus ring; the snapshot also leaves out the blur behind popovers. It writes the pictures, `index.json` and an
@@ -622,4 +660,17 @@ times are reported, not judged:
 
 ```sh
 node bench/wheel-selftest.mjs /tmp/gitool-bench-sample [--rounds 2] [--all]
+```
+
+Whether single changed lines can be marked on the diff (to stage them one by one later) is
+measured by the `line-marks` self-test: the same sample loaded whole into the production diff
+parts (session, file list, viewer with DiffView's options) in a layer of its own, every other
+changed line marked through the viewer's row decoration (an undocumented hook of
+`@pierre/diffs` 1.7.2, patched in for the test only), the marks turned on and off (by
+re-laying out the items on screen, and by raising every item's version), and the benchmark's
+scroll segments run with marks off and on. It judges that the marks show where they were set
+and nowhere else; times are reported, not judged:
+
+```sh
+node bench/line-marks-selftest.mjs /tmp/gitool-bench-sample [--rounds 1] [--trigger rerender|version]
 ```

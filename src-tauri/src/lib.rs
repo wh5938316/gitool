@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use gitool_core::commits::{self, CommitDetails, CommitPage, CommitRange};
 use gitool_core::diff::{self, ChangedFile, DiffTarget, PatchStreamOptions, PatchStreamSummary};
 use gitool_core::github::{PullRequestCache, RefreshReason, RepositoryPullRequests};
 use gitool_core::operations::{
@@ -556,6 +557,39 @@ async fn diff_fingerprint(repo: PathBuf, target: Option<DiffTarget>) -> Result<S
     blocking(move || diff::fingerprint(&repo, &target.unwrap_or_default())).await
 }
 
+/// A page of a task's commits (its own, the history it shares with the base, or a branch's
+/// whole history), newest first, each marked when its push target does not have it.
+#[tauri::command]
+async fn commit_page(
+    repo: PathBuf,
+    range: CommitRange,
+    skip: u32,
+    count: Option<u32>,
+) -> Result<CommitPage, String> {
+    blocking(move || commits::page(&repo, &range, skip, count.unwrap_or(commits::PAGE_SIZE))).await
+}
+
+/// A short text that changes when a list of `branch`'s commits may have (its tip, the base's,
+/// its push target's), and never because a file was edited.
+#[tauri::command]
+async fn commit_list_key(
+    repo: PathBuf,
+    branch: String,
+    base: Option<String>,
+) -> Result<String, String> {
+    blocking(move || commits::list_key(&repo, &branch, base.as_deref())).await
+}
+
+/// One commit with its whole message, marked against `branch`'s push target when given.
+#[tauri::command]
+async fn commit_details(
+    repo: PathBuf,
+    id: String,
+    branch: Option<String>,
+) -> Result<CommitDetails, String> {
+    blocking(move || commits::details(&repo, &id, branch.as_deref())).await
+}
+
 /// Where PATH came from, and which git and gh are used. Waits for the startup resolution
 /// only when no remembered PATH could be started with.
 #[tauri::command]
@@ -802,6 +836,9 @@ pub fn run() {
             diff_patch,
             diff_patch_stream,
             diff_fingerprint,
+            commit_page,
+            commit_list_key,
+            commit_details,
             tools_info,
             tool_path_set,
             watch_subscribe,

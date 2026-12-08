@@ -6,6 +6,7 @@ import {
   affectedBy,
   autoReloadGap,
 } from "@/features/diff/auto-reload"
+import { followsDisk } from "@/features/diff/source"
 import type { RepositoryChange } from "@/lib/bindings/RepositoryChange"
 
 const change = (over: Partial<RepositoryChange>): RepositoryChange => ({
@@ -46,5 +47,12 @@ describe("affectedBy", () => {
     expect(affectedBy(branch, change({ refs: true }))).toBe(true)
     expect(affectedBy(branch, change({ locations: ["/r/main"] }))).toBe(false)
     expect(affectedBy(branch, change({ refs: true, repositoryPath: "/r/else" }))).toBe(false)
+  })
+
+  it("never matches a commit's diff, which cannot change", () => {
+    const commit = { kind: "commit", repo: "/r/main", id: "a".repeat(40) } as const
+    expect(affectedBy(commit, change({ refs: true, locations: ["/r/main"] }))).toBe(false)
+    expect(followsDisk(commit)).toBe(false)
+    expect(followsDisk({ kind: "staged", repo: "/r/main" })).toBe(true)
   })
 })

@@ -1,9 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
+import { type CommitsArgs, runCommitsCheck } from "@/bench/commits-check"
 import { parseDiffBenchArgs } from "@/bench/diff-bench"
 import { diffRouteProbe, probeDiffRoute } from "@/bench/diff-view-check"
 import { judgeRun, trackedChecks } from "@/bench/frames"
+import { parseLineMarksArgs, runLineMarksCheck } from "@/bench/line-marks-check"
 import { type OperationsArgs, runOperationsCheck } from "@/bench/operations-check"
 import { PageEvents, earlyEvents } from "@/bench/page-events"
 import { type SessionsArgs, runSessionsCheck } from "@/bench/sessions-check"
@@ -203,6 +205,18 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the runner's own arguments
       const args = asRecord(config.args) as SessionsUiArgs
       await backend.selftestReport(await runSessionsUiCheck(router, queryClient, args))
+    } else if (config.mode === "line-marks") {
+      // Every other changed line of the benchmark sample marked on the diff, toggled and
+      // scrolled (bench/line-marks-selftest.mjs).
+      await backend.selftestReport(
+        await runLineMarksCheck(parseLineMarksArgs(asRecord(config.args)))
+      )
+    } else if (config.mode === "commits") {
+      // The Commits tab on screen (bench/commits-selftest.mjs), against
+      // bench/make-commits-sample.mjs's repository.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
+      const args = asRecord(config.args) as CommitsArgs
+      await backend.selftestReport(await runCommitsCheck(router, queryClient, args))
     } else {
       await backend.selftestReport({
         check: config.mode,

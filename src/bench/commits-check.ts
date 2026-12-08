@@ -1,0 +1,553 @@
+import type { QueryClient } from "@tanstack/react-query"
+import type { AnyRouter } from "@tanstack/react-router"
+
+import { judgeRun, trackedChecks } from "@/bench/frames"
+import { type CommitCalls, watchCommitReads } from "@/bench/hold-still"
+import { hover, key, leave, press, rightClick } from "@/bench/pointer"
+import { pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { firstPageCount } from "@/features/commits/model"
+import { replaceClipboard } from "@/features/paths/clipboard"
+import { queryKeys } from "@/features/repos/query"
+import { detailDiffView } from "@/features/tasks/detail-probe"
+import { backend } from "@/lib/backend"
+
+/**
+ * The `commits` self-test: a task's Commits tab on bench/make-commits-sample.mjs. The order,
+ * the marks, copying, the hover card and the menu; the history shared with the base a page at
+ * a time without rows moving; a commit's own view (a merge against its first parent, the first
+ * commit against nothing) and the way back to the same place; the base's own list; the shape
+ * kept while answers are held back (`watchCommitReads`); and what makes the list read again:
+ * a file edited does not, a new commit on the branch does, once per part and as deep as shown.
+ * Run by bench/commits-selftest.mjs, which edits a file and makes the commit when asked
+ * (`commits-cue`) and checks that nothing in the repository changed before that.
+ */
+type Part = { branch: string; own: Array<string>; pushed: Array<string> }
+export type CommitsArgs = {
+  root: string
+  app: string
+  base: string
+  mainCount: number
+  mainTip: string
+  first: string
+  ledger: Part & {
+    merge: string
+    latin: string
+    long: string
+    longTitle: string
+    paragraphs: string
+    message: string
+  }
+  follows: Part
+  noUpstream: Part
+  empty: { branch: string }
+}
+
+type Checks = Record<string, boolean>
+type Report = Record<string, unknown>
+
+const RUN_MS = 300_000
+const WAIT_MS = 15_000
+/** A commit row's height (CommitBits' ROW_HEIGHT). */
+const ROW_PX = 48
+
+let step = "starting"
+let timeouts: Array<string> = []
+function log(next: string) {
+  step = next
+  void backend.selftestLog(`commits +${(performance.now() / 1000).toFixed(1)}s: ${next}`)
+}
+
+/** Asks bench/commits-selftest.mjs to change the sample from outside the app. */
+const cue = (name: string) => backend.selftestLog(`commits-cue ${name}`)
+
+const one = (selector: string) => document.querySelector<HTMLElement>(selector)
+const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)]
+const attr = (value: string) => CSS.escape(value)
+
+async function eventually(what: string, condition: () => boolean, ms = WAIT_MS) {
+  const held = await pollUntil(condition, ms)
+  if (!held) timeouts.push(`${what} (${seconds(ms)})`)
+  return held
+}
+
+async function required(what: string, condition: () => boolean, ms = WAIT_MS) {
+  if (!(await eventually(what, condition, ms)))
+    throw new Error(`timed out after ${seconds(ms)} waiting for ${what}`)
+}
+
+async function element(what: string, selector: string): Promise<HTMLElement> {
+  await required(what, () => one(selector) !== null)
+  const found = one(selector)
+  if (found === null) throw new Error(`${what} went away`)
+  return found
+}
+
+const part = (name: string) => one(`[data-commit-part="${name}"]`)
+const partReady = (name: string) => part(name)?.dataset["reading"] === "false"
+const rowsOf = (name: string) =>
+  all(`[data-commit-part="${name}"] [data-commit-row]`).map((row) => row.dataset["commitRow"] ?? "")
+const row = (id: string) => one(`[data-commit-row="${attr(id)}"]`)
+const topOf = (target: HTMLElement | null) =>
+  target === null ? Number.NaN : Math.round(target.getBoundingClientRect().top * 10) / 10
+const marked = (id: string, mark: string) =>
+  row(id)?.querySelector(`[data-commit-mark="${mark}"]`) != null
+const same = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+  a.length === b.length && a.every((value, index) => value === b[index])
+const near = (a: number, b: number) => Number.isFinite(a) && Math.abs(a - b) <= 1
+const openMenu = () => one('[role="menu"][data-open]')
+const pill = () => one("[data-status-pill]")?.textContent ?? ""
+/** The task page's search as the router has it (only its two commit fields are read). */
+function searchOf(router: AnyRouter): { tab?: unknown; commit?: unknown } {
+  const search: unknown = router.state.location.search
+  return typeof search === "object" && search !== null ? search : {}
+}
+
+async function openTask(router: AnyRouter, id: number, branch: string, tab?: "commits") {
+  await within(
+    `the ${branch} task page`,
+    router.navigate({
+      to: "/repos/$repoId/task",
+      params: { repoId: String(id) },
+      search: tab === undefined ? { branch } : { branch, tab },
+    }),
+    WAIT_MS
+  )
+  await required("the task page", () => one('[data-state="ready"]') !== null)
+}
+
+async function openCommits(router: AnyRouter, id: number, branch: string, first: string) {
+  await openTask(router, id, branch, "commits")
+  await required(`${branch}'s commits`, () => partReady(first))
+}
+
+/** The changed files of the diff on screen once it has loaded, sorted. */
+async function diffFiles(what: string): Promise<Array<string>> {
+  await required(`${what}'s diff`, () => detailDiffView.get() !== null)
+  const view = detailDiffView.get()
+  if (view === null) return []
+  await within(`${what}'s diff to load`, view.probe.loaded(), WAIT_MS)
+  return view.probe
+    .items()
+    .map((item) => item.path)
+    .toSorted()
+}
+
+/**
+ * Brings `target` to the middle of its view as a person's wheel would, as far as the page can
+ * tell: a wheel event first (the keeper takes other scrolls for the page's own), then the scroll.
+ */
+async function scrollTo(target: HTMLElement | null) {
+  const view = target?.closest<HTMLElement>("[data-page-view]")
+  if (target === null || view === null || view === undefined) return
+  view.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100 }))
+  target.scrollIntoView({ block: "center" })
+  await sleep(300)
+}
+
+/** Leaves the task page, so that nothing reads the commits while their cache is emptied. */
+async function leaveTask(router: AnyRouter, queryClient: QueryClient, id: number) {
+  await within(
+    "the repository's page",
+    router.navigate({ to: "/repos/$repoId", params: { repoId: String(id) } }),
+    WAIT_MS
+  )
+  await required("the task list", () => one("[data-task-row]") !== null)
+  queryClient.removeQueries({ queryKey: queryKeys.commits(id) })
+}
+
+async function closePopups() {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const open = one("[role=menu], [data-slot=hover-card-content]")
+    if (open === null) return
+    key("Escape", open)
+    await sleep(150)
+  }
+}
+
+/** Opens `id` from its row, and waits for its view. */
+async function openCommit(router: AnyRouter, id: string) {
+  press(await element(`the link of ${id}`, `[data-commit-link="${attr(id)}"]`))
+  await required(`the view of ${id}`, () => one(`[data-commit-subject="${attr(id)}"]`) !== null)
+  return searchOf(router).commit === id
+}
+
+async function back(router: AnyRouter) {
+  press(await element("the way back to the list", '[data-action="commit-back"]'))
+  await required("the list again", () => searchOf(router).commit === undefined)
+}
+
+const sinceCalls = (before: CommitCalls, after: CommitCalls) => ({
+  listKey: after.listKey - before.listKey,
+  page: after.page - before.page,
+  details: after.details - before.details,
+  pages: after.pages.slice(before.pages.length),
+})
+
+async function ledgerList(
+  router: AnyRouter,
+  id: number,
+  args: CommitsArgs,
+  checks: Checks,
+  report: Report,
+  copied: Array<string>
+) {
+  const ledger = args.ledger
+  log("a task opens on its changes, with a Commits tab")
+  await openTask(router, id, ledger.branch)
+  await required("the tabs", () => one('[data-tab="commits"]') !== null)
+  checks["aTaskStillOpensOnItsChanges"] =
+    one('[data-tab="committed"]')?.getAttribute("aria-selected") === "true"
+  press(await element("the Commits tab", '[data-tab="commits"]'))
+  await required("the task's own commits", () => partReady("own"))
+  checks["theTabIsInTheUrl"] = searchOf(router).tab === "commits"
+
+  log("order and marks")
+  const own = rowsOf("own")
+  report["ownRows"] = own.length
+  checks["ownCommitsComeNewestFirst"] = same(own, ledger.own)
+  checks["notPushedIsMarkedOnWhatAPushWouldSend"] = ledger.own.every(
+    (commit) => marked(commit, "unpushed") === !ledger.pushed.includes(commit)
+  )
+  checks["onlyTheMergeIsMarkedAMerge"] = ledger.own.every(
+    (commit) => marked(commit, "merge") === (commit === ledger.merge)
+  )
+  checks["aNameThatIsNotUtf8IsReadWithReplacements"] =
+    row(ledger.latin)?.querySelector("[data-commit-author]")?.textContent.includes("�") === true
+  const longLink = one(`[data-commit-link="${attr(ledger.long)}"]`)
+  checks["aLongTitleStaysOnOneLine"] =
+    longLink !== null &&
+    longLink.scrollWidth > longLink.clientWidth &&
+    row(ledger.long)?.offsetHeight === ROW_PX
+  checks["everyRowHasItsMenuAndAPlace"] = ledger.own.every(
+    (commit) =>
+      row(commit)?.querySelector("[data-row-menu]") != null &&
+      row(commit)?.dataset["scrollKey"] === `commit:${commit}`
+  )
+
+  log("copying the hash")
+  press(await element("the short hash", `[data-commit-hash="${attr(ledger.latin)}"]`))
+  checks["theShortHashCopiesTheWholeOne"] = await eventually(
+    "the hash to be copied",
+    () => copied.at(-1) === ledger.latin && pill().includes("Copied the commit hash")
+  )
+
+  log("the row's menu")
+  const paragraphs = row(ledger.paragraphs)
+  if (paragraphs === null) throw new Error("no row for the commit with paragraphs")
+  rightClick(paragraphs)
+  await required("the row's menu", () => openMenu() !== null)
+  const actions = all('[role="menu"][data-open] [role="menuitem"]').map(
+    (item) => item.dataset["action"] ?? ""
+  )
+  report["menuActions"] = actions
+  checks["theMenuOnlyReadsAndCopies"] =
+    actions.includes("copy-commit-hash") &&
+    actions.includes("copy-commit-message") &&
+    actions.every((action) =>
+      ["commit-open", "copy-commit-hash", "copy-commit-message"].includes(action)
+    )
+  press(
+    await element("Copy message", '[role="menu"][data-open] [data-action="copy-commit-message"]')
+  )
+  checks["copyMessageCopiesTheWholeMessage"] = await eventually(
+    "the message to be copied",
+    () => copied.at(-1) === ledger.message
+  )
+  await closePopups()
+
+  log("the hover card")
+  const link = await element("the link", `[data-commit-link="${attr(ledger.paragraphs)}"]`)
+  hover(link)
+  const card = await element("the hover card", `[data-commit-card="${attr(ledger.paragraphs)}"]`)
+  checks["theHoverCardHasTheMessageAndTheAddress"] =
+    card.textContent.includes("Months without entries") &&
+    card.textContent.includes("ada@example.invalid") &&
+    card.textContent.includes(ledger.paragraphs)
+  leave(link)
+  await closePopups()
+}
+
+async function sharedHistory(router: AnyRouter, args: CommitsArgs, checks: Checks, report: Report) {
+  log("the history shared with the base")
+  const ledger = args.ledger
+  const lastOwn = row(ledger.own.at(-1) ?? "")
+  const lastOwnTop = topOf(lastOwn)
+  press(await element("Show earlier history", '[data-action="commits-earlier"]'))
+  await required("the shared history", () => partReady("shared"))
+  let shared = rowsOf("shared")
+  checks["earlierHistoryStartsAtTheBase"] = shared[0] === args.mainTip && shared.length === 50
+  checks["earlierHistoryMovesNoRowAboveIt"] = near(topOf(row(ledger.own.at(-1) ?? "")), lastOwnTop)
+
+  log("more of it, a page at a time")
+  const moves: Array<number> = []
+  for (const expected of [100, args.mainCount]) {
+    const last = row(shared.at(-1) ?? "")
+    const before = topOf(last)
+    press(await element("Show older commits", '[data-action="commits-more-shared"]'))
+    await required(`${expected} shared commits`, () => rowsOf("shared").length === expected)
+    moves.push(Math.abs(topOf(last) - before))
+    shared = rowsOf("shared")
+  }
+  report["moreMoved"] = moves
+  checks["loadingMoreMovesNoRow"] = moves.every((moved) => moved <= 1)
+  checks["theHistoryEndsAtTheFirstCommit"] =
+    shared.at(-1) === args.first && one('[data-action="commits-more-shared"]') === null
+
+  log("the first commit")
+  await scrollTo(row(args.first))
+  const rootTop = topOf(row(args.first))
+  checks["aCommitIsInTheUrl"] = await openCommit(router, args.first)
+  const files = await diffFiles("the first commit")
+  report["firstCommitFiles"] = files
+  checks["theFirstCommitIsComparedWithNothing"] =
+    same(files, ["README.md", "ledger.txt"]) &&
+    one("[data-commit-header]")?.textContent.includes("the first commit") === true
+  log("Escape goes back to the list, to the same place")
+  key("Escape", document.body)
+  checks["escapeGoesBackToTheList"] = await eventually(
+    "the list after Escape",
+    () => searchOf(router).commit === undefined && one("[data-commits]") !== null
+  )
+  await sleep(100)
+  report["rootRowTop"] = { before: rootTop, after: topOf(row(args.first)) }
+  checks["backFindsTheRowWhereItWas"] = near(topOf(row(args.first)), rootTop)
+}
+
+async function oneCommit(router: AnyRouter, args: CommitsArgs, checks: Checks, report: Report) {
+  const ledger = args.ledger
+  log("a merge")
+  await scrollTo(row(ledger.merge))
+  await openCommit(router, ledger.merge)
+  const files = await diffFiles("the merge")
+  report["mergeFiles"] = files
+  checks["aMergeShowsWhatItBroughtAgainstItsFirstParent"] =
+    same(files, ["rates.txt"]) &&
+    one('[data-commit-header] [data-commit-mark="merge"]') !== null &&
+    one('[data-commit-header] [data-commit-mark="unpushed"]') !== null
+  await back(router)
+
+  log("a message of several paragraphs, unfolded")
+  await openCommit(router, ledger.paragraphs)
+  press(await element("the message's fold", '[data-fold-toggle="commit-message"]'))
+  checks["theWholeMessageUnfolds"] = await eventually(
+    "the whole message",
+    () => one("[data-commit-message]")?.textContent === ledger.message
+  )
+  await back(router)
+}
+
+async function whatReadsAgain(
+  queryClient: QueryClient,
+  id: number,
+  args: CommitsArgs,
+  checks: Checks,
+  report: Report,
+  watch: ReturnType<typeof watchCommitReads>
+) {
+  const view = await element("the list's view", "[data-commits] [data-page-view]")
+  log("a file edited reads no page")
+  const stamp = () => queryClient.getQueryState(queryKeys.overview(id))?.dataUpdatedAt ?? 0
+  let before = watch.calls()
+  const stampBefore = stamp()
+  await cue("edit-file")
+  const noticed = await eventually("the edit to be noticed", () => stamp() !== stampBefore, 20_000)
+  await sleep(1500)
+  const afterEdit = sinceCalls(before, watch.calls())
+  report["afterAnEdit"] = { noticed, ...afterEdit }
+  checks["aFileEditedReadsNoPage"] = noticed && afterEdit.page === 0 && afterEdit.details === 0
+
+  log("a new commit on the branch reads each part again, once, as deep as it was shown")
+  const middle = row(rowsOf("shared")[60] ?? "")
+  if (middle === null) throw new Error("no 61st shared row")
+  await scrollTo(middle)
+  const middleTop = topOf(middle)
+  const listKey = view.querySelector<HTMLElement>("[data-list-key]")?.dataset["listKey"] ?? ""
+  before = watch.calls()
+  await cue("new-commit")
+  await required(
+    "the new commit at the top",
+    () => !args.ledger.own.includes(rowsOf("own")[0] ?? args.ledger.own[0] ?? ""),
+    20_000
+  )
+  await required("the shared part to be read again", () => partReady("shared"))
+  await sleep(500)
+  const afterCommit = sinceCalls(before, watch.calls())
+  const newest = rowsOf("own")[0] ?? ""
+  report["afterANewCommit"] = {
+    ...afterCommit,
+    middleTop: { before: middleTop, after: topOf(middle) },
+  }
+  const kinds = afterCommit.pages.map((page) => page.kind).toSorted()
+  const sharedAsk = afterCommit.pages.find((page) => page.kind === "shared")
+  checks["aNewCommitChangesTheListKey"] =
+    (view.querySelector<HTMLElement>("[data-list-key]")?.dataset["listKey"] ?? "") !== listKey
+  checks["aNewCommitReadsEachPartOnceAsDeepAsShown"] =
+    same(kinds, ["own", "shared"]) &&
+    sharedAsk?.skip === 0 &&
+    sharedAsk.count === firstPageCount(args.mainCount)
+  checks["aNewCommitComesInNotPushed"] = marked(newest, "unpushed")
+  checks["aNewCommitAboveMovesNoRow"] = near(topOf(middle), middleTop)
+  checks["theRowsStayTheSameElements"] = document.contains(middle)
+}
+
+async function otherLists(
+  router: AnyRouter,
+  id: number,
+  args: CommitsArgs,
+  checks: Checks,
+  report: Report
+) {
+  log("the base's own list")
+  await openCommits(router, id, "main", "all")
+  const base = rowsOf("all")
+  checks["theBaseListsItsHistoryAPageAtATime"] =
+    base.length === 50 &&
+    base[0] === args.mainTip &&
+    one('[data-action="commits-more-all"]') !== null &&
+    one('[data-action="commits-earlier"]') === null &&
+    one('[data-commit-mark="unpushed"]') === null
+
+  log("a task without commits of its own")
+  await openCommits(router, id, args.empty.branch, "own")
+  const empty = one('[data-commit-part="own"] [data-commit-empty]') !== null
+  press(await element("Show earlier history", '[data-action="commits-earlier"]'))
+  await required("the shared history", () => partReady("shared"))
+  checks["aTaskWithoutCommitsSaysSoAndStillReachesHistory"] =
+    empty && rowsOf("shared")[0] === args.mainTip
+
+  for (const [name, sample] of [
+    ["aBranchFollowingAnotherMarksAgainstItsRemote", args.follows],
+    ["aBranchWithoutUpstreamMarksEverything", args.noUpstream],
+  ] as const) {
+    log(`marks on ${sample.branch}`)
+    await openCommits(router, id, sample.branch, "own")
+    const rows = rowsOf("own")
+    report[sample.branch] = rows.map((commit) => ({ commit, unpushed: marked(commit, "unpushed") }))
+    checks[name] =
+      same(rows, sample.own) &&
+      sample.own.every((commit) => marked(commit, "unpushed") === !sample.pushed.includes(commit))
+  }
+}
+
+async function heldBack(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  id: number,
+  args: CommitsArgs,
+  checks: Checks,
+  report: Report
+) {
+  log("the list's shape while it is read")
+  await leaveTask(router, queryClient, id)
+  let held = watchCommitReads(true)
+  let shape: Record<string, unknown> = {}
+  try {
+    await openTask(router, id, args.noUpstream.branch, "commits")
+    await required("the list while it is read", () => part("own")?.dataset["reading"] === "true")
+    await sleep(300)
+    const placeholders = all('[data-commit-part="own"] [data-commit-placeholder]')
+    shape = {
+      placeholders: placeholders.length,
+      heights: placeholders.map((placeholder) => placeholder.offsetHeight),
+      earlierTop: topOf(one('[data-action="commits-earlier"]')),
+    }
+  } finally {
+    held.release()
+    held.stop()
+  }
+  await required("the list after it was read", () => partReady("own"))
+  const rows = rowsOf("own").map((commit) => row(commit))
+  const after = {
+    heights: rows.map((shown) => shown?.offsetHeight ?? 0),
+    earlierTop: topOf(one('[data-action="commits-earlier"]')),
+  }
+  report["listWhileRead"] = { held: shape, after }
+  checks["whileReadTheListKeepsItsShape"] =
+    shape["placeholders"] === args.noUpstream.own.length &&
+    JSON.stringify(shape["heights"]) === JSON.stringify(after.heights) &&
+    near(after.earlierTop, Number(shape["earlierTop"]))
+
+  log("a commit's shape while it is read")
+  await leaveTask(router, queryClient, id)
+  held = watchCommitReads(true)
+  let header: Record<string, unknown> = {}
+  try {
+    await within(
+      "the commit's page",
+      router.navigate({
+        to: "/repos/$repoId/task",
+        params: { repoId: String(id) },
+        search: { branch: args.noUpstream.branch, tab: "commits", commit: args.mainTip },
+      }),
+      WAIT_MS
+    )
+    await required(
+      "the commit while it is read",
+      () => one("[data-commit-header]")?.dataset["reading"] === "true"
+    )
+    await sleep(300)
+    const top = one("[data-commit-header]")
+    header = { height: top?.offsetHeight ?? 0, bottom: top?.getBoundingClientRect().bottom ?? 0 }
+  } finally {
+    held.release()
+    held.stop()
+  }
+  await required(
+    "the commit after it was read",
+    () => one(`[data-commit-subject="${attr(args.mainTip)}"]`) !== null
+  )
+  await sleep(100)
+  const top = one("[data-commit-header]")
+  const afterHeader = {
+    height: top?.offsetHeight ?? 0,
+    bottom: top?.getBoundingClientRect().bottom ?? 0,
+  }
+  report["commitWhileRead"] = { held: header, after: afterHeader }
+  checks["whileReadTheCommitKeepsItsShape"] =
+    header["height"] === afterHeader.height && near(afterHeader.bottom, Number(header["bottom"]))
+}
+
+export async function runCommitsCheck(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  args: CommitsArgs
+): Promise<Report> {
+  const { checks, decidedAt } = trackedChecks()
+  const report: Report = { check: "commits", visibility: document.visibilityState, checks }
+  step = "starting"
+  timeouts = []
+  // Never the person's clipboard.
+  const copied: Array<string> = []
+  replaceClipboard(async (text) => {
+    copied.push(text)
+  })
+  const watch = watchCommitReads(false)
+  const run = async () => {
+    const id = (await within("adding the sample", backend.repoAdd(args.app), WAIT_MS)).repository.id
+    await ledgerList(router, id, args, checks, report, copied)
+    await sharedHistory(router, args, checks, report)
+    await oneCommit(router, args, checks, report)
+    // Everything above only read: the runner compares the repository with how it was built.
+    await cue("read-only")
+    await whatReadsAgain(queryClient, id, args, checks, report, watch)
+    await otherLists(router, id, args, checks, report)
+    await heldBack(router, queryClient, id, args, checks, report)
+    report["calls"] = { ...watch.calls(), pages: watch.calls().pages.length }
+  }
+  try {
+    await judgeRun({
+      report,
+      checks,
+      decidedAt,
+      step: () => step,
+      run,
+      what: "the commits check to finish",
+      limitMs: RUN_MS,
+    })
+  } finally {
+    watch.stop()
+    replaceClipboard(undefined)
+  }
+  if (timeouts.length > 0) report["timeouts"] = timeouts
+  return report
+}

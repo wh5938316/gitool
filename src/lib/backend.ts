@@ -4,6 +4,9 @@ import { open } from "@tauri-apps/plugin-dialog"
 import type { Added } from "@/lib/bindings/Added"
 import type { ChangeBatch } from "@/lib/bindings/ChangeBatch"
 import type { ChangedFile } from "@/lib/bindings/ChangedFile"
+import type { CommitDetails } from "@/lib/bindings/CommitDetails"
+import type { CommitPage } from "@/lib/bindings/CommitPage"
+import type { CommitRange } from "@/lib/bindings/CommitRange"
 import type { DiffTarget } from "@/lib/bindings/DiffTarget"
 import type { LocationStatus } from "@/lib/bindings/LocationStatus"
 import type { Operation } from "@/lib/bindings/Operation"
@@ -129,6 +132,25 @@ export const backend = {
    */
   diffFingerprint: (repo: string, target?: DiffTarget) =>
     invoke<string>("diff_fingerprint", { repo, target: target ?? null }),
+
+  /**
+   * A page of a task's commits, newest first: `count` (50 when not given, 500 at most) after
+   * the first `skip`, each marked `unpushed` against where a push of the branch would go.
+   */
+  commitPage: (repo: string, range: CommitRange, skip: number, count?: number) =>
+    invoke<CommitPage>("commit_page", { repo, range, skip, count: count ?? null }),
+
+  /**
+   * A short text that changes when a list of `branch`'s commits may have: its tip, the base's
+   * (a full ref name; null for the base's own list) or its push target's moved. Never because
+   * a file was edited.
+   */
+  commitListKey: (repo: string, branch: string, base: string | null) =>
+    invoke<string>("commit_list_key", { repo, branch, base }),
+
+  /** One commit with its whole message; marked against `branch`'s push target when given. */
+  commitDetails: (repo: string, id: string, branch: string | null) =>
+    invoke<CommitDetails>("commit_details", { repo, id, branch }),
 
   /** Where PATH came from and which git and gh are used. Waits for the startup resolution. */
   toolsInfo: () => invoke<ToolsReport>("tools_info"),

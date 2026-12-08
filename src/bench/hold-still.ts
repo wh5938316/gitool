@@ -50,6 +50,62 @@ export function holdPreviews(): Hold {
   }
 }
 
+/** What the Commits tab asked the backend, by function, since `holdCommits` or `countCommits`. */
+export type CommitCalls = {
+  listKey: number
+  page: number
+  details: number
+  /** Each page asked for: which part, from where, how many. */
+  pages: Array<{ kind: string; skip: number; count: number | undefined }>
+}
+
+/**
+ * Counts the Commits tab's reads (the list key, pages, one commit's details) until `stop`,
+ * and, while `held`, holds their answers back until `release`. Swapped in like
+ * `holdPreviews`; the reads themselves go out at once.
+ */
+export function watchCommitReads(held: boolean): Hold & {
+  calls: () => CommitCalls
+  stop: () => void
+} {
+  const { commitListKey, commitPage, commitDetails } = backend
+  const calls: CommitCalls = { listKey: 0, page: 0, details: 0, pages: [] }
+  let open: (() => void) | undefined
+  const released = held
+    ? new Promise<void>((resolve) => {
+        open = resolve
+      })
+    : Promise.resolve()
+  const wait = <T>(answer: Promise<T>) => (held ? afterRelease(answer, released) : answer)
+  backend.commitListKey = (repo, branch, base) => {
+    calls.listKey += 1
+    return wait(commitListKey(repo, branch, base))
+  }
+  backend.commitPage = (repo, range, skip, count) => {
+    calls.page += 1
+    calls.pages.push({ kind: range.kind, skip, count })
+    return wait(commitPage(repo, range, skip, count))
+  }
+  backend.commitDetails = (repo, id, branch) => {
+    calls.details += 1
+    return wait(commitDetails(repo, id, branch))
+  }
+  const stop = () => {
+    backend.commitListKey = commitListKey
+    backend.commitPage = commitPage
+    backend.commitDetails = commitDetails
+    open?.()
+  }
+  return {
+    asked: () => calls.listKey + calls.page + calls.details,
+    calls: () => ({ ...calls, pages: [...calls.pages] }),
+    release: () => {
+      open?.()
+    },
+    stop,
+  }
+}
+
 /** The dialog's entrance (index.css): it rises this far and grows from this scale. */
 export const DIALOG_RISE_PX = 8
 export const DIALOG_SCALE = 0.98

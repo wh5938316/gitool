@@ -21,9 +21,11 @@ export function autoReloadGap(loadMs: number, patchBytes: number): number {
 /**
  * Whether a change the watcher reported can have changed what `source` shows. A checkout's
  * diffs follow its files and index; any ref moving in the repository (a reset, a commit) can
- * change its staged changes, and the branch diff follows the repository's refs.
+ * change its staged changes, and the branch diff follows the repository's refs. A commit's
+ * never changes.
  */
 export function affectedBy(source: DiffSource, change: RepositoryChange): boolean {
+  if (source.kind === "commit") return false
   if (source.kind === "branch") return change.refs && change.repositoryPath === source.repo
   return (
     change.locations.includes(source.repo) ||

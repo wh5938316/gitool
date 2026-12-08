@@ -19,6 +19,8 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdow
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { CommitsTab } from "@/features/commits/CommitsTab"
+import { type CommitsPlan, planCommits } from "@/features/commits/model"
 import { useDocumentColorScheme } from "@/features/diff/color-scheme"
 import { DiffView } from "@/features/diff/DiffView"
 import { formatCount } from "@/features/diff/format"
@@ -29,6 +31,7 @@ import { OperationItems } from "@/features/operations/OperationItems"
 import { PullRequestMark } from "@/features/operations/PullRequestMark"
 import { refreshPullRequests, usePullRequests } from "@/features/operations/queries"
 import { useLocationStatus, useOverview, useTaskNotes } from "@/features/repos/queries"
+import { queryKeys } from "@/features/repos/query"
 import { ScrollEnds } from "@/features/scroll/ScrollEnds"
 import { type SessionTarget, groupFor, shapeKey } from "@/features/sessions/model"
 import { useSessionCounts } from "@/features/sessions/queries"
@@ -43,8 +46,8 @@ import { TaskStatusSelect } from "@/features/tasks/TaskNoteEditor"
 import { useNow } from "@/features/tasks/use-now"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 
-export type DetailTab = "unstaged" | "staged" | "committed"
-export const DETAIL_TABS: ReadonlyArray<DetailTab> = ["unstaged", "staged", "committed"]
+export type DetailTab = "unstaged" | "staged" | "committed" | "commits"
+export const DETAIL_TABS: ReadonlyArray<DetailTab> = ["unstaged", "staged", "committed", "commits"]
 
 type Props = {
   repositoryId: number
@@ -53,9 +56,14 @@ type Props = {
   location: string | undefined
   tab: DetailTab | undefined
   onTab: (tab: DetailTab) => void
+  /** The commit shown in the Commits tab (its id, from the URL), over the list. */
+  commit: string | undefined
+  onCommit: (id: string | undefined) => void
 }
 
-type TabPlan = { tab: DetailTab; label: string; source: DiffSource; changes: number }
+type TabPlan =
+  | { tab: Exclude<DetailTab, "commits">; label: string; source: DiffSource; changes: number }
+  | { tab: "commits"; label: string; commits: CommitsPlan; changes: number | null }
 
 /**
  * Which diffs a task has: the uncommitted changes of its location (unstaged with
@@ -106,6 +114,11 @@ function planTabs(
       changes: row.branch.againstBase.ahead,
     })
   }
+  // Every branch has a history: a task's own commits against the base, the base's own list.
+  if (row !== undefined) {
+    const commits = planCommits(overview, row)
+    tabs.push({ tab: "commits", label: "Commits", commits, changes: commits.ownCount })
+  }
   return { found, tabs }
 }
 
@@ -117,6 +130,7 @@ function DetailTopBar({
   isBase,
   actions,
   marks,
+  backHere = true,
 }: {
   repositoryId: number
   repositoryName: string
@@ -125,6 +139,11 @@ function DetailTopBar({
   actions?: React.ReactNode
   /** Shown after the title: the task's pull request. */
   marks?: React.ReactNode
+  /**
+   * Whether the arrow is what Escape, ⌘[ and the mouse's back button press (`data-back`); not
+   * while a commit is open, whose own way back (to the list) comes first.
+   */
+  backHere?: boolean
 }) {
   return (
     <TopBar actions={actions} className="pl-2.5">
@@ -136,7 +155,7 @@ function DetailTopBar({
               params={{ repoId: String(repositoryId) }}
               aria-label="Back to the task list"
               data-action="back"
-              data-back
+              data-back={backHere ? "" : undefined}
               className={buttonVariants({ variant: "ghost", size: "icon" })}
             />
           }
@@ -173,7 +192,15 @@ function DetailTopBar({
  * One task: where it is checked out, its status and note, and its changes as diffs. Only
  * one diff view is mounted at a time (tabs), so there is one scroller and one set of items.
  */
-export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props) {
+export function TaskDetail({
+  repositoryId,
+  branch,
+  location,
+  tab,
+  onTab,
+  commit,
+  onCommit,
+}: Props) {
   const overview = useOverview(repositoryId)
   // Only for a repository in the list whose folder is there (see `usePullRequests`).
   const pulls = usePullRequests(
@@ -216,9 +243,11 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
   const conflicted = (entry?.counts?.conflicted ?? 0) > 0
   const status = useLocationStatus(conflicted ? entry?.location.path : undefined)
 
+  // The Commits tab only when asked for (or when it is the only one): a task opens on its
+  // changes as it always has.
   const active =
     plan?.tabs.find((candidate) => candidate.tab === tab) ??
-    plan?.tabs.find((candidate) => candidate.changes > 0) ??
+    plan?.tabs.find((candidate) => candidate.tab !== "commits" && candidate.changes > 0) ??
     plan?.tabs[0]
   // The diff on screen follows the disk by itself: a change the file watcher reports for its
   // checkout (or a regained focus) has it compare fingerprints and reload in place only when
@@ -317,6 +346,7 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
         repositoryName={repository.name}
         title={title}
         isBase={row?.isBase === true}
+        backHere={!(active?.tab === "commits" && commit !== undefined)}
         marks={
           row?.branch.pullRequest !== null && row?.branch.pullRequest !== undefined ? (
             <PullRequestMark repositoryId={repositoryId} pull={row.branch.pullRequest} />
@@ -355,6 +385,8 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
                     onClick={() => {
                       void overview.refetch()
                       void view.current?.reload()
+                      // The Commits tab reads its lists and commit again, moved or not.
+                      void client.invalidateQueries({ queryKey: queryKeys.commits(repositoryId) })
                       void refreshPullRequests(client, repositoryId, "manual")
                     }}
                   />
@@ -428,9 +460,11 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
               {plan.tabs.map((candidate) => (
                 <TabsTrigger key={candidate.tab} value={candidate.tab} data-tab={candidate.tab}>
                   {candidate.label}
-                  <span className="text-cap font-normal text-muted-foreground tabular-nums">
-                    {formatCount(candidate.changes)}
-                  </span>
+                  {candidate.changes !== null && (
+                    <span className="text-cap font-normal text-muted-foreground tabular-nums">
+                      {formatCount(candidate.changes)}
+                    </span>
+                  )}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -441,13 +475,31 @@ export function TaskDetail({ repositoryId, branch, location, tab, onTab }: Props
               value={candidate.tab}
               className="relative flex min-h-0 flex-1 border-t border-line"
             >
-              <DiffView
-                ref={onView}
-                source={candidate.source}
-                colorScheme={colorScheme}
-                className="flex-1"
-              />
-              {candidate.tab === active.tab && <ScrollEnds scroller={diffScroller} />}
+              {candidate.tab === "commits" ? (
+                <CommitsTab
+                  // A task's own: nothing read for another (its pages kept on screen while
+                  // the next are read, its earlier history shown) carries over.
+                  key={`${repositoryId}\u0000${candidate.commits.branch}`}
+                  repositoryId={repositoryId}
+                  plan={candidate.commits}
+                  stamp={overview.dataUpdatedAt}
+                  commit={commit}
+                  onCommit={onCommit}
+                  onView={onView}
+                  colorScheme={colorScheme}
+                  now={now}
+                />
+              ) : (
+                <>
+                  <DiffView
+                    ref={onView}
+                    source={candidate.source}
+                    colorScheme={colorScheme}
+                    className="flex-1"
+                  />
+                  {candidate.tab === active.tab && <ScrollEnds scroller={diffScroller} />}
+                </>
+              )}
             </TabsContent>
           ))}
         </Tabs>

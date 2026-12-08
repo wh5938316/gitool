@@ -3,4 +3,4 @@
 /**
  * Which changes a diff shows.
  */
-export type DiffTarget = { "kind": "unstaged" } | { "kind": "staged" } | { "kind": "branch", base: string, branch: string, };
+export type DiffTarget = { "kind": "unstaged" } | { "kind": "staged" } | { "kind": "branch", base: string, branch: string, } | { "kind": "commit", id: string, };

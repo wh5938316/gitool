@@ -7,7 +7,7 @@ import { liveDiffs } from "@/features/diff/live"
 import { type Load, type LoadTimings, messageOf, startLoad } from "@/features/diff/load"
 import { type PatchFile, parsePatch, toDiffItem } from "@/features/diff/patch"
 import { type ShownItem, planReload } from "@/features/diff/reload"
-import type { DiffLoader, DiffSource } from "@/features/diff/source"
+import { type DiffLoader, type DiffSource, followsDisk } from "@/features/diff/source"
 import {
   type DiffState,
   entryFor,
@@ -241,7 +241,7 @@ export class DiffSession {
    * `autoReloadGap` allows; what arrives meanwhile is checked once, afterwards.
    */
   refreshIfChanged(): void {
-    if (!this.alive) return
+    if (!this.alive || (this.source !== undefined && !followsDisk(this.source))) return
     if (this.autoRunning || this.loading) {
       this.autoAgain = true
       return

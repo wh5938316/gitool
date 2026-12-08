@@ -1,0 +1,217 @@
+// Builds a throwaway repository for the Commits tab (the `commits` self-test and the shots)
+// and writes what it built to <target-dir>/manifest.json:
+//
+//   node bench/make-commits-sample.mjs <target-dir>
+//
+// <target-dir> must be under the system's temporary folder (gitool_core::guard).
+//
+// Layout under <target-dir>:
+//   remotes/app.git   bare remote of `app` (origin)
+//   app               main checkout, on main
+//
+// app's branches (the base is origin/main):
+//   main               120 commits from a first one ("Start the ledger"), all pushed: the base
+//                      task's list runs to three pages and ends at the first commit
+//   feat/ledger        7 commits of its own, checked out nowhere. Its upstream is
+//                      origin/feat/ledger, which has the first two; after them come a merge
+//                      of topic/rates (2 commits), a commit whose author's name is Latin-1
+//                      (not UTF-8), and one with a very long title. The second has a message of
+//                      several paragraphs. 5 of the 7 are not pushed.
+//   topic/rates        what feat/ledger merged
+//   feat/follows-main  follows origin/main (another branch than its own name): 2 commits, the
+//                      first pushed to origin/feat/follows-main by name, the second not
+//   feat/no-upstream   no upstream, never pushed: 2 commits
+//   feat/empty         at origin/main: no commits of its own
+//
+// The repository has its own user name and e-mail (a self-test sees no global git config), and
+// every commit time is fixed.
+import { execFileSync } from "node:child_process"
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+const target = process.argv[2]
+if (target === undefined) {
+  console.error("usage: node bench/make-commits-sample.mjs <target-dir>")
+  process.exit(2)
+}
+rmSync(target, { recursive: true, force: true })
+mkdirSync(target, { recursive: true })
+const root = realpathSync(target)
+const temporary = [realpathSync(tmpdir()), realpathSync("/tmp")]
+if (!temporary.some((folder) => root.startsWith(`${folder}/`))) {
+  console.error(`${root} is not under the temporary folder; gitool would refuse to read it`)
+  rmSync(root, { recursive: true, force: true })
+  process.exit(2)
+}
+
+const ENV = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_TERMINAL_PROMPT: "0",
+}
+/** Commit times: a day apart, the last a few days before the sample is made. */
+const MAIN_COMMITS = 120
+let clock = Math.floor(Date.now() / 1000) - (MAIN_COMMITS + 20) * 86_400
+const tick = (seconds = 86_400) => {
+  clock += seconds
+  return `${clock} +0000`
+}
+function git(cwd, args, input) {
+  const when = tick(3600)
+  return execFileSync("git", ["-C", cwd, ...args], {
+    encoding: "utf8",
+    env: { ...ENV, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when },
+    input,
+    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+  }).trim()
+}
+function commit(repo, file, text, message) {
+  writeFileSync(join(repo, file), text)
+  git(repo, ["add", "--", file])
+  git(repo, ["commit", "--quiet", "-m", message])
+  return git(repo, ["rev-parse", "HEAD"])
+}
+
+const remote = join(root, "remotes/app.git")
+mkdirSync(join(root, "remotes"))
+git(root, ["init", "--quiet", "--bare", "-b", "main", remote])
+const app = join(root, "app")
+git(root, ["init", "--quiet", "-b", "main", app])
+git(app, ["config", "user.name", "Ada Lovelace"])
+git(app, ["config", "user.email", "ada@example.invalid"])
+git(app, ["config", "commit.gpgsign", "false"])
+git(app, ["remote", "add", "origin", remote])
+
+// main's history in one stream: a first commit, then one change to the ledger a day.
+const people = [
+  ["Ada Lovelace", "ada@example.invalid"],
+  ["Grace Hopper", "grace@example.invalid"],
+  ["Edsger Dijkstra", "edsger@example.invalid"],
+]
+let stream = ""
+for (let n = 1; n <= MAIN_COMMITS; n += 1) {
+  const [name, email] = people[n % people.length]
+  const when = tick()
+  const message =
+    n === 1
+      ? "Start the ledger\n"
+      : n === 60
+        ? "Keep the ledger in cents\n\nAmounts were floats and drifted by a cent now and then.\nThey are whole cents from here on.\n"
+        : `Record entry ${n}\n`
+  const body = Buffer.byteLength(message)
+  stream += `commit refs/heads/main\nmark :${n}\nauthor ${name} <${email}> ${when}\ncommitter ${name} <${email}> ${when}\ndata ${body}\n${message}`
+  if (n > 1) stream += `from :${n - 1}\n`
+  const ledger = `entries: ${n}\n`
+  stream += `M 100644 inline ledger.txt\ndata ${Buffer.byteLength(ledger)}\n${ledger}`
+  if (n === 1) {
+    const readme = "# Ledger\n\nA synthetic sample for gitool.\n"
+    stream += `M 100644 inline README.md\ndata ${Buffer.byteLength(readme)}\n${readme}`
+  }
+  stream += "\n"
+}
+git(app, ["fast-import", "--quiet"], stream)
+git(app, ["reset", "--quiet", "--hard", "main"])
+const first = git(app, ["rev-list", "--max-parents=0", "main"])
+git(app, ["push", "--quiet", "-u", "origin", "main"])
+git(app, ["remote", "set-head", "origin", "main"])
+
+// feat/ledger: two pushed, then a merge, a Latin-1 author and a long title.
+git(app, ["switch", "--quiet", "--no-track", "-c", "topic/rates", "origin/main"])
+const rates = [
+  commit(app, "rates.txt", "EUR 1.08\n", "Add exchange rates"),
+  commit(app, "rates.txt", "EUR 1.08\nGBP 1.27\n", "Add the pound"),
+]
+git(app, ["switch", "--quiet", "-c", "feat/ledger", "origin/main"])
+const totals = commit(app, "totals.txt", "total: 0\n", "Add the ledger's totals")
+const MESSAGE = [
+  "Show totals per month",
+  "",
+  "A month's total is what its entries add up to, in cents, so that the",
+  "page can show them without adding floats.",
+  "",
+  "Months without entries show nothing rather than a zero: a zero would",
+  "read as a month that balanced.",
+  "",
+  "Refs: LEDGER-12",
+].join("\n")
+writeFileSync(join(app, "totals.txt"), "total: 0\nper month: yes\n")
+git(app, ["add", "totals.txt"])
+git(app, ["commit", "--quiet", "-m", MESSAGE])
+const paragraphs = git(app, ["rev-parse", "HEAD"])
+git(app, ["push", "--quiet", "-u", "origin", "feat/ledger"])
+git(app, ["merge", "--quiet", "--no-ff", "-m", "Merge topic/rates into feat/ledger", "topic/rates"])
+const merge = git(app, ["rev-parse", "HEAD"])
+
+// `git commit` would turn the Latin-1 name into UTF-8; the object is written by hand.
+writeFileSync(join(app, "notes.txt"), "Notes from René\n")
+git(app, ["add", "notes.txt"])
+const tree = git(app, ["write-tree"])
+const when = tick()
+const object = Buffer.concat([
+  Buffer.from(`tree ${tree}\nparent ${merge}\nauthor Ren`),
+  Buffer.from([0xe9]),
+  Buffer.from(
+    ` Latin <rene@example.invalid> ${when}\ncommitter Ada Lovelace <ada@example.invalid> ${when}\n\nAdd René's notes\n`
+  ),
+])
+const latin = execFileSync("git", ["-C", app, "hash-object", "-t", "commit", "-w", "--stdin"], {
+  input: object,
+  env: ENV,
+})
+  .toString()
+  .trim()
+git(app, ["update-ref", "refs/heads/feat/ledger", latin])
+git(app, ["reset", "--quiet", "--hard", "feat/ledger"])
+const LONG_TITLE = `Make the totals page say which entries were left out of a month's total because their amounts could not be read, ${"and say it once per entry rather than once per month, ".repeat(4)}so that nothing is missed`
+const long = commit(app, "totals.txt", "total: 0\nper month: yes\nleft out: listed\n", LONG_TITLE)
+
+// feat/follows-main: follows origin/main; its first commit pushed by name, the second not.
+git(app, ["switch", "--quiet", "-c", "feat/follows-main", "--track", "origin/main"])
+const followsPushed = commit(app, "release.txt", "release: soon\n", "Note the release date")
+git(app, ["push", "--quiet", "origin", "feat/follows-main:feat/follows-main"])
+const followsLocal = commit(app, "release.txt", "release: friday\n", "Pick the release day")
+
+// feat/no-upstream: never pushed.
+git(app, ["switch", "--quiet", "--no-track", "-c", "feat/no-upstream", "origin/main"])
+const lonely = [
+  commit(app, "draft.txt", "draft\n", "Draft the export"),
+  commit(app, "draft.txt", "draft 2\n", "Export as CSV"),
+]
+
+git(app, ["branch", "--no-track", "feat/empty", "origin/main"])
+git(app, ["switch", "--quiet", "main"])
+
+const manifest = {
+  root,
+  app,
+  remote,
+  base: "origin/main",
+  baseRef: "refs/remotes/origin/main",
+  mainCount: MAIN_COMMITS,
+  mainTip: git(app, ["rev-parse", "refs/heads/main"]),
+  first,
+  ledger: {
+    branch: "feat/ledger",
+    // Newest first, as the list shows them.
+    own: [long, latin, merge, paragraphs, totals, rates[1], rates[0]],
+    pushed: [paragraphs, totals],
+    merge,
+    latin,
+    long,
+    longTitle: LONG_TITLE,
+    paragraphs,
+    message: MESSAGE,
+  },
+  follows: {
+    branch: "feat/follows-main",
+    own: [followsLocal, followsPushed],
+    pushed: [followsPushed],
+  },
+  noUpstream: { branch: "feat/no-upstream", own: [lonely[1], lonely[0]], pushed: [] },
+  empty: { branch: "feat/empty" },
+  identity: { name: "Ada Lovelace", email: "ada@example.invalid" },
+}
+writeFileSync(join(root, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`)
+console.log(`sample in ${root}`)

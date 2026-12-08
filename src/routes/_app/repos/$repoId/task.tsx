@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router"
 
+import { isCommitId } from "@/features/commits/model"
 import { DETAIL_TABS, type DetailTab, TaskDetail } from "@/features/tasks/TaskDetail"
 
 type TaskSearch = {
@@ -8,6 +9,8 @@ type TaskSearch = {
   /** A checkout that is not on a branch (detached, for one), by path. */
   location?: string
   tab?: DetailTab
+  /** A commit shown in the Commits tab, by id. */
+  commit?: string
 }
 
 const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined)
@@ -21,13 +24,14 @@ export const Route = createFileRoute("/_app/repos/$repoId/task")({
     branch: text(search["branch"]),
     location: text(search["location"]),
     tab: DETAIL_TABS.find((tab) => tab === search["tab"]),
+    commit: isCommitId(search["commit"]) ? search["commit"] : undefined,
   }),
   component: TaskDetailPage,
 })
 
 function TaskDetailPage() {
   const { repoId } = Route.useParams()
-  const { branch, location, tab } = Route.useSearch()
+  const { branch, location, tab, commit } = Route.useSearch()
   const navigate = Route.useNavigate()
   return (
     <TaskDetail
@@ -37,7 +41,22 @@ function TaskDetailPage() {
       location={location}
       tab={tab}
       onTab={(next) => {
-        void navigate({ search: (previous) => ({ ...previous, tab: next }), replace: true })
+        // A commit open in the Commits tab stays open there, and only there.
+        void navigate({
+          search: (previous) => ({
+            ...previous,
+            tab: next,
+            commit: next === "commits" ? previous.commit : undefined,
+          }),
+          replace: true,
+        })
+      }}
+      commit={commit}
+      onCommit={(id) => {
+        void navigate({
+          search: (previous) => ({ ...previous, tab: "commits", commit: id }),
+          replace: true,
+        })
       }}
     />
   )

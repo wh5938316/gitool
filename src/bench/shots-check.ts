@@ -1,8 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
+import type { CommitsArgs } from "@/bench/commits-check"
 import { judgeRun, trackedChecks } from "@/bench/frames"
-import { holdPreviews } from "@/bench/hold-still"
+import { holdPreviews, watchCommitReads } from "@/bench/hold-still"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { playPress, pressRules } from "@/bench/press-check"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
@@ -28,9 +29,10 @@ export type ShotsArgs = {
    * archive. Ends by choosing a git that the runner then deletes. `git-missing`: the page
    * that says so, and Settings with the problem. `sessions`: a database of its own and
    * bench/make-sessions-sample.mjs: the session pages. `operations`: a database of its own
-   * and bench/make-operations-sample.mjs: the actions' menus, dialogs and marks.
+   * and bench/make-operations-sample.mjs: the actions' menus, dialogs and marks. `commits`:
+   * a database of its own and bench/make-commits-sample.mjs: the Commits tab.
    */
-  phase: "main" | "states" | "git-missing" | "sessions" | "operations"
+  phase: "main" | "states" | "git-missing" | "sessions" | "operations" | "commits"
   /** Empty synthetic session folders, in use from the start of the first three phases. */
   sessionRoots: Array<SessionRoot>
   /** `sessions`: bench/make-sessions-sample.mjs's manifest, and the synthetic home folder. */
@@ -54,6 +56,8 @@ export type ShotsArgs = {
   fakeGh: string
   /** `operations`: the sample's repositories and its fake gh, and one whose list is broken. */
   operations?: { app: string; hub: string; gh: string; brokenGh: string }
+  /** `commits`: bench/make-commits-sample.mjs's manifest. */
+  commits?: CommitsArgs
 }
 
 type Shot = { file: string; scheme: string; page: string; state: string }
@@ -972,6 +976,121 @@ async function snapReading(branch: string, action: string, state: string) {
   await closeDialog()
 }
 
+/** A commit's link in a row of the Commits tab. */
+const commitLink = (commit: string) => `[data-commit-link="${attr(commit)}"]`
+
+/** A task's Commits tab, `commit` open over it when given, once its first part has come. */
+async function commitsOf(
+  router: AnyRouter,
+  repository: number,
+  branch: string,
+  part: string,
+  commit?: string
+) {
+  await go(
+    router,
+    "/repos/$repoId/task",
+    { repoId: String(repository) },
+    commit === undefined ? { branch, tab: "commits" } : { branch, tab: "commits", commit }
+  )
+  if (commit === undefined)
+    await element(`${branch}'s commits`, `[data-commit-part="${part}"][data-reading="false"]`)
+}
+
+/** Waits for the diff of the commit on screen, and for its view to rest. */
+async function commitDiff(commit: string) {
+  await element("the commit's view", `[data-commit-subject="${attr(commit)}"]`)
+  await waitFor("the commit's diff", () => detailDiffView.get() !== null)
+  await within(
+    "the commit's diff to load",
+    detailDiffView.get()?.probe.loaded() ?? Promise.resolve(),
+    WAIT_MS
+  )
+}
+
+async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: ShotsArgs) {
+  const sample = args.commits
+  if (sample === undefined) throw new Error("no commits sample")
+  const repo = (await within("adding the sample", backend.repoAdd(sample.app), WAIT_MS)).repository
+    .id
+  const ledger = sample.ledger
+  for (const next of ["light", "dark"] as const) {
+    await drawIn(next)
+    // Each scheme reads the lists afresh. The earlier history, once asked for, stays shown for
+    // the rest of the launch, so the dark pictures have it under the task's own commits.
+    queryClient.removeQueries({ queryKey: queryKeys.commits(repo) })
+    log(`${scheme}: a task's commits, with both marks`)
+    await commitsOf(router, repo, ledger.branch, "own")
+    await snap("commits", "list")
+    hover(await element("a commit's subject", commitLink(ledger.paragraphs)))
+    await element("its hover card", `[data-commit-card="${attr(ledger.paragraphs)}"]`)
+    await snap("commits", "hover-card")
+    leave(await element("a commit's subject", commitLink(ledger.paragraphs)))
+    await closePopups()
+    rightClick(await element("the merge's row", `[data-commit-row="${attr(ledger.merge)}"]`))
+    await element("its menu", "[role=menu][data-open]")
+    await snap("commits", "row-menu")
+    await closePopups()
+
+    log(`${scheme}: the earlier history`)
+    const earlier = one('[data-action="commits-earlier"]')
+    if (earlier !== null) press(earlier)
+    await element("the shared history", '[data-commit-part="shared"][data-reading="false"]')
+    one('[data-commit-part="shared"]')?.scrollIntoView({ block: "start" })
+    await snap("commits", "earlier-history")
+
+    log(`${scheme}: a merge, and a message unfolded`)
+    await commitsOf(router, repo, ledger.branch, "own", ledger.merge)
+    await commitDiff(ledger.merge)
+    await snap("commits", "merge-diff")
+    await commitsOf(router, repo, ledger.branch, "own", ledger.paragraphs)
+    await commitDiff(ledger.paragraphs)
+    press(await element("the message's fold", '[data-fold-toggle="commit-message"]'))
+    await element("the whole message", "[data-commit-message]")
+    await snap("commits", "message-open")
+    await commitsOf(router, repo, "main", "all", sample.first)
+    await commitDiff(sample.first)
+    await snap("commits", "first-commit")
+
+    log(`${scheme}: the base's own list, and a task without commits`)
+    await commitsOf(router, repo, "main", "all")
+    await snap("commits", "base-list")
+    await commitsOf(router, repo, sample.empty.branch, "own")
+    await snap("commits", "no-own-commits")
+
+    log(`${scheme}: while it is read`)
+    await go(router, "/repos/$repoId", { repoId: String(repo) })
+    await element("the task list", taskRow("main"))
+    queryClient.removeQueries({ queryKey: queryKeys.commits(repo) })
+    let held = watchCommitReads(true)
+    try {
+      await go(
+        router,
+        "/repos/$repoId/task",
+        { repoId: String(repo) },
+        { branch: ledger.branch, tab: "commits" }
+      )
+      await element("the list while it is read", '[data-commit-part="own"][data-reading="true"]')
+      await snap("commits", "list-reading")
+    } finally {
+      held.release()
+      held.stop()
+    }
+    await go(router, "/repos/$repoId", { repoId: String(repo) })
+    await element("the task list", taskRow("main"))
+    queryClient.removeQueries({ queryKey: queryKeys.commits(repo) })
+    held = watchCommitReads(true)
+    try {
+      await commitsOf(router, repo, sample.noUpstream.branch, "own", sample.mainTip)
+      await element("the commit while it is read", '[data-commit-header][data-reading="true"]')
+      await snap("commits", "commit-reading")
+    } finally {
+      held.release()
+      held.stop()
+    }
+  }
+}
+
 export async function runShotsCheck(
   router: AnyRouter,
   queryClient: QueryClient,
@@ -979,9 +1098,14 @@ export async function runShotsCheck(
 ): Promise<Report> {
   const report: Report = { check: "shots", phase: args.phase, shots, findings }
   step = "starting"
-  const first = { main: 0, states: 40, "git-missing": 60, sessions: 80, operations: 120 }[
-    args.phase
-  ]
+  const first = {
+    main: 0,
+    states: 40,
+    "git-missing": 60,
+    sessions: 80,
+    operations: 120,
+    commits: 160,
+  }[args.phase]
   counters.light = first
   counters.dark = first
   // No animation in pictures: every transition ends at once (index.css).
@@ -993,6 +1117,7 @@ export async function runShotsCheck(
     else if (args.phase === "states") await statesPhase(router, queryClient, args)
     else if (args.phase === "git-missing") await gitMissingPhase(router, args)
     else if (args.phase === "operations") await operationsPhase(router, queryClient, args)
+    else if (args.phase === "commits") await commitsPhase(router, queryClient, args)
     else await sessionsPhase(router, queryClient, args)
   }
   // No named checks: a picture is taken or the phase stops.

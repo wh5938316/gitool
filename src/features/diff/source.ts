@@ -37,6 +37,17 @@ export type DiffSource =
       base: string
       branch: string
     }
+  | {
+      /**
+       * What one commit changed: against its first parent, a first commit against nothing.
+       * A commit never changes, so this diff is never reloaded on its own (`followsDisk`).
+       */
+      kind: "commit"
+      /** Any checkout of the repository. */
+      repo: string
+      /** The commit's full id. */
+      id: string
+    }
 
 /** How the view gets the files and patch of one source. */
 export type DiffLoader = {
@@ -78,11 +89,19 @@ function loaderOf(repo: string, target: DiffTarget): DiffLoader {
 /** Equal for two sources exactly when they show the same changes. */
 export function sourceKey(source: DiffSource): string {
   if (source.kind === "branch") return `branch:${source.repo}:${source.base}...${source.branch}`
+  if (source.kind === "commit") return `commit:${source.repo}:${source.id}`
   return `${source.kind}:${source.repo}`
 }
 
+/**
+ * Whether what a source shows can change with what is on disk: a checkout's changes and a
+ * branch's can, a commit's never does (nothing to compare after a change or on focus).
+ */
+export const followsDisk = (source: DiffSource) => source.kind !== "commit"
+
 function targetOf(source: DiffSource): DiffTarget {
   if (source.kind === "branch") return { kind: "branch", base: source.base, branch: source.branch }
+  if (source.kind === "commit") return { kind: "commit", id: source.id }
   return { kind: source.kind === "staged" ? "staged" : "unstaged" }
 }
 

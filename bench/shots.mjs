@@ -239,6 +239,22 @@ if (!reports.some(isVoid))
     })
   )
 
+// The Commits tab: its own sample and database.
+const commitsSample = join(work, "commits")
+execFileSync("node", [join(root, "bench/make-commits-sample.mjs"), commitsSample], {
+  stdio: "ignore",
+})
+const commits = JSON.parse(
+  execFileSync("cat", [join(commitsSample, "manifest.json")], { encoding: "utf8" })
+)
+if (!reports.some(isVoid))
+  reports.push(
+    await launch("commits", {
+      args: { commits },
+      env: { GITOOL_DATA_DIR: join(work, "commits-data") },
+    })
+  )
+
 const shots = reports.flatMap((report) => report.shots ?? [])
 writeFileSync(
   join(out, "index.json"),

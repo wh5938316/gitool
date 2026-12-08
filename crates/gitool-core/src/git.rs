@@ -162,6 +162,12 @@ pub(crate) fn output(repo: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
     Ok(output.stdout)
 }
 
+/// Runs `git <args>` in `repo`, whatever its exit status: for commands whose status is an
+/// answer (`merge-base` exits 1 when two histories share nothing).
+pub(crate) fn status(repo: &Path, args: &[&str]) -> Result<Output, GitError> {
+    command(repo)?.args(args).output().map_err(GitError::Spawn)
+}
+
 /// Runs `git <args>` in `repo` within `environment` (see [`command_in`]) and returns its
 /// stdout.
 pub(crate) fn output_in(

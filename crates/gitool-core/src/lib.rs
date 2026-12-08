@@ -3,6 +3,7 @@
 
 pub mod branch;
 pub mod clipboard;
+pub mod commits;
 pub mod diff;
 mod git;
 pub mod github;

@@ -59,13 +59,26 @@ export function PageTitle({
  * `data-scroll-key` are what stays in place. Past a screen down, a capsule at its lower right
  * scrolls to the top or the bottom (`ScrollEnds`).
  */
-export function PageView({ children, className, ...props }: React.ComponentProps<"div">) {
+export function PageView({
+  children,
+  className,
+  memoryKey: ownKey,
+  ...props
+}: React.ComponentProps<"div"> & {
+  /**
+   * Where it is left is remembered under this name; by default the route with its search. A
+   * view whose route changes while it stays on screen (the Commits tab, under an open commit)
+   * names itself, or the change would start it over at the top.
+   */
+  memoryKey?: string
+}) {
   const view = useRef<HTMLDivElement>(null)
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   const content = useRef<HTMLDivElement>(null)
   const room = useRef<HTMLDivElement>(null)
   // Where it is left is remembered per page: the route with its search.
-  const memoryKey = useRouterState({ select: (state) => state.location.href })
+  const href = useRouterState({ select: (state) => state.location.href })
+  const memoryKey = ownKey ?? href
   useLayoutEffect(() => {
     if (view.current === null || content.current === null || room.current === null) return undefined
     const keeper = new ScrollKeeper(view.current, content.current, room.current, memoryKey)

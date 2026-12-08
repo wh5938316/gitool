@@ -23,6 +23,18 @@ export const queryKeys = {
     ["repository", id, "menu-previews", branch] as const,
   locationStatus: (path: string) => ["location", path, "status"] as const,
   /**
+   * A task's commits (features/commits/queries.ts): the key that says when a list may have
+   * changed, asked again with every overview read (`stamp`), and the pages, under that key, so
+   * a branch, base or push target moving reads them again and an edited file does not.
+   */
+  commits: (id: number) => ["repository", id, "commits"] as const,
+  commitListKey: (id: number, branch: string, base: string | null, stamp: number) =>
+    ["repository", id, "commits", "key", branch, base ?? "", stamp] as const,
+  commitPages: (id: number, range: string, branch: string, base: string | null, key: string) =>
+    ["repository", id, "commits", "pages", range, branch, base ?? "", key] as const,
+  commitDetails: (id: number, commit: string, branch: string) =>
+    ["repository", id, "commits", "details", commit, branch] as const,
+  /**
    * A repository's sessions, counts only or listed, for its current branches and checkouts
    * (`shape`, see features/sessions/model.ts): under the repository, so archiving it drops
    * them and a new environment reads them again.

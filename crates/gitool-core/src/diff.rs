@@ -1,6 +1,6 @@
-//! Changes as patches: which files changed, and their patch, for one of three targets
+//! Changes as patches: which files changed, and their patch, for one of four targets
 //! (see [`DiffTarget`]): the unstaged changes of a checkout (untracked files included),
-//! its staged changes, or a branch against the base branch.
+//! its staged changes, a branch against the base branch, or one commit.
 //!
 //! A diff can be enormous, so nothing here assumes it fits comfortably in one message:
 //! the list of changed files is a separate, cheap call, and the patch can be streamed
@@ -14,6 +14,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::commits;
 use crate::git::{self, GitError};
 use crate::untracked::{self, UntrackedPatch};
 
@@ -43,11 +44,16 @@ pub enum DiffTarget {
     /// merge base. Both are revisions, best given as full ref names
     /// (`refs/remotes/origin/main`, `refs/heads/feat/x`).
     Branch { base: String, branch: String },
+    /// What one commit changed: against its first parent (for a merge, what it brought into
+    /// the branch it was made on), and a root commit against the empty tree. `id` must name a
+    /// commit; it never changes, so neither does this diff.
+    Commit { id: String },
 }
 
 impl DiffTarget {
-    /// What follows `git diff` to select this target.
-    fn revision_args(&self) -> Result<Vec<String>, GitError> {
+    /// What follows `git diff` to select this target. A commit is looked up in `repo` (its
+    /// first parent), and refused when `id` names no commit.
+    fn revision_args(&self, repo: &Path) -> Result<Vec<String>, GitError> {
         Ok(match self {
             Self::Unstaged => Vec::new(),
             Self::Staged => vec!["--cached".to_owned()],
@@ -56,6 +62,14 @@ impl DiffTarget {
                 git::checked_revision(base)?,
                 git::checked_revision(branch)?
             )],
+            Self::Commit { id } => {
+                let (id, parents) = commits::resolve(repo, id)?;
+                let from = match parents.into_iter().next() {
+                    Some(parent) => parent,
+                    None => commits::empty_tree(repo)?,
+                };
+                vec![from, id]
+            }
         })
     }
 
@@ -135,7 +149,7 @@ pub fn changed_files(repo: &Path) -> Result<Vec<ChangedFile>, GitError> {
 /// # Errors
 /// Fails when git cannot be run, reports an error, or prints a list this code cannot read.
 pub fn list_changes(repo: &Path, target: &DiffTarget) -> Result<Vec<ChangedFile>, GitError> {
-    let revisions = target.revision_args()?;
+    let revisions = target.revision_args(repo)?;
     let mut args = vec!["diff", "--name-status", "-z"];
     args.extend(revisions.iter().map(String::as_str));
     let mut files = parse_name_status(&git::output(repo, &args)?)?;
@@ -210,7 +224,7 @@ pub fn patch(
     path: Option<&str>,
     previous_path: Option<&str>,
 ) -> Result<Vec<u8>, GitError> {
-    let revisions = target.revision_args()?;
+    let revisions = target.revision_args(repo)?;
     let mut args: Vec<&str> = PATCH_ARGS.to_vec();
     args.extend(revisions.iter().map(String::as_str));
     if let Some(path) = path {
@@ -236,6 +250,7 @@ pub fn patch(
 /// can be asked about after every change on disk and reloaded only when this moved.
 ///
 /// - A branch against the base: the two commits.
+/// - A commit: the commit (it never changes).
 /// - Staged: `git diff --cached --raw`, which names the blobs on both sides.
 /// - Unstaged: `git diff --raw` (the index side's blobs and modes, and which files differ),
 ///   the untracked files, and for every one of those files its size, modification time,
@@ -263,6 +278,9 @@ pub fn fingerprint(repo: &Path, target: &DiffTarget) -> Result<String, GitError>
         DiffTarget::Staged => {
             git::output(repo, &["diff", "--cached", "--raw", "-z", "--no-ext-diff"])?
                 .hash(&mut hasher);
+        }
+        DiffTarget::Commit { id } => {
+            commits::resolve(repo, id)?.0.hash(&mut hasher);
         }
         DiffTarget::Unstaged => {
             let raw = git::output(repo, &["diff", "--raw", "-z", "--no-ext-diff"])?;
@@ -406,7 +424,7 @@ pub fn stream_patch(
     mut on_batch: impl FnMut(&[u8]) -> bool,
 ) -> Result<PatchStreamSummary, GitError> {
     let started = Instant::now();
-    let revisions = target.revision_args()?;
+    let revisions = target.revision_args(repo)?;
     // Strictly before git reads anything (not beside it): taken afterwards, it could
     // already count a change the patch missed, and the change would never show.
     let fingerprint = if options.fingerprint {
@@ -961,7 +979,10 @@ diff --cc conflict.txt\nindex 1,2..3\n@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n";
             base: "--output=/tmp/x".into(),
             branch: "refs/heads/x".into(),
         };
-        assert!(matches!(target.revision_args(), Err(GitError::Invalid(_))));
+        assert!(matches!(
+            target.revision_args(Path::new(".")),
+            Err(GitError::Invalid(_))
+        ));
     }
 
     fn texts(files: &[ChangedFile]) -> Vec<String> {
