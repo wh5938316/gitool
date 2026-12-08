@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest"
 
 import {
   branchesBySession,
+  canOpenNow,
   elsewhereGroup,
   folderLabel,
   groupFor,
   listItems,
+  notOpenedText,
+  openHint,
+  openedText,
   sessionFlags,
   sessionName,
   shapeKey,
@@ -33,8 +37,8 @@ function info(key: number, extra: Partial<SessionInfo> = {}): SessionInfo {
     directory: "/w/app",
     directoryExists: true,
     resumeCommand: `cd /w/app && claude --resume id-${key}`,
-    // The ids here are not UUIDs: the backend would not offer Desktop for them.
-    opensInDesktop: false,
+    // The ids here are not UUIDs: the backend would not offer to open them.
+    opensWith: null,
     recordMissing: false,
     deletedInApp: false,
     archived: false,
@@ -150,6 +154,60 @@ describe("sessionFlags", () => {
       })
     ).map((flag) => flag.flag)
     expect(flags).toEqual(["moved", "deleted", "archived", "record-gone"])
+  })
+})
+
+describe("openedText and notOpenedText", () => {
+  it("name the app a session was handed to, the Codex app without guessing what it is called", () => {
+    expect(openedText({ opensWith: "claudeDesktop", terminalName: null })).toBe(
+      "Handed the session to Claude Desktop"
+    )
+    expect(openedText({ opensWith: "codexApp", terminalName: null })).toBe(
+      "Handed the session to the Codex app"
+    )
+    expect(notOpenedText("codexApp", "no app opens codex:// links (not installed?)")).toBe(
+      "Could not open in the Codex app: no app opens codex:// links (not installed?)"
+    )
+  })
+
+  it("name the terminal a session was handed to; the hint names none", () => {
+    expect(openedText({ opensWith: "terminal", terminalName: "Warp" })).toBe(
+      "Handed the session to Warp"
+    )
+    expect(openHint("terminal")).toBe("Click to resume in a terminal")
+    expect(openHint("claudeDesktop")).toBe("Click to open in Claude Desktop")
+  })
+
+  // The status pill cuts what does not fit (about 85 characters in a 1280px window): the
+  // failure for a missing app is the one that has to be read whole.
+  it("keep the failure for a missing app short enough for the status pill", () => {
+    for (const [target, scheme] of [
+      ["claudeDesktop", "claude://"],
+      ["codexApp", "codex://"],
+    ] as const)
+      expect(
+        notOpenedText(target, `no app opens ${scheme} links (not installed?)`).length
+      ).toBeLessThanOrEqual(80)
+    // The core's words for a chosen terminal that is not installed (terminal.rs).
+    for (const name of ["Terminal", "Warp", "iTerm2", "Ghostty"])
+      expect(
+        notOpenedText("terminal", `${name} is not installed; pick another in Settings`).length
+      ).toBeLessThanOrEqual(81)
+  })
+})
+
+const session = (extra: Partial<SessionInfo>) => info(1, extra)
+
+describe("canOpenNow", () => {
+  it("is false once the record is gone, and for a terminal once the folder is", () => {
+    const base = session({ opensWith: "terminal" })
+    expect(canOpenNow(base)).toBe(true)
+    expect(canOpenNow({ ...base, directoryExists: false })).toBe(false)
+    expect(canOpenNow({ ...base, recordMissing: true })).toBe(false)
+    const desktop = session({ opensWith: "claudeDesktop", directoryExists: false })
+    expect(canOpenNow(desktop)).toBe(true)
+    expect(canOpenNow({ ...desktop, recordMissing: true })).toBe(false)
+    expect(canOpenNow(session({ opensWith: null }))).toBe(false)
   })
 })
 

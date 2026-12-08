@@ -5,6 +5,7 @@ import { isSessionQuery, noteScanStatus } from "@/features/sessions/scan-status"
 import { backend } from "@/lib/backend"
 import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
 import type { SessionRoot } from "@/lib/bindings/SessionRoot"
+import type { TerminalApp } from "@/lib/bindings/TerminalApp"
 
 /**
  * The session queries. Keyed by the repository's shape (`shapeKey`: its branches and
@@ -68,6 +69,31 @@ export function useSetSessionRoots() {
     mutationFn: (roots: Array<SessionRoot> | null) => backend.sessionRootsSet(roots),
     onSuccess: (roots) => {
       client.setQueryData(queryKeys.sessionRoots, roots)
+    },
+  })
+}
+
+/**
+ * The terminal sessions started in a terminal resume in, and which terminals are installed:
+ * looked for each time Settings shows it (a terminal may have been installed or removed
+ * meanwhile), not on focus.
+ */
+export function useTerminals() {
+  return useQuery({
+    queryKey: queryKeys.terminals,
+    queryFn: backend.terminalInfo,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+  })
+}
+
+/** Chooses that terminal. */
+export function useSetTerminal() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (terminal: TerminalApp) => backend.terminalSet(terminal),
+    onSuccess: (choice) => {
+      client.setQueryData(queryKeys.terminals, choice)
     },
   })
 }

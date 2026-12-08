@@ -6,7 +6,8 @@
 //
 // Builds its sample afresh every run (bench/make-sessions-sample.mjs --bulk-sessions <n>, 2000
 // by default; put it under the system's temporary folder), plus a branch with no sessions and
-// an empty folder to add as a scanned folder. The app runs with a synthetic home folder
+// an empty folder to add as a scanned folder, and one Codex thread in the synthetic home's own
+// .codex (CX, scanned with the sample's folders). The app runs with a synthetic home folder
 // (where "Use the defaults" points; nothing of anyone's own) and a fake login shell, and the
 // page points the scan at the sample's folders before it scans anything.
 //
@@ -75,6 +76,37 @@ for (const folder of [
   ".codex/sessions",
 ])
   mkdirSync(join(home, folder), { recursive: true })
+
+// CX: a Codex thread in the synthetic home's own .codex (every other rollout of the sample is in
+// another CODEX_HOME), in lib on main, so that one Codex session has "Open session". Made up.
+const codexHome = join(home, ".codex")
+const cxId = "c0de0000-0000-4000-8000-000000000001"
+const cxTime = "2026-11-20T10:50:00.000Z"
+const cxDay = join(codexHome, "sessions/2026/11/20")
+mkdirSync(cxDay, { recursive: true })
+writeFileSync(
+  join(cxDay, `rollout-2026-11-20T10-50-00-${cxId}.jsonl`),
+  `${JSON.stringify({
+    timestamp: cxTime,
+    type: "session_meta",
+    payload: {
+      id: cxId,
+      session_id: cxId,
+      timestamp: cxTime,
+      cwd: manifest.repos.lib,
+      originator: "codex_cli_rs",
+      cli_version: "0.0.0",
+      source: "cli",
+      git: {
+        commit_hash: "0".repeat(40),
+        branch: "main",
+        repository_url: "https://example.invalid/lib",
+      },
+    },
+  })}\n`
+)
+const roots = [...manifest.roots, { source: "codex", path: codexHome }]
+const ids = { ...manifest.ids, CX: cxId }
 
 // A fake login shell (asked as `zsh -l -i -c <probe>`, like the real one), with git on its PATH.
 const gitPath = spawnSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim()
@@ -145,7 +177,7 @@ const report = await launchApp({
   env: {
     ...env,
     GITOOL_SELFTEST: "sessions-ui",
-    GITOOL_SELFTEST_ARGS: JSON.stringify({ ...manifest, home, quietBranch, extraRoot }),
+    GITOOL_SELFTEST_ARGS: JSON.stringify({ ...manifest, roots, ids, home, quietBranch, extraRoot }),
     GITOOL_DATA_DIR: dataDir,
   },
   onSpawn: (child) => {

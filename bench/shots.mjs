@@ -213,10 +213,44 @@ for (const folder of [
   ".codex/sessions",
 ])
   mkdirSync(join(home, folder), { recursive: true })
+// CX: a Codex thread in the synthetic home's own .codex, in lib on main, so that a Codex
+// session with "Open session" can be pictured (as in bench/sessions-ui-selftest.mjs). Made up.
+const codexHome = join(home, ".codex")
+const cxId = "c0de0000-0000-4000-8000-000000000001"
+const cxTime = "2026-11-20T10:50:00.000Z"
+mkdirSync(join(codexHome, "sessions/2026/11/20"), { recursive: true })
+writeFileSync(
+  join(codexHome, "sessions/2026/11/20", `rollout-2026-11-20T10-50-00-${cxId}.jsonl`),
+  `${JSON.stringify({
+    timestamp: cxTime,
+    type: "session_meta",
+    payload: {
+      id: cxId,
+      session_id: cxId,
+      timestamp: cxTime,
+      cwd: sessions.repos.lib,
+      originator: "codex_cli_rs",
+      cli_version: "0.0.0",
+      source: "cli",
+      git: {
+        commit_hash: "0".repeat(40),
+        branch: "main",
+        repository_url: "https://example.invalid/lib",
+      },
+    },
+  })}\n`
+)
 if (!reports.some(isVoid))
   reports.push(
     await launch("sessions", {
-      args: { sessions: { ...sessions, home } },
+      args: {
+        sessions: {
+          ...sessions,
+          home,
+          roots: [...sessions.roots, { source: "codex", path: codexHome }],
+          cx: cxId,
+        },
+      },
       env: { HOME: home, GITOOL_DATA_DIR: join(work, "sessions-data") },
     })
   )

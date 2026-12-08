@@ -24,28 +24,32 @@
 - **测试和自测是离线的**（`guard.rs`）：`cargo test` 和带 `GITOOL_SELFTEST` 的进程里，git 只允许 `file` 协议、不读全局和系统配置，不在临时目录下的 gh 一律不运行，改仓库的操作拒绝临时目录以外的仓库。样本放在系统临时目录，远端用本地裸仓库，gh 用 `bench/fake-gh.mjs`；每个样本仓库要自己配提交身份。不要为了让某个测试通过去放宽这道护栏，也不要查询真实仓库来了解 gh 的输出，看 `--help` 和手册。会在测试仓库里提交、之后又复制或逐文件比较这个仓库的测试，要先设 `maintenance.auto false` 和 `gc.auto 0`：否则 git 在提交之后自动打包对象，文件会在比较中途消失。
 - **扫描状态只订阅一次**：`sessionScanSubscribe` 只在 `src/features/sessions/scan-status.ts` 里调用，后端只保留一个订阅通道，第二个订阅会顶掉第一个；别处用 `onScanStatus` 或 `useScanStatus`。会话查询的键带着分支和检出的指纹（`shapeKey`），分支或 worktree 变了才重取，改文件不会。
 - **打开目录只认会话的 key**：`session_open_folder` 不收路径，目录在核心 crate 里按 key 解析（`sessions::session_folder`），页面因此没法让应用打开任意目录。`opener.rs` 用绝对路径调 `/usr/bin/open`，属于上面“用绝对路径调的系统程序”那一类例外。自测里它什么都不打开，只把目录交回来供检查。
-- **打开会话也只认会话的 key**（菜单里的 “Open session”，把会话交给 Claude Desktop）：`session_open_in_desktop` 只收 key，链接由 `sessions::desktop_link` 在核心里拼（`claude://resume?session=<id>`，id 必须是 UUID；Codex、非默认配置目录、记录已删的会话拒绝），`opener::open_desktop_link` 只收 `DesktopLink`，所以页面没法让应用打开任意链接。不要放宽 `open_url` 只认 https 的限制。
-  - 绝不在测试、自测或命令行里真的执行 `open claude://…`：离线模式（`cargo test`、自测）下 `open_desktop_link` 什么都不运行，自测里命令把链接原样交回供检查。样本里的会话 id 一律手写合成。
-  - 这条链接不是有文档承诺的接口：它是负责人观察到可用的，官方文档只在 “Couldn't open Claude Desktop” 那条报错示例里出现。文档记载的等价做法是 `claude --desktop --resume <id>`，链接失效时可以改走它。
-  - 自测在合成的 home 下跑，样本里的 transcript 相对这个 home 都算“另一套配置目录”，所以窗口里只有 D2（Desktop 有索引、没有 transcript）有这一项。要在窗口里测别的会话，得让它的 transcript 落在合成 home 的 `.claude` 里。
+- **打开会话只认会话的 key**（菜单里的 “Open session”，点会话名也是它）：`session_open` 只收 key，去向由核心的 `sessions::opening` 按会话从哪儿起的定，页面因此没法让应用打开任意链接或运行任意命令。不要放宽 `open_url` 只认 https 的限制。
+  - Claude Desktop 起的会话交给 Claude Desktop（`claude://resume?session=<id>`），Codex 的交给 Codex 应用（`codex://threads/<thread-id>`）。链接只能由 `SessionLink` 的两个构造函数生成（id 必须是 UUID），`opener::open_session_link` 只收它。另一套配置目录下的（恢复命令里带 `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 的）、id 不是 UUID 的、记录已删的拒绝。
+  - 终端里起的 Claude Code 会话交给设置里选的终端（`terminal.rs`；封闭的枚举：Terminal、Warp、iTerm2、Ghostty，没选时是 Terminal）：核心往系统临时目录下自己的私有文件夹写一个会删掉自己的 `.command` 脚本，内容只来自现有的 `resume_command`，再用 `/usr/bin/open -a <探测到的应用路径> <脚本>` 交出去。不用 AppleScript，不读不写任何终端的配置目录，不用各家的 URL scheme 运行命令。选中的终端没装时拒绝，不换用别的；页面只能传枚举值，不能传应用路径或命令。目录不在、记录已删时拒绝。
+  - 绝不在测试、自测或命令行里真的执行 `open claude://…`、`open codex://…` 或把脚本交给终端：离线模式（`cargo test`、自测）下 `open_session_link` 和 `terminal::launch` 什么都不运行、什么都不写，自测里命令把链接或命令原样交回供检查。样本里的会话 id 一律手写合成。生成的脚本由单测在清空的环境里直接运行（PATH 里只有假的 `claude`），不经过任何终端。
+  - 自测里“装了哪些终端”是固定的合成名单（`Installed::synthetic`），否则截图里会出现这台机器上装了什么。
+  - 两条链接都不是有文档承诺的稳定接口：`claude://resume` 是负责人观察到可用的，官方文档只在 “Couldn't open Claude Desktop” 那条报错示例里出现，等价做法是 `claude --desktop --resume <id>`；`codex://threads/<id>` 写在 Codex 文档 Commands 页的 Deep links 里。Warp 运行 `.command` 有文档（Files and links 页的 Scripts），其余终端的行为只在各自的源码里读到。
+  - 自测在合成的 home 下跑：窗口里 Desktop 起的只有 D2（Desktop 有索引、没有 transcript）、Codex 的只有 `sessions-ui` 的 runner 写进合成 `~/.codex` 的 CX 有这一项；终端起的会话都有（恢复命令里带着配置目录）。
 - **大数据不走 JSON**：补丁这类内容用 `tauri::ipc::Response`（原始字节）或 `Channel` 流式传。
 - **依赖版本现查**：`npm view <包> version`、`cargo info <crate>`。Tauri 相关包锁精确版本，其余用最新稳定版。
 - **大 diff 的滚动测试默认不跑**：基准（`bench/run.mjs`）、`bench/wheel-selftest.mjs`、`bench/line-marks-selftest.mjs` 都会在侧屏开窗口滚动大 diff。负责人 2026-12-07 的原话：“后面不需要再进行大规模diff滚动测试了，不是已经过了嘛，再反复测试也没有意义，还在侧屏晃的我不舒服”。下面的具体做法是主会话据这句话定的，负责人没有逐条确认。改了 diff 的加载、渲染或滚动、认为确实可能变慢时，不要自己跑：在汇报里写明为什么想跑，由主会话去问负责人，同意了才跑一遍；没跑就在汇报里写“没有测滚动性能”。命令在 `README.md`。基准同时检查代码是否真的上了色：只看帧率会被"什么都没画"的配置骗。
 - **界面信息分层展示**（`docs/requirements.md` 的"界面"一节）：默认只显示够用的那一小部分，细节放进 tooltip、hover card、drawer。路径一律不完整显示：只显示最后一段，悬停看完整路径，点击复制并给出反馈。自测不能写用户真实的剪贴板。
 - **界面按 Magpie 的设计语言**（`docs/ui-magpie-reference.md`，令牌在 `src/index.css`）：行的操作放进行尾的 "…" 菜单（`src/components/row-menu.tsx`），右键打开同一个菜单，不要在行里排一排按钮；悬停才出现的控件也要在键盘焦点和其菜单打开时出现。自测只能检查"菜单打开时出现"：页面里造不出 `:hover`，也造不出键盘焦点（自测窗口不是 key window，`:focus` 和 `:focus-visible` 都不匹配），这两项要人按 Tab 看。菜单项做完的事用底部状态胶囊说（`announce`/`copyAndAnnounce`）。
+- **提示只在悬停和键盘焦点时出现**：`src/components/ui/tooltip.tsx` 只在最后一次输入是按键时才让“获得焦点”打开提示（悬停照常），所以点击之后由程序移动的焦点不会弹提示；别在别处另写一套。抽屉、对话框打开时的初始焦点不要放在带提示的元素上（会话抽屉放在抽屉本身）。负责人 2026-12-07 指出过：打开会话抽屉，第一条会话的提示自己弹了出来。悬停卡片（HoverCard）走的是同一套焦点逻辑，还没有加这道判断。
 - **图标只用 `src/components/icons.tsx` 里的 Nucleo micro 组件**（20px 网格、2px 描边）。不要再装 lucide 或别的图标库，不要混用 Nucleo 的其他家族，不要自己画，不要给图标传 `strokeWidth`；尺寸靠 `size-*` 或父级的 `[&_svg]` 规则。
   - 加新图标：在本机 Nucleo 安装的 micro 家族数据（`~/.nucleo/skills/micro/icons.json`）里按 label 找；组件名是 label 的 PascalCase 加 `Icon`（`code-branch` 是 `CodeBranchIcon`）；元素和属性原样搬，只把 SVG 属性名换成 JSX 写法，保留 `data-color="color-2"`。用脚本搬、用脚本逐字核对，不手敲路径；脚本放临时目录、不进仓库；仓库里的文件不出现带用户名的路径，只放用到的图标。机器上没有 Nucleo 安装时停下来问，不要换别的来源。
   - shadcn 命令行生成的组件带 `lucide-react` 引用（`components.json` 的 `iconLibrary` 仍是 lucide）。生成后把引用换成 `@/components/icons` 里对应的组件；项目里没有 lucide-react，漏换时类型检查会报错。
   - 会话来源的三个标志在 `src/components/brand-icons.tsx`，是 Anthropic 和 OpenAI 的商标，只用来标明会话出自哪个工具，不当通用图标用；Codex 的跟随正文颜色。表示“会话”这个概念的通用图标是 `ChatBotIcon`。
   - 许可上的限制见 `docs/requirements.md` 的“界面”一节：仓库公开之前要先看那一条。
 - **改了界面要截图自己看**：`node bench/shots.mjs <目录>` 在合成样本上走一遍各页，两种配色都存图。截图用 WebView 自己的快照（`selftest_snapshot`），不要用 `screencapture` 或任何要屏幕录制权限的东西，也不要用系统级的鼠标键盘注入（cliclick、AppleScript、CGEvent 之类）；新的页面状态加进 `src/bench/shots-check.ts`。
-- **页面不乱动**（Magpie 的滚动规则，`src/features/scroll`）：会滚动的页面用 `PageView`（`src/components/page.tsx`），列表的行带 `data-scroll-key`，这样点击、打字、数据刷新都不会让读者正在看的那一行移位。`[data-page-view]` 上关掉了浏览器自带的滚动锚定（`overflow-anchor: none`），位置只由 `keeper.ts` 管，不要再加第二套。不要在 `wheel`、`scroll` 这类每帧都来的事件里读布局（`scrollHeight`、`getComputedStyle` 等）：diff 滚动时每帧都在换行，读一次就强制排版一次；`holds.ts` 的做法是每个滚轮手势量一次，并等这一帧画完再量。滚轮路径和外壳里的全局监听由 `node bench/wheel-selftest.mjs <基准样本目录>` 测（在任务页里用滚轮事件滚大 diff，只报告帧时间），基准测不到这条路径；它也是上面说的滚动测试，先问再跑。
+- **页面不乱动**（Magpie 的滚动规则，`src/features/scroll`）：会滚动的页面用 `PageView`（`src/components/page.tsx`），列表的行带 `data-scroll-key`，这样点击、打字、数据刷新都不会让读者正在看的那一行移位。`[data-page-view]` 上关掉了浏览器自带的滚动锚定（`overflow-anchor: none`），位置只由 `keeper.ts` 管，不要再加第二套。不要在 `wheel`、`scroll` 这类每帧都来的事件里读布局（`scrollHeight`、`getComputedStyle` 等）：diff 滚动时每帧都在换行，读一次就强制排版一次；`holds.ts` 的做法是每个滚轮手势量一次，并等这一帧画完再量。滚轮路径和外壳里的全局监听由 `node bench/wheel-selftest.mjs <基准样本目录>` 测（在任务页里用滚轮事件滚大 diff，只报告帧时间），基准测不到这条路径；它也是上面说的滚动测试，先问再跑。 `PageView` 的滚动容器用 `overflow-y: scroll`，始终留着那条 8px 的自定义滚动条的位置（轨道透明、不溢出时不画滑块）；不要换回 `scrollbar-gutter: stable`：WebKit 在不溢出时按系统滚动条的宽度留 17px，溢出后只占 8px，内容会宽 9px。
 - **弹出来的东西打开之后也不乱动**：对话框一律顶边固定（`src/components/ui/dialog.tsx` 的 `DIALOG_PLACE`，距离是 `src/index.css` 的 `--mp-dialog-top`），不要垂直居中，内容变多只往下长。要等数据的对话框先画和结果同形的占位（`OperationDialog` 的 `readingShape`）。菜单里随异步答案变化的文字要定宽、定高；菜单里有哪些项在打开那一刻定下，开着的时候不增不减（菜单关上就卸载，下次打开重新读）。
   - 合成样本上答案几乎立刻回来，“等待中”的状态在自测里一闪而过，这类毛病就是这样漏掉的。要检查等待中的状态，用 `src/bench/hold-still.ts` 的 `holdPreviews()` 把答案扣住再放行，不要在产品代码里加延迟。
 - **弹出层的触发器在鼠标松开时打开和关闭**（菜单的按钮、选择框；Magpie 也是这样）。按下就打开的话，按钮按下时缩小，弹出层按缩小了的按钮定位，松开时跟着挪一下，负责人 2026-12-07 指出过。
   - 做法在 `src/components/ui/press.ts` 的 `OPEN_ON_RELEASE`：鼠标和触控笔的 pointerdown、mousedown 上调 `preventBaseUIHandler()`，让 Base UI 不在按下时打开，由随后的 click 开关。键盘、触摸、右键菜单不变。
-  - 弹出层定位所参照的元素带 `data-press-anchor`，按下时不缩放；缩小的是它里面带 `data-press-face` 的那一层（规则在 `src/index.css`）。普通按钮照旧整体缩小。
-  - 新加的菜单触发器、选择框照 `src/components/ui/dropdown-menu.tsx`、`select.tsx` 的写法，不要直接用 Base UI 的触发器。检查在 `src/bench/press-check.tsx`（`ui` 自测里），里面有一组“按下就开、整体缩放”的对照，用来证明检查抓得到问题。
+  - **占满一行的、或者要给弹出层定位的控件，按下时盒子不动、里面的内容缩**（折叠标题、选择框）：触发器直接用 `mp-press-inside`（规则在 `src/index.css`：底色、边框那一层不缩，直接子元素缩到 0.96，文字朝起始边、图标绕自己的中心），不多包一层。负责人 2026-12-07 的原话：“commands作为一个button整体收缩，这不好幅度太大，应该参考tabs，select，文字收缩，整体不变”，以及“为什么不直接改触发器样式”。只有看得见的底色本身要缩、而定位用的盒子不能缩的（菜单按钮，行尾 “…” 的那颗药丸）才用 `data-press-anchor` 加里面的 `data-press-face`。按内容定宽的普通按钮照旧整体缩小。
+  - 新加的选择框照 `src/components/ui/select.tsx`，菜单触发器照 `dropdown-menu.tsx`，不要直接用 Base UI 的触发器。折叠区块一律用 `src/components/ui/collapsible.tsx`（`Collapsible`、`CollapsibleTrigger`、`CollapsiblePanel`；尺寸和位置用参数，不传类名），不要再直接用 Base UI 的折叠触发器。检查在 `src/bench/press-check.tsx`（`ui` 自测里），里面有“按下就开、整体缩放”的对照，用来证明检查抓得到问题。
   - `preventBaseUIHandler()` 的标记会随事件冒泡，触发器外层元素上同一事件的 Base UI 处理也会被跳过。在触发器外面再套 Base UI 组件时要想到这一点。
   - 自测造不出真的 `:active`：它把样式表里的 `:active` 规则搬到元素上来演，真实鼠标按住时的样子要人看。
 - **unsafe**：工作区禁止 unsafe，`src-tauri` 改成 deny，只有 `selftest.rs` 里调 WebKit 截图的 `snapshot` 模块用 `#[allow(unsafe_code)]`。新的 unsafe 同样限定在一个模块里并写明理由。
@@ -104,14 +108,13 @@ node bench/launch.mjs ping
   - 打开菜单时仓库的 PR 还没读到的话，“Open pull request…” 会一直显示到下次打开；点它时预览会说明为什么不能开。
   - 合并冲突的对话框正文顶上多出约 12px 空白（说明为空时仍画了一个空列表），是原有的小毛病，没改。
 - 按压、提交记录、按行提交（2026-12-07）：
-  - 按压：没有人看过的有真实鼠标按住时的 `:active` 缩放、Tab 移动时的焦点环（"…" 按钮、状态选择框、Commits 行里的标题链接、短哈希、行菜单）、“减少动效”打开时的表现。按住、拖到菜单项上再松开来选的手势没有了。
+  - 按压：没有人看过的有真实鼠标按住时的 `:active` 缩放、Tab 移动时的焦点环（"…" 按钮、状态选择框、Commits 行里的标题链接、短哈希、行菜单）、“减少动效”打开时的表现。按住、拖到菜单项上再松开来选的手势没有了。折叠标题和选择框改成“盒子不动、内容缩”之后（2026-12-07）同样只在自测里演过；设置页的折叠和 “Details” 的焦点环改成了显式的写法，没人用 Tab 看过。短页面始终留着滚动条的位置之后，用触控板滑有没有橡皮筋回弹也没人看过。抽屉、对话框的正文和侧栏的仓库列表在滚动条出现时会窄 8px。
   - 提交记录：只在合成样本上看过。列表没有虚拟化，每页 50 条，重取时最多 500 条。只有标题链接和菜单能打开一条提交，不是整行可点。“Copy message” 要先读一次详情。一条提交的 diff 不会自动重载。只有一行标题的提交也显示 “Message” 折叠（为了顶部高度不变）。基线自己的历史那一节标题后面没有数量。
   - 提交记录的列表键在概览每次更新时都重问一次，包括改文件之后（一次 `for-each-ref`，不重取分页）。
   - 没有检出、又没有 “Committed vs base” 标签的分支（没检出的基线本地分支、没有基线的仓库里的分支、和基线没有共同历史的分支）现在直接落在 Commits 标签，以前显示一句 “Not checked out anywhere…”。
   - 按行暂存和提交的核心只被 `cargo test` 和例子程序执行过，页面上还没有入口。没有被任何测试覆盖的：提交在 300 秒时限处被停掉、`git add -N` 留下的条目、SHA-256 的仓库、真实仓库上的耗时。一处改动里有内容相同的行时，显示为已暂存的可能不是点的那一行（内容一样）。一次暂存多个文件时，新版本会短暂写进系统临时目录下自己的文件夹，用完即删。
   - 行标记的测量（`line-marks`，1 遍）：每隔一行标一个、共 3.6 万个标记，开关一次约两帧画完、不重新分词，滚动 p95 关 18 ms、开 19 ms。用的是 `@pierre/diffs` 1.7.2 没写进文档的行装饰钩子（`DiffHunksRenderer.getUnifiedLineDecoration` / `getSplitLineDecoration`），测量代码是给原型打补丁；正式用之前要负责人决定是否锁住这个库的版本。
   - diff 的 item 没有设 `cacheKey`：滚出视口的文件滚回来要重新分词。
-  - 页面从不用滚动变成要滚动时，内容区会宽 9px（任务列表、设置页、Commits 标签都这样；在 2026-12-07 的截图上量到，当时接着外接显示器）。`PageView` 上的 `scrollbar-gutter: stable` 本来是为了不让内容在滚动条出现时移位，实际效果相反，原因没查。在 Commits 标签里点 “Show earlier history” 就能看到列表变宽。
 - 图标（2026-12-07 换成 Nucleo micro）：
   - 换完后基准跑了 2 遍，两遍都以退出码 1 结束：第 1 遍默认上限视图 p95 22 ms，第 2 遍不设上限视图 p95 22 ms，其余视图和对照都是 19 ms，负载约 6，负责人自己开着的一个 gitool 也在运行。和上一个构建没有交替比过，所以没有结论。diff 相关的改动只有 `DiffStatus` 里“加载中”和“没有改动”两个图标，有文件显示出来后它们就不在页面里了。
   - 没有在应用里看过的：草稿 PR 的标记（操作样本里没有草稿 PR）、diff 加载时的转圈。它们只在图标总览图里看过。
@@ -125,9 +128,9 @@ node bench/launch.mjs ping
   - 行菜单打开时一次取回几个操作的预览，要多久没有测过。
   - TanStack Query 的 `invalidateQueries` 在这个查询的第一次读取还没结束时不会再读一遍，刚做完操作的状态因此可能显示不出来；`src/features/operations/queries.ts` 的 `readOverviewAgain` 先等正在进行的读取结束再重读，别处遇到同样情况照这样做。
 - 会话页面：
-  - “Open session” 没有被任何测试真的打开过：链接在本机能不能打开那条会话、没有应用认 `claude://` 时的判断（`open` 的 stderr 里有 `-10814`，依据只有文档那条示例）、其他失败时 `open` 的原话，都要负责人亲手点才知道。命令行起的、默认目录下的会话只有单测覆盖。在 Desktop 里删除了的会话、Desktop 记录还在而 transcript 已经没了的会话仍然显示这一项，点了会怎样没试过。
-  - `opener::desktop_failure` 先查 `-10814`、后去掉会话 id：id 的最后一段恰好以 `10814` 开头时，别的失败会被说成“没装”。下次动这段时把去 id 挪到前面。
-  - `sessions-ui` 自测和截图里“没有应用认 `claude://`”的失败文案是照 `opener.rs` 抄的一份（`sessions-ui-check.ts`、`shots-check.ts`），不是核心的 `desktop_failure` 产生的；改核心的文案时两处要一起改。
+  - “Open session”（和点会话名）没有被任何测试真的打开过，三种去向都是：`claude://` 和 `codex://` 的链接在本机能不能打开那条会话、没有应用认这个链接时的判断（`open` 的 stderr 里有 `-10814`，依据只有文档那条示例）、其他失败时 `open` 的原话，都要负责人亲手点才知道。在 Desktop 里删除了的会话、Desktop 记录还在而 transcript 已经没了的会话仍然显示这一项，点了会怎样没试过。
+  - 开终端（2026-12-07）：写脚本加 `open -a` 这一步从没被执行过，各个终端真的运行脚本的效果没人试过。Warp 在脚本所在的目录开会话，`claude` 退出后提示符停在那个临时目录里；它的 issue #9020（`.command` 在编辑器里打开而不运行）仍是 open，本机的版本晚于修复。iTerm2、Ghostty 会先弹自己的确认框，只在源码里读到。只看 `/Applications` 和系统自带的位置，不看 `~/Applications`，不认 Warp Preview；kitty、WezTerm、Alacritty 需要另一套启动方式，没做。`$SHELL` 是 nushell 这类非 POSIX shell 时恢复命令跑不起来。没运行的脚本留到下次打开、超过 1 小时才清。备选办法（Warp 的 Tab Config）要往 `~/.warp/tab_configs` 写文件，得负责人同意。
+  - `sessions-ui` 自测和截图里“没有应用认这个链接”的失败文案是照 `opener.rs` 抄的一份（`sessions-ui-check.ts`、`shots-check.ts`），不是核心产生的；改核心的文案时两处要一起改。
   - 记录已删的会话上 “Open session” 置灰但文字不变（“Open folder” 置灰时换了文字）。状态胶囊在窗口底部居中，会盖住会话抽屉底部的 “All sessions of …” 按钮，是原有的布局。
   - 一个仓库的完整会话列表一次用 JSON 传回，2,000 条约 1.5 MB（合成样本上首屏 77 ms），列表开着时每次扫描结束都会重取。变慢时改成按组取或传原始字节。
   - 打开目录时，一组已知的包扩展名（`.app`、`.xcodeproj` 等）和带 `Contents/Info.plist` 的目录改成在 Finder 里选中；不在这个名单里的包仍会被 `open` 交给对应的应用。

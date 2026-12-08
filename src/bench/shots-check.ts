@@ -10,7 +10,7 @@ import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait
 import { setPreference } from "@/features/appearance/preferences"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
-import { replaceDesktopOpener } from "@/features/sessions/open-in-desktop"
+import { replaceSessionOpener } from "@/features/sessions/open-session"
 import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
@@ -42,6 +42,8 @@ export type ShotsArgs = {
     home: string
     repos: { app: string; lib: string }
     roots: Array<SessionRoot>
+    /** A Codex thread of the synthetic home's own `.codex` (in lib, on main): "Open session". */
+    cx: string
   }
   /** bench/make-tasks-sample.mjs --long's manifest. */
   repo: string
@@ -646,7 +648,12 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
   // Never scan anything but the sample's folders: the defaults are a person's.
   const inUse = async () => {
     const roots = await backend.sessionRoots()
-    return roots.custom && roots.roots.every((root) => root.path.startsWith(`${sample.root}/`))
+    return (
+      roots.custom &&
+      roots.roots.every(
+        (root) => root.path.startsWith(`${sample.root}/`) || root.path.startsWith(`${sample.home}/`)
+      )
+    )
   }
   if (ids.length === 0 || !(await inUse())) throw new Error("the sample's folders are not in use")
   for (const path of [sample.repos.app, sample.repos.lib])
@@ -726,23 +733,75 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     await closePopups()
 
     // D2 is the sample's one session of `~/.claude` (the home folder is synthetic: every
-    // transcript is in another configuration folder), so the one with "Open session".
-    log(`${scheme}: opening a session in Claude Desktop`)
+    // transcript is in another configuration folder), so the one with "Open session" (Claude
+    // Desktop).
+    log(`${scheme}: opening a session`)
     // The pill of putting S9 back would still be in the picture.
     await waitFor("the status pill to go", () => one("[data-status-pill]") === null, 5000)
     press(await element("feat/inside's count", `${taskRow("feat/inside")} [data-session-count]`))
+    // Its name opens it too, and its tooltip says so.
+    const d2Name = await element("D2's name", `${drawerRow(id(20))} [data-session-title]`)
+    hover(d2Name)
+    await element("what a click does", "[data-resume-hint] [data-hint-shown]")
+    await snap("sessions", "open-tooltip")
+    leave(d2Name)
+    await sleep(400)
     await sessionMenu("D2", drawerRow(id(20)))
-    await snap("sessions", "desktop-menu")
+    await snap("sessions", "open-menu")
     // `open` failing as it does without Desktop: the core's words for its error -10814.
-    replaceDesktopOpener(() => Promise.reject("no app opens claude:// links (not installed?)"))
+    replaceSessionOpener(() => Promise.reject("no app opens claude:// links (not installed?)"))
     try {
-      press(await element("Open session", '[role=menu][data-open] [data-action="open-in-desktop"]'))
+      press(await element("Open session", '[role=menu][data-open] [data-action="open-session"]'))
       await element("the failure", '[data-status-pill="failed"]')
-      await snap("sessions", "desktop-failed")
+      await snap("sessions", "open-failed")
     } finally {
-      replaceDesktopOpener(undefined)
+      replaceSessionOpener(undefined)
     }
     await waitFor("the status pill to go", () => one("[data-status-pill]") === null, 5000)
+    await closePopups()
+
+    // A terminal session (S9; S1 has a Desktop record): its tooltip, handed to the chosen
+    // terminal and named in the pill; refused when the chosen one is not installed (Ghostty,
+    // in the self-test's fixed list). The backend writes and opens nothing in a self-test.
+    log(`${scheme}: resuming a session in a terminal`)
+    press(await element("feat/login's count", `${taskRow("feat/login")} [data-session-count]`))
+    const s9Name = await element("S9's name", `${drawerRow(id(9))} [data-session-title]`)
+    hover(s9Name)
+    await element("what a click does", "[data-resume-hint] [data-hint-shown]")
+    await snap("sessions", "terminal-tooltip")
+    leave(s9Name)
+    await sleep(400)
+    s9Name.click()
+    await element("the pill", '[data-status-pill="ok"]')
+    await snap("sessions", "terminal-handed")
+    await waitFor("the status pill to go", () => one("[data-status-pill]") === null, 5000)
+    await backend.terminalSet("ghostty")
+    try {
+      await sessionMenu("S9", drawerRow(id(9)))
+      await snap("sessions", "terminal-menu")
+      press(await element("Open session", '[role=menu][data-open] [data-action="open-session"]'))
+      await element("the refusal", '[data-status-pill="failed"]')
+      await snap("sessions", "terminal-refused")
+    } finally {
+      await backend.terminalSet("terminal")
+    }
+    await waitFor("the status pill to go", () => one("[data-status-pill]") === null, 5000)
+    await closePopups()
+
+    log(`${scheme}: a Codex session of ~/.codex`)
+    const lib = String(await repositoryId(sample.repos.lib))
+    await go(router, "/repos/$repoId", { repoId: lib })
+    // app has a main too: wait for lib's own list (no feat/login) first.
+    await waitFor("lib's task list", () => one(taskRow("feat/login")) === null, 5000)
+    press(await element("lib's main count", `${taskRow("main")} [data-session-count]`))
+    const cxName = await element("CX's name", `${drawerRow(sample.cx)} [data-session-title]`)
+    hover(cxName)
+    await element("what a click does", "[data-resume-hint] [data-hint-shown]")
+    await snap("sessions", "open-tooltip-codex")
+    leave(cxName)
+    await sleep(400)
+    await sessionMenu("CX", drawerRow(sample.cx))
+    await snap("sessions", "open-menu-codex")
     await closePopups()
 
     log(`${scheme}: a task's page`)
@@ -769,7 +828,26 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     )
     group.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
     group.scrollIntoView({ block: "center" })
+    await element("the terminal", '[data-terminal-setting="terminal"]')
     await snap("settings", "sessions")
+    // The terminal's row is the card's last: in view for its pictures.
+    const terminalRow = await element("the terminal's row", "[data-terminal-setting]")
+    terminalRow.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
+    terminalRow.scrollIntoView({ block: "center" })
+    await sleep(200)
+    press(await element("the terminal select", "[data-terminal-select]"))
+    await element("the terminals", "[role=option][data-terminal-option]")
+    await sleep(200)
+    await snap("settings", "sessions-terminal-select")
+    await closePopups()
+    // Chosen before it was removed (Ghostty is not in the self-test's fixed list).
+    await backend.terminalSet("ghostty")
+    await queryClient.invalidateQueries({ queryKey: queryKeys.terminals })
+    await element("Ghostty missing", "[data-terminal-missing]")
+    await snap("settings", "sessions-terminal-missing")
+    await backend.terminalSet("terminal")
+    await queryClient.invalidateQueries({ queryKey: queryKeys.terminals })
+    await element("Terminal again", '[data-terminal-setting="terminal"]')
     press(await element("the scan's fold", "[data-scan-fold] [data-fold-toggle]"))
     await element("what the scan read", "[data-scan-source]")
     await sleep(400)

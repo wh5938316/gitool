@@ -7,27 +7,30 @@ import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { replaceOpener } from "@/features/sessions/open-folder"
-import { replaceDesktopOpener } from "@/features/sessions/open-in-desktop"
+import { replaceSessionOpener } from "@/features/sessions/open-session"
 import { isSessionQuery } from "@/features/sessions/scan-status"
 import { backend } from "@/lib/backend"
 import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
+import type { SessionOpened } from "@/lib/bindings/SessionOpened"
 import type { SessionRoot } from "@/lib/bindings/SessionRoot"
 
 /**
  * The `sessions-ui` self-test: the session pages on screen, against synthetic agent folders
  * (bench/make-sessions-sample.mjs --bulk-sessions), with bench/sessions-ui-selftest.mjs
  * changing the sample from outside when asked (`sessions-ui-cue`). The task list's counts and
- * leftovers, a task's sessions in the drawer, each row's menu (open in Claude Desktop, copy
- * the resume command, open the folder, copy the id, move by hand and put back), the
- * repository's sessions by task and by checkout, the counts following a scan, a renamed branch
- * and a removed worktree without a reload, Settings' folders and Scan now, and a repository
- * with thousands of sessions: how long its list takes and how much of it is in the page. Never
- * writes the real clipboard, never opens a folder or Claude Desktop; never scans unless the
- * sample's folders are the ones in use.
+ * leftovers, a task's sessions in the drawer, each row's menu (open the session, copy the
+ * resume command, open the folder, copy the id, move by hand and put back), the repository's
+ * sessions by task and by checkout, the counts following a scan, a renamed branch and a removed
+ * worktree without a reload, Settings' folders and Scan now, and a repository with thousands of
+ * sessions: how long its list takes and how much of it is in the page. Never writes the real
+ * clipboard, never opens a folder or an app; never scans unless the sample's folders are the
+ * ones in use.
  *
  * The app runs with a synthetic home folder whose `.claude` holds no transcript, so every
- * transcript in the sample is in "another configuration folder" and only D2 (a Desktop record
- * whose transcript was never found, taken to be in `~/.claude`) opens in Claude Desktop.
+ * transcript in the sample is in "another configuration folder", and so is every rollout of the
+ * sample's Codex home. "Open session" is offered for D2 (a Desktop record whose transcript was
+ * never found, taken to be in `~/.claude`: Claude Desktop) and for CX, a Codex thread the runner
+ * writes into the synthetic home's `.codex` (the Codex app), in lib.
  */
 export type SessionsUiArgs = {
   /** The sample's root (canonical), under the system's temporary folder. */
@@ -71,6 +74,8 @@ const SCAN_MS = 120_000
 const IDLE_MS = 5000
 
 let step = "starting"
+/** S9's key, once `terminalChecks` has found it: Settings' checks open it in a terminal. */
+let terminalSession: number | undefined
 function log(next: string) {
   step = next
   void backend.selftestLog(`sessions-ui +${(performance.now() / 1000).toFixed(1)}s: ${next}`)
@@ -252,9 +257,12 @@ const sessionsDrawer = () => one('[data-drawer="sessions"]') ?? document.body
 /** A session row's key, what the backend's session commands take. */
 const keyOf = (row: HTMLElement | null) => Number(row?.dataset["sessionKey"] ?? Number.NaN)
 
-/** Whether the backend refuses to open `session` in Claude Desktop. */
-const desktopRefuses = (session: number) =>
-  backend.sessionOpenInDesktop(session).then(
+/** How many tooltips are open. */
+const tips = () => all("[data-slot=tooltip-content]").length
+
+/** Whether the backend refuses "Open session" for `session`. */
+const openRefused = (session: number) =>
+  backend.sessionOpen(session).then(
     () => false,
     () => true
   )
@@ -337,7 +345,42 @@ async function appChecks(
   press(count)
   await element("the sessions drawer", '[data-drawer="sessions"] [data-session-list]')
   await frames()
+  await sleep(300)
   const drawer = () => one('[data-drawer="sessions"]') ?? document.body
+  // A tooltip came up on the first row's name by itself as the drawer opened: the drawer put the
+  // focus there. The window of a self-test is never the key window, so a focus may not happen
+  // here as it does for a person; the document's focused element is read all the same.
+  const focused = document.activeElement
+  report["drawerFocusOnOpen"] =
+    focused === null
+      ? null
+      : {
+          tag: focused.tagName,
+          isDrawer: focused.matches('[data-drawer="sessions"]'),
+          isSessionName: focused.hasAttribute("data-session-title"),
+          hasFocus: document.hasFocus(),
+        }
+  checks["drawer: nothing pops up as it opens"] =
+    all("[data-slot=tooltip-content], [data-slot=hover-card-content]").length === 0
+  await focusTipChecks(drawer, checks, report)
+  // Opened again, its list is there at once: the focus goes to the drawer, not its first row.
+  await closePopups()
+  press(count)
+  await element("the sessions drawer again", '[data-drawer="sessions"] [data-session-row]')
+  await frames()
+  await sleep(300)
+  const refocused = document.activeElement
+  report["drawerFocusOnReopen"] =
+    refocused === null
+      ? null
+      : {
+          tag: refocused.tagName,
+          isDrawer: refocused.matches('[data-drawer="sessions"]'),
+          isSessionName: refocused.hasAttribute("data-session-title"),
+        }
+  checks["drawer: opened again with its rows there, the focus is on the drawer, nothing pops up"] =
+    refocused?.matches('[data-drawer="sessions"]') === true &&
+    all("[data-slot=tooltip-content], [data-slot=hover-card-content]").length === 0
   checks["drawer: one row per session of the task"] = same(
     "drawer rows",
     sorted(rowsInView(byId, drawer()).map((row) => row.label)),
@@ -421,15 +464,19 @@ async function appChecks(
   press(s9.querySelector<HTMLElement>("[data-row-menu]") ?? s9)
   await element("S9's menu", "[role=menu][data-open]")
   const fromButton = menuActions()
+  const s9OpensWith = one('[role=menu][data-open] [data-action="open-session"]')?.dataset[
+    "opensWith"
+  ]
   await closeMenu()
   rightClick(await waitForRow(byId, "S9", drawer))
   await element("S9's right-click menu", "[role=menu][data-open]")
   const fromRightClick = menuActions()
   await closeMenu()
   report["menu"] = fromButton
-  checks["menu: copy resume command, open folder, copy id, move; the same on a right-click"] =
-    same("menu", fromButton, ["copy-resume", "open-folder", "copy-session-id", "session-move"]) &&
-    same("right-click menu", fromRightClick, fromButton)
+  checks[
+    "menu: open session, copy resume command, open folder, copy id, move; the same on a right-click"
+  ] =
+    same("menu", fromButton, OPENABLE_MENU) && same("right-click menu", fromRightClick, fromButton)
   const c1 = rowOf("C1")
   if (c1 === null) throw new Error("C1 is not in feat/login's drawer")
   press(c1.querySelector<HTMLElement>("[data-row-menu]") ?? c1)
@@ -437,15 +484,15 @@ async function appChecks(
   const codexMenu = menuActions()
   await closeMenu()
   report["codexMenu"] = codexMenu
-  // S9's transcript is in a second configuration folder (CLAUDE_CONFIG_DIR): the link would go
-  // to whichever app registered claude://, which does not have it.
+  // S9's transcript is in a second configuration folder (CLAUDE_CONFIG_DIR): a terminal runs
+  // its resume command, which names that folder. C1's rollout is in another CODEX_HOME: its
+  // link would go to whichever app registered the scheme, which does not have it.
   checks[
-    "desktop: no Open session (Claude Desktop) for Codex, nor for another configuration folder"
+    "open: a terminal session of another configuration folder resumes in a terminal (S9); a Codex one has no Open session (C1)"
   ] =
-    !fromButton.includes("open-in-desktop") &&
+    same("where S9 opens", s9OpensWith, "terminal") &&
     same("C1's menu", codexMenu, ["copy-resume", "open-folder", "copy-session-id", "session-move"])
-  const codexKey = keyOf(c1)
-  const otherFolderKey = keyOf(rowOf("S9"))
+  const otherFolderKeys = [keyOf(c1)]
 
   const copied: Array<string> = []
   replaceClipboard(async (text) => {
@@ -471,14 +518,18 @@ async function appChecks(
     await pick(await waitForRow(byId, "S9", drawer), "copy-session-id")
     await waitFor("the copy", () => copied.length === 2)
     checks["menu: copy session id copies the id"] = same("id", copied[1], args.ids["S9"])
-    const title = (await waitForRow(byId, "S9", drawer)).querySelector<HTMLElement>(
+    const title = (await waitForRow(byId, "C1", drawer)).querySelector<HTMLElement>(
       "[data-session-title]"
     )
     title?.click()
     await waitFor("the title's copy", () => copied.length === 3)
     const feedback = await pollUntil(() => title?.dataset["copied"] === "copied", 3000)
-    checks["row: clicking the name copies the resume command, with feedback"] =
-      same("title copy", copied[2], args.details["S9"]?.resumeCommand) && feedback
+    checks[
+      "row: clicking the name of a session that cannot be opened copies its resume command (C1)"
+    ] =
+      same("title copy", copied[2], args.details["C1"]?.resumeCommand) &&
+      feedback &&
+      same("what a click on C1's name does", title?.dataset["click"], "copy")
     await sleep(300)
     await pick(await waitForRow(byId, "S9", drawer), "open-folder")
     await waitFor("the folder to be asked for", () => opened.length === 1)
@@ -497,7 +548,8 @@ async function appChecks(
     replaceOpener(undefined)
   }
   await closePopups()
-  await desktopChecks(byId, args, checks, report, { codexKey, otherFolderKey })
+  await openChecks(router, byId, args, checks, report, otherFolderKeys)
+  terminalSession = await terminalChecks(router, byId, args, checks, report)
 
   log("app: moving S9 to feat/old by hand")
   await within(
@@ -627,105 +679,349 @@ async function appChecks(
   checks["page: put back, it has no task again"] = true
 }
 
+/** What a session's menu should hold once "Open session" is offered for it, in order. */
+const OPENABLE_MENU = [
+  "open-session",
+  "copy-resume",
+  "open-folder",
+  "copy-session-id",
+  "session-move",
+]
+
 /**
- * D2 (Claude Code Desktop, `~/.claude`) in feat/inside's drawer: "Open session" (in Claude
- * Desktop) first in its menu, by that name, the link the backend makes for it, what the status pill says when it is handed
- * over and when `open` fails; and the backend refusing the sessions that have no link.
+ * Opens `label`'s menu (in the drawer open now) and its right-click twin; returns the actions,
+ * where the first one opens and what it is called.
  */
-async function desktopChecks(
+async function openableMenu(byId: Map<string, string>, label: string) {
+  const row = await waitForRow(byId, label, sessionsDrawer)
+  press(row.querySelector<HTMLElement>("[data-row-menu]") ?? row)
+  await element(`${label}'s menu`, "[role=menu][data-open]")
+  const actions = menuActions()
+  const item = one('[role=menu][data-open] [data-action="open-session"]')
+  const shown = { name: item?.textContent.trim(), opensWith: item?.dataset["opensWith"] }
+  await closeMenu()
+  rightClick(await waitForRow(byId, label, sessionsDrawer))
+  await element(`${label}'s right-click menu`, "[role=menu][data-open]")
+  const fromRightClick = menuActions()
+  await closeMenu()
+  return { actions, fromRightClick, ...shown }
+}
+
+/**
+ * What a session's name says a click does, as its tooltip shows it on hover: the line shown (the
+ * others are there unseen, so the tooltip keeps one size).
+ */
+async function nameHint(row: HTMLElement) {
+  const name = row.querySelector<HTMLElement>("[data-session-title]")
+  if (name === null) throw new Error("the row has no name")
+  hover(name)
+  const hint = await element("the name's tooltip", "[data-resume-hint] [data-hint-shown]")
+  const text = hint.textContent.trim()
+  leave(name)
+  await sleep(300)
+  return { name, text, click: name.dataset["click"] }
+}
+
+/**
+ * "Open session" for the two sessions of the defaults' folders: D2 (Claude Code Desktop,
+ * `~/.claude`) in app's feat/inside, to Claude Desktop; CX (Codex, `~/.codex`) in lib's main,
+ * to the Codex app. First in their menus, by that name; a click on the name does the same and
+ * copies nothing; the link the backend makes for each; what the status pill says when it is
+ * handed over and when `open` fails; and the backend refusing the sessions of other
+ * configuration folders.
+ */
+async function openChecks(
+  router: AnyRouter,
   byId: Map<string, string>,
   args: SessionsUiArgs,
   checks: Checks,
   report: Report,
-  refused: { codexKey: number; otherFolderKey: number }
+  otherFolderKeys: ReadonlyArray<number>
 ) {
   log("app: D2 opens in Claude Desktop, first in its menu")
   const d2Id = args.ids["D2"] ?? "?"
+  const cxId = args.ids["CX"] ?? "?"
   press(await element("feat/inside's count", `[data-task-row="feat/inside"] [data-session-count]`))
   await element("the sessions drawer", '[data-drawer="sessions"] [data-session-list]')
-  const d2 = await waitForRow(byId, "D2", sessionsDrawer)
-  press(d2.querySelector<HTMLElement>("[data-row-menu]") ?? d2)
-  await element("D2's menu", "[role=menu][data-open]")
-  const fromButton = menuActions()
-  const label = one('[role=menu][data-open] [data-action="open-in-desktop"]')?.textContent.trim()
-  await closeMenu()
-  rightClick(await waitForRow(byId, "D2", sessionsDrawer))
-  await element("D2's right-click menu", "[role=menu][data-open]")
-  const fromRightClick = menuActions()
-  await closeMenu()
-  report["desktopMenu"] = fromButton
+  const d2Menu = await openableMenu(byId, "D2")
+  const menus: Record<string, unknown> = { D2: d2Menu }
+  report["openMenus"] = menus
   checks[
-    "desktop: Open session comes first for a session of ~/.claude; the same on a right-click"
+    "open: Open session comes first for a Desktop session of ~/.claude; the same on a right-click"
   ] =
-    same("D2's menu", fromButton, [
-      "open-in-desktop",
-      "copy-resume",
-      "open-folder",
-      "copy-session-id",
-      "session-move",
-    ]) &&
-    same("D2's right-click menu", fromRightClick, fromButton) &&
-    same("its name", label, "Open session")
+    same("D2's menu", d2Menu.actions, OPENABLE_MENU) &&
+    same("D2's right-click menu", d2Menu.fromRightClick, OPENABLE_MENU) &&
+    same("its name", d2Menu.name, "Open session") &&
+    same("where it opens", d2Menu.opensWith, "claudeDesktop")
 
   const d2Key = keyOf(await waitForRow(byId, "D2", sessionsDrawer))
   const asked: Array<number> = []
   const links: Array<string> = []
-  replaceDesktopOpener(async (session) => {
+  const copied: Array<string> = []
+  const handOver = async (session: number) => {
     asked.push(session)
     // The backend makes the link and opens nothing in a self-test.
-    const link = await backend.sessionOpenInDesktop(session)
-    links.push(link)
-    return link
+    const opened = await backend.sessionOpen(session)
+    links.push(opened.unopened ?? "")
+    return opened
+  }
+  replaceSessionOpener(handOver)
+  replaceClipboard(async (text) => {
+    copied.push(text)
   })
   try {
-    await pick(await waitForRow(byId, "D2", sessionsDrawer), "open-in-desktop")
+    await pick(await waitForRow(byId, "D2", sessionsDrawer), "open-session")
     await waitFor("the link to be asked for", () => links.length === 1)
-    checks["desktop: it asks for the session by key and gets its claude:// link"] =
+    checks["open: it asks for the session by key and gets its claude:// link"] =
       same("asked", asked, [d2Key]) && same("link", links[0], `claude://resume?session=${d2Id}`)
     await waitFor("the status pill", () =>
       /Handed the session to Claude Desktop/.test(one('[data-status-pill="ok"]')?.textContent ?? "")
     )
-    checks["desktop: the status pill says it was handed over, and shows no id"] = !(
+    checks["open: the status pill says it was handed to Claude Desktop, and shows no id"] = !(
       one("[data-status-pill]")?.textContent ?? ""
     ).includes(d2Id)
+    await sleep(300)
+
+    log("app: a click on D2's name opens it too")
+    const d2Hint = await nameHint(await waitForRow(byId, "D2", sessionsDrawer))
+    d2Hint.name.click()
+    await waitFor("the link to be asked for by the name", () => links.length === 2)
+    report["nameHints"] = { D2: d2Hint.text }
+    checks[
+      "row: a click on the name of a Desktop session opens it in Claude Desktop, copying nothing"
+    ] =
+      same("D2's hint", d2Hint.text, "Click to open in Claude Desktop") &&
+      same("what a click on D2's name does", d2Hint.click, "open") &&
+      same("link", links[1], `claude://resume?session=${d2Id}`) &&
+      same("copied", copied, [])
     await sleep(300)
 
     log("app: a failed open says why")
     // The core's words for open's error -10814 (opener.rs), as the backend would reject.
     const reason = "no app opens claude:// links (not installed?)"
-    replaceDesktopOpener(() => Promise.reject(reason))
-    await pick(await waitForRow(byId, "D2", sessionsDrawer), "open-in-desktop")
+    replaceSessionOpener(() => Promise.reject(reason))
+    await pick(await waitForRow(byId, "D2", sessionsDrawer), "open-session")
     await waitFor("the failure in the status pill", () =>
       (one('[data-status-pill="failed"]')?.textContent ?? "").includes(reason)
     )
     // The pill cuts what does not fit with an ellipsis; this one has to be read whole.
     const text = one('[data-status-pill="failed"] .truncate')
-    report["desktopFailurePill"] = {
+    report["openFailurePill"] = {
       text: text?.textContent,
       width: text?.clientWidth,
       needs: text?.scrollWidth,
     }
-    checks["desktop: a failed open is said in the status pill, with why, not cut short"] =
-      text !== null && text.scrollWidth <= text.clientWidth
+    checks["open: a failed open is said in the status pill, with why, not cut short"] =
+      text !== null &&
+      text.scrollWidth <= text.clientWidth &&
+      text.textContent.startsWith("Could not open in Claude Desktop: ")
+    await sleep(300)
+    await closePopups()
+
+    log("app: CX opens in the Codex app, first in its menu")
+    replaceSessionOpener(handOver)
+    const lib = await repoIdOf(args.repos.lib)
+    await within(
+      "the navigation to lib's tasks",
+      router.navigate({ to: "/repos/$repoId", params: { repoId: String(lib) } }),
+      WAIT_MS
+    )
+    // app has a main too (three sessions): wait for lib's own list (S6 and CX) first.
+    await waitFor(
+      "lib's task list",
+      () => taskRow("feat/login") === null && countOf("main") === "2"
+    )
+    press(await element("lib's main count", `[data-task-row="main"] [data-session-count]`))
+    await element("the sessions drawer", '[data-drawer="sessions"] [data-session-list]')
+    const cxMenu = await openableMenu(byId, "CX")
+    menus["CX"] = cxMenu
+    checks[
+      "open: Open session comes first for a Codex session of ~/.codex; the same on a right-click"
+    ] =
+      same("CX's menu", cxMenu.actions, OPENABLE_MENU) &&
+      same("CX's right-click menu", cxMenu.fromRightClick, OPENABLE_MENU) &&
+      same("its name", cxMenu.name, "Open session") &&
+      same("where it opens", cxMenu.opensWith, "codexApp")
+    const cxKey = keyOf(await waitForRow(byId, "CX", sessionsDrawer))
+    await pick(await waitForRow(byId, "CX", sessionsDrawer), "open-session")
+    await waitFor("the Codex link to be asked for", () => links.length === 3)
+    checks["open: it asks for the Codex session by key and gets its codex:// link"] =
+      same("asked", asked, [d2Key, d2Key, cxKey]) &&
+      same("link", links[2], `codex://threads/${cxId}`)
+    await waitFor("the status pill", () =>
+      /Handed the session to the Codex app/.test(one('[data-status-pill="ok"]')?.textContent ?? "")
+    )
+    checks["open: the status pill says it was handed to the Codex app, and shows no id"] = !(
+      one("[data-status-pill]")?.textContent ?? ""
+    ).includes(cxId)
+    await sleep(300)
+
+    log("app: a click on CX's name opens it too")
+    const cxHint = await nameHint(await waitForRow(byId, "CX", sessionsDrawer))
+    cxHint.name.click()
+    await waitFor("the Codex link to be asked for by the name", () => links.length === 4)
+    report["nameHints"] = { D2: d2Hint.text, CX: cxHint.text }
+    checks[
+      "row: a click on the name of a Codex session opens it in the Codex app, copying nothing"
+    ] =
+      same("CX's hint", cxHint.text, "Click to open in the Codex app") &&
+      same("what a click on CX's name does", cxHint.click, "open") &&
+      same("link", links[3], `codex://threads/${cxId}`) &&
+      same("copied", copied, [])
   } finally {
-    replaceDesktopOpener(undefined)
+    replaceSessionOpener(undefined)
+    replaceClipboard(undefined)
   }
+  const refusals = await Promise.all([...otherFolderKeys, -1].map(openRefused))
   checks[
-    "backend: Desktop links are refused for Codex, another configuration folder, an unknown session"
+    "backend: Open session is refused for a Codex session of another configuration folder, an unknown session"
   ] =
-    Number.isFinite(refused.codexKey) &&
-    Number.isFinite(refused.otherFolderKey) &&
-    (await desktopRefuses(refused.codexKey)) &&
-    (await desktopRefuses(refused.otherFolderKey)) &&
-    (await desktopRefuses(-1))
+    otherFolderKeys.length === 1 &&
+    otherFolderKeys.every((session) => Number.isFinite(session)) &&
+    refusals.every(Boolean)
   await closePopups()
+}
+
+/** The status pill's failure, as shown, and whether it is shown whole (the pill cuts it). */
+function failurePill() {
+  const text = one('[data-status-pill="failed"] .truncate')
+  return {
+    text: text?.textContent ?? "",
+    whole: text !== null && text.scrollWidth <= text.clientWidth,
+    width: text?.clientWidth,
+    needs: text?.scrollWidth,
+  }
+}
+
+/**
+ * "Open session" for a session started in a terminal: S9 (Claude Code, in a second
+ * configuration folder) in app's feat/login resumes in the terminal chosen in Settings
+ * (Terminal by default). First in its menu, by that name; a click on its name does the same
+ * and copies nothing; the backend answers with the terminal and S9's own resume command (its
+ * `CLAUDE_CONFIG_DIR` included) and, in a self-test, writes and opens nothing. A chosen
+ * terminal that is not installed (Ghostty, in the self-test's fixed list) is refused, and no
+ * other is used. Returns S9's key.
+ */
+async function terminalChecks(
+  router: AnyRouter,
+  byId: Map<string, string>,
+  args: SessionsUiArgs,
+  checks: Checks,
+  report: Report
+): Promise<number> {
+  log("app: S9 resumes in a terminal, first in its menu")
+  const app = await repoIdOf(args.repos.app)
+  await within(
+    "the navigation to app's tasks",
+    router.navigate({ to: "/repos/$repoId", params: { repoId: String(app) } }),
+    WAIT_MS
+  )
+  await waitFor("app's task list", () => countOf("feat/login") === "3")
+  press(await element("feat/login's count", `[data-task-row="feat/login"] [data-session-count]`))
+  await element("the sessions drawer", '[data-drawer="sessions"] [data-session-list]')
+  const menu = await openableMenu(byId, "S9")
+  report["terminalMenu"] = menu
+  checks[
+    "open: Open session comes first for a terminal session, of another configuration folder too; the same on a right-click"
+  ] =
+    same("S9's menu", menu.actions, OPENABLE_MENU) &&
+    same("S9's right-click menu", menu.fromRightClick, OPENABLE_MENU) &&
+    same("its name", menu.name, "Open session") &&
+    same("where it opens", menu.opensWith, "terminal")
+  const s9Id = args.ids["S9"] ?? "?"
+  const s9Key = keyOf(await waitForRow(byId, "S9", sessionsDrawer))
+  const opened: Array<SessionOpened> = []
+  const copied: Array<string> = []
+  replaceSessionOpener(async (session) => {
+    // The backend decides the terminal and the command, and writes and opens nothing here.
+    const answer = await backend.sessionOpen(session)
+    opened.push(answer)
+    return answer
+  })
+  replaceClipboard(async (text) => {
+    copied.push(text)
+  })
+  try {
+    const hint = await nameHint(await waitForRow(byId, "S9", sessionsDrawer))
+    hint.name.click()
+    await waitFor("the terminal to be asked for", () => opened.length === 1)
+    report["terminalOpened"] = opened[0]
+    checks[
+      "row: a click on a terminal session's name resumes it in the chosen terminal, with its own command, copying nothing"
+    ] =
+      same("S9's hint", hint.text, "Click to resume in a terminal") &&
+      same("what a click on S9's name does", hint.click, "open") &&
+      same("where", opened[0]?.opensWith, "terminal") &&
+      same("terminal", opened[0]?.terminal, "terminal") &&
+      same("command", opened[0]?.unopened, args.details["S9"]?.resumeCommand) &&
+      same("copied", copied, [])
+    await waitFor("the status pill", () =>
+      (one('[data-status-pill="ok"]')?.textContent ?? "").includes("Handed the session to Terminal")
+    )
+    const said = one("[data-status-pill]")?.textContent ?? ""
+    checks["open: the status pill names the terminal, and shows no id or folder"] =
+      !said.includes(s9Id) && !said.includes(args.repos.app)
+    await sleep(300)
+
+    log("app: a chosen terminal that is not installed is refused")
+    await backend.terminalSet("ghostty")
+    await pick(await waitForRow(byId, "S9", sessionsDrawer), "open-session")
+    await waitFor("the refusal in the status pill", () =>
+      failurePill().text.includes("Ghostty is not installed")
+    )
+    const failure = failurePill()
+    report["terminalRefusal"] = failure
+    checks[
+      "open: a chosen terminal that is not installed is refused, whole in the status pill, and no other is used"
+    ] =
+      failure.whole &&
+      same(
+        "the refusal",
+        failure.text,
+        "Could not open in a terminal: Ghostty is not installed; pick another in Settings"
+      ) &&
+      same("handed over", opened.length, 1)
+  } finally {
+    replaceSessionOpener(undefined)
+    replaceClipboard(undefined)
+    await backend.terminalSet("terminal")
+  }
+  await sleep(300)
+  await closePopups()
+  return s9Key
+}
+
+/**
+ * A tooltip opens on keyboard focus and never on a focus that follows a click. WebKit gives a
+ * focus moved by a drawer or dialog no element it came from; such a focus is sent here by hand
+ * to the first row's name (the self-test window cannot be given a real one), once after the
+ * click that opened the drawer and once after a key.
+ */
+async function focusTipChecks(drawer: () => HTMLElement, checks: Checks, report: Report) {
+  log("app: a focus after a click opens no tooltip, a focus after a key does")
+  const name = drawer().querySelector<HTMLElement>("[data-session-title]")
+  if (name === null) throw new Error("the drawer has no session name")
+  name.dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
+  await sleep(300)
+  const afterClick = tips()
+  name.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
+  await sleep(200)
+  key("Tab", name)
+  name.dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
+  const afterKey = await pollUntil(() => one("[data-title-tip]") !== null, 2000)
+  name.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
+  leave(name)
+  report["focusTips"] = { afterClick, afterKey }
+  await waitFor("the name's tooltip to close", () => tips() === 0, 5000)
+  checks["tooltip: a focus that follows a click opens none, one that follows a key opens it"] =
+    afterClick === 0 && afterKey
 }
 
 /**
  * After D2's Desktop record was deleted (`remove-desktop-record`) and a scan: its menu still
  * has "Open session", greyed out, and the backend refuses it.
  */
-async function desktopRecordGoneChecks(byId: Map<string, string>, checks: Checks) {
+async function recordGoneChecks(byId: Map<string, string>, checks: Checks) {
   log("live: D2's record gone, Open session greyed out")
   press(await element("feat/inside's count", `[data-task-row="feat/inside"] [data-session-count]`))
   await waitFor("D2 to be marked record gone", () => {
@@ -734,14 +1030,16 @@ async function desktopRecordGoneChecks(byId: Map<string, string>, checks: Checks
   })
   const d2 = await waitForRow(byId, "D2", sessionsDrawer)
   press(d2.querySelector<HTMLElement>("[data-row-menu]") ?? d2)
-  const item = await element(
-    "Open session",
-    '[role=menu][data-open] [data-action="open-in-desktop"]'
-  )
-  checks["live: a session whose record is gone cannot be opened in Claude Desktop"] =
+  const item = await element("Open session", '[role=menu][data-open] [data-action="open-session"]')
+  checks["live: a session whose record is gone cannot be opened; a click on its name copies"] =
     item.hasAttribute("data-disabled") &&
-    menuActions()[0] === "open-in-desktop" &&
-    (await desktopRefuses(keyOf(d2)))
+    menuActions()[0] === "open-session" &&
+    same(
+      "what a click on D2's name does",
+      d2.querySelector<HTMLElement>("[data-session-title]")?.dataset["click"],
+      "copy"
+    ) &&
+    (await openRefused(keyOf(d2)))
   await closePopups()
 }
 
@@ -840,8 +1138,27 @@ async function liveChecks(router: AnyRouter, args: SessionsUiArgs, checks: Check
       () => false,
       () => true
     ))
+  // S8 was started in a terminal: with its folder gone it cannot be resumed there either.
+  const resumeItem = one('[role=menu][data-open] [data-action="open-session"]')
+  const refusal = await backend.sessionOpen(Number(s8Now.dataset["sessionKey"])).then(
+    () => "opened",
+    (error: unknown) => String(error)
+  )
+  report["folderGoneRefusal"] = refusal
+  checks[
+    "live: a terminal session whose folder is gone cannot be resumed (greyed out, refused); its name copies"
+  ] =
+    resumeItem !== null &&
+    resumeItem.hasAttribute("data-disabled") &&
+    same("where", resumeItem.dataset["opensWith"], "terminal") &&
+    same(
+      "what a click on S8's name does",
+      s8Now.querySelector<HTMLElement>("[data-session-title]")?.dataset["click"],
+      "copy"
+    ) &&
+    same("refusal", refusal, "the session's folder is gone")
   await closePopups()
-  await desktopRecordGoneChecks(byId, checks)
+  await recordGoneChecks(byId, checks)
 }
 
 async function settingsChecks(router: AnyRouter, args: SessionsUiArgs, checks: Checks) {
@@ -925,6 +1242,85 @@ async function settingsChecks(router: AnyRouter, args: SessionsUiArgs, checks: C
     defaults.roots.length > 0 &&
     defaults.roots.every((root) => root.path.startsWith(`${args.home}/`))
   checks["settings: the sample's folders are in use again"] = await sampleRootsInUse(args)
+}
+
+/**
+ * The terminals the open select lists: which, whether installed, whether it can be picked. A
+ * closed list may stay in the page: only the open one counts.
+ */
+const terminalOptions = () =>
+  all('[data-slot="select-content"][data-open] [role=option][data-terminal-option]').map(
+    (option) => [
+      option.dataset["terminalOption"],
+      option.dataset["installed"],
+      option.hasAttribute("data-disabled") ? "disabled" : "enabled",
+    ]
+  )
+
+/**
+ * Settings' terminal, against the self-test's fixed list (Terminal, Warp and iTerm2
+ * installed, Ghostty not): Ghostty chosen before it was removed says so; Warp picked in the
+ * select has S9 handed to Warp; Ghostty then cannot be picked; back to Terminal.
+ */
+async function terminalSettingsChecks(router: AnyRouter, checks: Checks, report: Report) {
+  log("settings: a terminal chosen before it was removed")
+  const session = terminalSession
+  if (session === undefined) throw new Error("no terminal session to open")
+  await backend.terminalSet("ghostty")
+  // Looked for again each time Settings shows it.
+  await within("the navigation to /", router.navigate({ to: "/" }), WAIT_MS)
+  await within("the navigation to /settings", router.navigate({ to: "/settings" }), WAIT_MS)
+  await element("the terminal's row", '[data-terminal-setting="ghostty"]')
+  const select = await element("the terminal select", "[data-terminal-select]")
+  checks["settings: a chosen terminal that is not installed says so"] =
+    same(
+      "what it says",
+      one("[data-terminal-missing]")?.textContent,
+      "Ghostty is not installed: sessions will not open."
+    ) && same("the select", select.getAttribute("aria-invalid"), "true")
+
+  log("settings: picking Warp")
+  press(select)
+  await waitFor("the terminals", () => terminalOptions().length > 0)
+  const listed = terminalOptions()
+  press(
+    await element("Warp", '[data-slot="select-content"][data-open] [data-terminal-option="warp"]')
+  )
+  await element("Warp chosen", '[data-terminal-setting="warp"]')
+  await waitFor("the list to close", () => terminalOptions().length === 0)
+  const opened = await backend.sessionOpen(session)
+  report["terminalSettings"] = { listed, opened }
+  checks["settings: every terminal is listed, with whether it is installed"] = same(
+    "terminals",
+    listed,
+    [
+      ["terminal", "true", "enabled"],
+      ["warp", "true", "enabled"],
+      ["iterm", "true", "enabled"],
+      // Chosen: still there to be seen.
+      ["ghostty", "false", "enabled"],
+    ]
+  )
+  checks["settings: picking Warp has a terminal session handed to Warp"] =
+    one("[data-terminal-missing]") === null &&
+    same("terminal", opened.terminal, "warp") &&
+    same("its name", opened.terminalName, "Warp")
+
+  log("settings: a terminal not installed cannot be picked; back to Terminal")
+  press(await element("the terminal select", "[data-terminal-select]"))
+  await waitFor("the terminals", () => terminalOptions().length > 0)
+  const again = terminalOptions()
+  press(
+    await element(
+      "Terminal",
+      '[data-slot="select-content"][data-open] [data-terminal-option="terminal"]'
+    )
+  )
+  await element("Terminal chosen", '[data-terminal-setting="terminal"]')
+  await waitFor("the list to close", () => terminalOptions().length === 0)
+  checks["settings: a terminal that is not installed cannot be picked; Terminal again"] =
+    same("Ghostty", again[3], ["ghostty", "false", "disabled"]) &&
+    same("chosen", (await backend.terminalInfo()).chosen, "terminal")
 }
 
 const rootRows = () => all("[data-session-root]")
@@ -1133,6 +1529,7 @@ async function run(
   await appChecks(router, queryClient, args, checks, report)
   await liveChecks(router, args, checks, report)
   await settingsChecks(router, args, checks)
+  await terminalSettingsChecks(router, checks, report)
   await bulkChecks(router, queryClient, args, checks, report)
 }
 

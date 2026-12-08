@@ -27,10 +27,13 @@ use crate::worktree;
 
 use super::db::{self, Kind, Origin, PlaceRow, SessionRow, Span};
 use super::parse::{GITBUTLER_WORKSPACE, usable_branch};
-use super::paths::{DesktopLink, Normalizer, Resumer, is_within, normalize, resume_command};
+use super::paths::{
+    Normalizer, Resumer, SessionLink, is_uuid, is_within, normalize, resume_command,
+};
 use super::roots::default_config_dir;
 use super::{
-    RepositorySessions, SessionBinding, SessionEntry, SessionGroup, SessionInfo, SessionSource,
+    OpenWith, RepositorySessions, SessionBinding, SessionEntry, SessionGroup, SessionInfo,
+    SessionSource,
 };
 
 /// A checkout, as the matcher needs it.
@@ -426,48 +429,106 @@ pub fn session_folder(store: &Store, key: i64) -> Result<String, FolderError> {
     Ok(directory)
 }
 
-/// Why a session cannot be opened in Claude Desktop.
+/// Why "Open session" is refused for a session.
 #[derive(Debug, thiserror::Error)]
-pub enum LinkError {
+pub enum OpeningError {
     #[error("no indexed session has key {0}")]
     UnknownSession(i64),
-    #[error("only Claude Code sessions open in Claude Desktop, not Codex's")]
-    NotClaude,
-    #[error("the session is kept in another configuration folder than ~/.claude")]
+    #[error("the session is kept in another configuration folder than the default one")]
     OtherConfigFolder,
     #[error("the session id is not a UUID")]
     NotAUuid,
     #[error("the agent has deleted its record of the session")]
     RecordGone,
+    /// No folder is known for it: nowhere to resume it.
+    #[error("no folder is known for the session")]
+    NoFolder,
+    /// Its folder is gone. Without the folder: the page puts the words in the status pill.
+    #[error("the session's folder is gone")]
+    FolderGone,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
-impl From<rusqlite::Error> for LinkError {
+impl From<rusqlite::Error> for OpeningError {
     fn from(error: rusqlite::Error) -> Self {
         Self::Store(StoreError::Sqlite(error))
     }
 }
 
-/// The link that has Claude Desktop open the session with `key`; the page names the session,
-/// never a link or an id. Refused for a Codex session; for one kept in another configuration
-/// folder than `~/.claude` (its resume command names `CLAUDE_CONFIG_DIR`): the link goes to
-/// whichever app registered `claude://`, which would not know it; for an id that is not a UUID;
-/// and when the agent has deleted the session's record (`SessionInfo.record_missing`). A Desktop
-/// session whose transcript was never found is taken to be in `~/.claude`, as for its resume
-/// command. `home` is where `~/.claude` is looked for, as for [`for_repository`].
+/// What "Open session" does for a session, decided by where it was started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opening {
+    /// Hand its link to the app that registered the link's scheme: Claude Desktop for a session
+    /// started there, the Codex app for a Codex session.
+    App(SessionLink),
+    /// Have the terminal chosen in Settings run its resume command (`terminal::plan`): a
+    /// Claude Code session started in a terminal. The command is the one the row shows,
+    /// `CLAUDE_CONFIG_DIR` included for another configuration folder.
+    Terminal { command: String },
+}
+
+impl Opening {
+    /// Where it opens, as `SessionInfo.opens_with` says.
+    #[must_use]
+    pub fn opens_with(&self) -> OpenWith {
+        match self {
+            Self::App(link) => link.app(),
+            Self::Terminal { .. } => OpenWith::Terminal,
+        }
+    }
+}
+
+/// What "Open session" does for the session with `key`; the page names the session, never a
+/// link, an id or a command. A session started in Claude Code Desktop opens there, a Codex
+/// session in the Codex app, each through its link (see [`SessionLink`]); a Claude Code
+/// session started in a terminal resumes in a terminal, through its resume command.
+///
+/// Refused when the id is not a UUID, and when the agent has deleted the session's record
+/// (`SessionInfo.record_missing`). A link is refused for a session kept in another
+/// configuration folder than the agent's default (`~/.claude`, `~/.codex`; its resume command
+/// names `CLAUDE_CONFIG_DIR` or `CODEX_HOME`): it goes to whichever app registered the scheme,
+/// which would not know it. A terminal is not refused for that (the command names the folder),
+/// but is when no folder is known for the session or its folder is gone. A Desktop session
+/// whose transcript was never found is taken to be in `~/.claude`, as for its resume command.
+/// `home` is where the default folders are looked for, as for [`for_repository`].
 ///
 /// # Errors
 /// Fails as above, when the key is unknown, or when the index cannot be read.
-pub fn desktop_link(store: &Store, key: i64, home: &Path) -> Result<DesktopLink, LinkError> {
-    let mut rows = db::session_rows(store.connection(), &[key])?;
-    let row = rows.remove(&key).ok_or(LinkError::UnknownSession(key))?;
+pub fn opening(store: &Store, key: i64, home: &Path) -> Result<Opening, OpeningError> {
+    let connection = store.connection();
+    let mut rows = db::session_rows(connection, &[key])?;
+    let row = rows.remove(&key).ok_or(OpeningError::UnknownSession(key))?;
     let target = resume_target(&row, home, &mut Normalizer::default());
-    let link = link_for(&row, &target)?;
+    let opens_with = opens_with(&row, &target)?;
     if !row.record_present {
-        return Err(LinkError::RecordGone);
+        return Err(OpeningError::RecordGone);
     }
-    Ok(link)
+    let link = match opens_with {
+        OpenWith::ClaudeDesktop => SessionLink::claude_desktop(&row.session_id),
+        OpenWith::CodexApp => SessionLink::codex_app(&row.session_id),
+        OpenWith::Terminal => {
+            let first = match (&row.resume_cwd, &row.desktop_cwd) {
+                (None, None) => db::first_cwd(connection, key)?,
+                _ => None,
+            };
+            let directory = directory_of(row.resume_cwd, row.desktop_cwd, first);
+            if directory.is_empty() {
+                return Err(OpeningError::NoFolder);
+            }
+            if !Path::new(&directory).is_dir() {
+                return Err(OpeningError::FolderGone);
+            }
+            let command = resume_command(
+                target.resumer,
+                &row.session_id,
+                &directory,
+                target.config_root.as_deref(),
+            );
+            return Ok(Opening::Terminal { command });
+        }
+    };
+    link.map(Opening::App).ok_or(OpeningError::NotAUuid)
 }
 
 /// How a stored session is resumed: which agent it is and which program resumes it, and the
@@ -511,15 +572,19 @@ fn resume_target(row: &SessionRow, home: &Path, normalizer: &mut Normalizer) -> 
     }
 }
 
-/// The session's Desktop link, whether or not its record is still there.
-fn link_for(row: &SessionRow, target: &ResumeTarget) -> Result<DesktopLink, LinkError> {
-    if target.resumer != Resumer::Claude {
-        return Err(LinkError::NotClaude);
+/// Where "Open session" opens the session, from its row alone: whether its record is still
+/// there, its folder, and the terminal chosen are for [`opening`] to check, so that the page
+/// can grey the item out instead of leaving it out.
+fn opens_with(row: &SessionRow, target: &ResumeTarget) -> Result<OpenWith, OpeningError> {
+    if !is_uuid(&row.session_id) {
+        return Err(OpeningError::NotAUuid);
     }
-    if target.config_root.is_some() {
-        return Err(LinkError::OtherConfigFolder);
+    match target.source {
+        SessionSource::ClaudeCode => Ok(OpenWith::Terminal),
+        _ if target.config_root.is_some() => Err(OpeningError::OtherConfigFolder),
+        SessionSource::ClaudeDesktop => Ok(OpenWith::ClaudeDesktop),
+        SessionSource::Codex => Ok(OpenWith::CodexApp),
     }
-    DesktopLink::for_session(&row.session_id).ok_or(LinkError::NotAUuid)
 }
 
 /// What describing many sessions shares: answers about directories, asked once each.
@@ -538,7 +603,7 @@ fn info(
     context: &mut InfoContext<'_>,
 ) -> SessionInfo {
     let target = resume_target(&row, context.home, &mut context.normalizer);
-    let opens_in_desktop = link_for(&row, &target).is_ok();
+    let opens_with = opens_with(&row, &target).ok();
     let ResumeTarget {
         source,
         resumer,
@@ -548,7 +613,7 @@ fn info(
     SessionInfo {
         key,
         source,
-        opens_in_desktop,
+        opens_with,
         resume_command: resume_command(
             resumer,
             &row.session_id,

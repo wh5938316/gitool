@@ -1,9 +1,7 @@
-import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
-import { useState } from "react"
 import type * as React from "react"
 
-import { ChevronRightIcon } from "@/components/icons"
 import { ROW } from "@/components/page"
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { cn } from "@/lib/utils"
 
 /** What in a row is a control of its own, and the fold's content: a click there is theirs. */
@@ -66,28 +64,15 @@ export function Fold({
   defaultOpen: boolean
   children: React.ReactNode
 } & Record<`data-${string}`, string>) {
-  const [open, setOpen] = useState(defaultOpen)
   return (
-    <CollapsiblePrimitive.Root
-      open={open}
-      onOpenChange={setOpen}
+    <Collapsible
+      defaultOpen={defaultOpen}
       render={<div className="flex min-w-0 flex-col" {...props} />}
     >
-      <CollapsiblePrimitive.Trigger
-        data-fold-toggle
-        className="mp-press -ml-1.5 flex h-6 w-fit items-center gap-1 rounded-md px-1.5 text-cap text-ctl outline-none hover:bg-pill hover:text-fg"
-      >
-        <ChevronRightIcon
-          className={cn(
-            "size-3 transition-transform duration-200 ease-mp-out",
-            open && "rotate-90"
-          )}
-        />
-        {label}
-      </CollapsiblePrimitive.Trigger>
-      <CollapsiblePrimitive.Panel keepMounted className="mp-collapse" data-fold-panel>
+      <CollapsibleTrigger data-fold-toggle label={label} />
+      <CollapsiblePanel>
         <div className="pt-1.5 pb-0.5">{children}</div>
-      </CollapsiblePrimitive.Panel>
-    </CollapsiblePrimitive.Root>
+      </CollapsiblePanel>
+    </Collapsible>
   )
 }

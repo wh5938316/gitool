@@ -1,5 +1,6 @@
 //! Opening a folder in Finder for the person who asked (a session's folder, say), a pull
-//! request in the browser, or a session in Claude Desktop.
+//! request in the browser, a session in its agent's desktop app, or a session's resume script
+//! in a terminal (`terminal.rs`).
 //!
 //! Through macOS's `open`, run by its absolute path: nothing on PATH is involved, and the
 //! folder is one argument that no shell parses. Only absolute paths are taken, so a folder
@@ -8,7 +9,7 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::sessions::DesktopLink;
+use crate::sessions::SessionLink;
 
 const OPEN: &str = "/usr/bin/open";
 
@@ -23,11 +24,12 @@ pub enum OpenError {
     Run(#[from] std::io::Error),
     #[error("{OPEN} failed ({status}): {stderr}")]
     Failed { status: String, stderr: String },
-    /// LaunchServices found no app for `claude://` (its error -10814). Short: the page puts it
-    /// after "Could not open in Claude Desktop: " in the status pill, which cuts long text.
-    #[error("no app opens claude:// links (not installed?)")]
-    NoClaudeDesktop,
-    /// Offline mode (tests and self-tests) opens no app: see [`open_desktop_link`].
+    /// LaunchServices found no app for the link's scheme (its error -10814). Short: the page
+    /// puts it after "Could not open in Claude Desktop: " (or "in the Codex app") in the status
+    /// pill, which cuts long text.
+    #[error("no app opens {scheme} links (not installed?)")]
+    NoApp { scheme: &'static str },
+    /// Offline mode (tests and self-tests) opens no app: see [`open_session_link`].
     #[error("nothing is opened in a test")]
     Offline,
 }
@@ -160,10 +162,10 @@ pub fn open_url(url: &str) -> Result<(), OpenError> {
     }
 }
 
-/// The `open` that hands a session's Claude Desktop link to the app registered for
-/// `claude://`. Only a [`DesktopLink`] is taken (made from a UUID, never any other address),
-/// given to `-u` as one argument, as for [`url_command`].
-fn desktop_link_command(link: &DesktopLink) -> Command {
+/// The `open` that hands a session's link to the app registered for its scheme (`claude://`,
+/// `codex://`). Only a [`SessionLink`] is taken (made in the core from a UUID, never any other
+/// address), given to `-u` as one argument, as for [`url_command`].
+fn session_link_command(link: &SessionLink) -> Command {
     let mut command = Command::new(OPEN);
     command
         .arg("-u")
@@ -174,41 +176,45 @@ fn desktop_link_command(link: &DesktopLink) -> Command {
     command
 }
 
-/// What a failed `open` of `link` means, in words fit for the window. -10814 is LaunchServices'
-/// "no application found" (`kLSApplicationNotFoundErr`): Claude Code's documentation gives
-/// `LSOpenURLsWithRole() failed for the URL claude://resume?session=<id> with error -10814`
-/// as what `open` prints when Desktop is not there. Any other failure keeps `open`'s words,
-/// with the link and the session id taken out.
-fn desktop_failure(status: String, stderr: &str, link: &DesktopLink) -> OpenError {
-    if stderr.contains("-10814") {
-        return OpenError::NoClaudeDesktop;
+/// What a failed `open` of `link` means, in words fit for the window. The link and the session
+/// id are taken out of `open`'s words first (then nothing in the id can be read as an error
+/// code). -10814 is LaunchServices' "no application found" (`kLSApplicationNotFoundErr`):
+/// Claude Code's documentation gives `LSOpenURLsWithRole() failed for the URL
+/// claude://resume?session=<id> with error -10814` as what `open` prints when Desktop is not
+/// there; the same holds for any scheme. Any other failure keeps `open`'s words.
+fn link_failure(status: String, stderr: &str, link: &SessionLink) -> OpenError {
+    let words = stderr
+        .trim()
+        .replace(link.as_str(), &format!("the {} link", link.scheme()))
+        .replace(link.session_id(), "…");
+    if words.contains("-10814") {
+        return OpenError::NoApp {
+            scheme: link.scheme(),
+        };
     }
     OpenError::Failed {
         status,
-        stderr: stderr
-            .trim()
-            .replace(link.as_str(), "the claude:// link")
-            .replace(link.session_id(), "…"),
+        stderr: words,
     }
 }
 
-/// Has Claude Desktop open a session, through its link (see [`DesktopLink`] for what is known
-/// of it). Returns once `open` has handed the link over, not when Desktop shows the session.
-/// In offline mode (`cargo test`, self-tests) it refuses before running anything: an app
-/// coming up in front of whoever is at the machine is never part of a test.
+/// Has the session's app open it, through its link (see [`SessionLink`] for what is known of
+/// each). Returns once `open` has handed the link over, not when the app shows the session. In
+/// offline mode (`cargo test`, self-tests) it refuses before running anything: an app coming
+/// up in front of whoever is at the machine is never part of a test.
 ///
 /// # Errors
-/// Fails in offline mode, when `open` cannot be run, when no app opens `claude://` links, or
+/// Fails in offline mode, when `open` cannot be run, when no app opens the link's scheme, or
 /// when `open` reports another failure.
-pub fn open_desktop_link(link: &DesktopLink) -> Result<(), OpenError> {
+pub fn open_session_link(link: &SessionLink) -> Result<(), OpenError> {
     if crate::guard::active() {
         return Err(OpenError::Offline);
     }
-    let output = desktop_link_command(link).output()?;
+    let output = session_link_command(link).output()?;
     if output.status.success() {
         Ok(())
     } else {
-        Err(desktop_failure(
+        Err(link_failure(
             output.status.to_string(),
             &String::from_utf8_lossy(&output.stderr),
             link,
@@ -216,9 +222,75 @@ pub fn open_desktop_link(link: &DesktopLink) -> Result<(), OpenError> {
     }
 }
 
+/// The `open` that gives `script` to the terminal app at `app`: `open -a <app> <script>`, each
+/// an absolute path (so neither can be read as an option) and one argument.
+fn terminal_command(app: &Path, script: &Path) -> Command {
+    let mut command = Command::new(OPEN);
+    command
+        .arg("-a")
+        .arg(app)
+        .arg(script)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    command
+}
+
+/// Gives the script `terminal::launch` wrote to the terminal app at `app`, which runs it.
+/// Returns once `open` has handed it over. `open`'s words on a failure name the script by its
+/// path, which holds nothing of the session (its name is random). Refuses in offline mode, as
+/// [`open_session_link`] does.
+///
+/// # Errors
+/// Fails in offline mode, when either path is not absolute, when `open` cannot be run, or
+/// when it reports a failure.
+pub(crate) fn open_in_terminal(app: &Path, script: &Path) -> Result<(), OpenError> {
+    if crate::guard::active() {
+        return Err(OpenError::Offline);
+    }
+    if !app.is_absolute() || !script.is_absolute() {
+        return Err(OpenError::NotAFolder(app.display().to_string()));
+    }
+    let output = terminal_command(app, script).output()?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(OpenError::Failed {
+            status: output.status.to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Never runs `open`: a test must not bring a terminal up.
+    #[test]
+    fn a_script_goes_to_the_terminal_by_absolute_paths_one_argument_each() {
+        let command = terminal_command(
+            Path::new("/Applications/Warp.app"),
+            Path::new("/tmp/gitool-resume/resume-0123456789abcdef.command"),
+        );
+        assert_eq!(command.get_program(), OPEN);
+        let arguments: Vec<_> = command.get_args().collect();
+        assert_eq!(
+            arguments,
+            vec![
+                "-a",
+                "/Applications/Warp.app",
+                "/tmp/gitool-resume/resume-0123456789abcdef.command"
+            ]
+        );
+        assert!(matches!(
+            open_in_terminal(
+                Path::new("/Applications/Warp.app"),
+                Path::new("/tmp/gitool-resume/resume-0123456789abcdef.command")
+            ),
+            Err(OpenError::Offline)
+        ));
+    }
 
     // Never runs `open`: a test must not put a Finder window in front of anyone.
     #[test]
@@ -297,54 +369,84 @@ mod tests {
         }
     }
 
-    // Never runs `open` either: a test must not bring Claude Desktop up. Synthetic ids only.
+    // Never runs `open` either: a test must not bring Claude Desktop or the Codex app up.
+    // Synthetic ids only.
     #[test]
-    fn a_desktop_link_is_one_argument_to_open_by_its_absolute_path() {
-        let link = DesktopLink::for_session("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d").unwrap();
-        let command = desktop_link_command(&link);
-        assert_eq!(command.get_program(), OPEN);
-        let arguments: Vec<_> = command.get_args().collect();
-        assert_eq!(
-            arguments,
-            vec![
-                "-u",
-                "claude://resume?session=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-            ]
-        );
-    }
-
-    #[test]
-    fn opening_a_desktop_link_is_refused_in_a_test() {
-        let link = DesktopLink::for_session("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d").unwrap();
-        assert!(matches!(open_desktop_link(&link), Err(OpenError::Offline)));
-    }
-
-    #[test]
-    fn a_failed_open_of_a_desktop_link_says_why_without_the_id() {
+    fn a_session_link_is_one_argument_to_open_by_its_absolute_path() {
         let id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
-        let link = DesktopLink::for_session(id).unwrap();
-        // The documentation's example of `open` with no app for claude://, id made up.
-        let missing = format!(
-            "LSOpenURLsWithRole() failed for the URL claude://resume?session={id} with error -10814.\n"
-        );
-        let error = desktop_failure("exit status: 1".into(), &missing, &link);
-        assert!(matches!(error, OpenError::NoClaudeDesktop));
-        assert!(!error.to_string().contains(id));
-        assert!(error.to_string().contains("claude://"));
+        for (link, expected) in [
+            (
+                SessionLink::claude_desktop(id).unwrap(),
+                "claude://resume?session=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            ),
+            (
+                SessionLink::codex_app(id).unwrap(),
+                "codex://threads/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            ),
+        ] {
+            let command = session_link_command(&link);
+            assert_eq!(command.get_program(), OPEN);
+            let arguments: Vec<_> = command.get_args().collect();
+            assert_eq!(arguments, vec!["-u", expected]);
+        }
+    }
 
-        let other = format!(
-            "LSOpenURLsWithRole() failed for the URL claude://resume?session={id} with error -600.\nsession {id}\n"
-        );
-        let error = desktop_failure("exit status: 1".into(), &other, &link);
-        let OpenError::Failed { status, stderr } = &error else {
-            panic!("{error:?}");
-        };
-        assert_eq!(status, "exit status: 1");
-        assert_eq!(
-            stderr,
-            "LSOpenURLsWithRole() failed for the URL the claude:// link with error -600.\nsession …"
-        );
-        assert!(!error.to_string().contains(id));
+    #[test]
+    fn opening_a_session_link_is_refused_in_a_test() {
+        let id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+        for link in [
+            SessionLink::claude_desktop(id).unwrap(),
+            SessionLink::codex_app(id).unwrap(),
+        ] {
+            assert!(matches!(open_session_link(&link), Err(OpenError::Offline)));
+        }
+    }
+
+    #[test]
+    fn a_failed_open_of_a_session_link_says_why_without_the_id() {
+        // The last group starts with 10814: only open's own error code may count.
+        for id in [
+            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            "0a1b2c3d-4e5f-4a6b-8c7d-108149e0f1a2",
+        ] {
+            for link in [
+                SessionLink::claude_desktop(id).unwrap(),
+                SessionLink::codex_app(id).unwrap(),
+            ] {
+                let scheme = link.scheme();
+                // The documentation's example of `open` with no app for the scheme, id made up.
+                let missing = format!(
+                    "LSOpenURLsWithRole() failed for the URL {} with error -10814.\n",
+                    link.as_str()
+                );
+                let error = link_failure("exit status: 1".into(), &missing, &link);
+                assert!(
+                    matches!(error, OpenError::NoApp { scheme: s } if s == scheme),
+                    "{error:?}"
+                );
+                assert_eq!(
+                    error.to_string(),
+                    format!("no app opens {scheme} links (not installed?)")
+                );
+
+                let other = format!(
+                    "LSOpenURLsWithRole() failed for the URL {} with error -600.\nsession {id}\n",
+                    link.as_str()
+                );
+                let error = link_failure("exit status: 1".into(), &other, &link);
+                let OpenError::Failed { status, stderr } = &error else {
+                    panic!("{id} {scheme}: {error:?}");
+                };
+                assert_eq!(status, "exit status: 1");
+                assert_eq!(
+                    stderr,
+                    &format!(
+                        "LSOpenURLsWithRole() failed for the URL the {scheme} link with error -600.\nsession …"
+                    )
+                );
+                assert!(!error.to_string().contains(id));
+            }
+        }
     }
 
     #[test]

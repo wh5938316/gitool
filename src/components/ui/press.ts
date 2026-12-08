@@ -22,8 +22,9 @@ import type * as React from "react"
  * triggers that is a drawer's dismissal bookkeeping (it acts only on a press whose default was
  * prevented, which these never do) and a row's right-click menu (it listens to `contextmenu`).
  *
- * The other half of keeping the popup still is `data-press-anchor` (index.css): the element the
- * popup is placed against never scales when pressed; what is inside it does.
+ * The other half of keeping the popup still is in index.css: the element the popup is placed
+ * against never scales when pressed; what is inside it does (`mp-press-inside` for a select,
+ * `data-press-anchor` and its face for a menu's button, whose pill must give itself).
  */
 
 /** The pointer of the last press on a trigger: a touch's mousedown is left to Base UI. */

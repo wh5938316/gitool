@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router"
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { BulletListIcon, ChatBotIcon } from "@/components/icons"
@@ -55,6 +55,7 @@ export function SessionsDrawer({
   const list = useSessionList(repository.id, shape, target !== undefined)
   const bind = useBindSession(repository.id)
   const [moving, setMoving] = useState<SessionInfo>()
+  const popup = useRef<HTMLDivElement>(null)
   const locations = useMemo(
     () => overview.locations.map((entry) => entry.location),
     [overview.locations]
@@ -94,6 +95,13 @@ export function SessionsDrawer({
     >
       {current !== undefined && (
         <SheetContent
+          ref={popup}
+          // The drawer itself takes the focus, not its first row: that row's name would hold a
+          // focus nobody asked for (Enter or Space would then act on that session), and its
+          // tooltip came up as if the keyboard had put it there. Base UI cannot tell a mouse
+          // from a key here (it learns that from a Dialog.Trigger, and this drawer is opened by
+          // the page), so it is the drawer either way; Tab goes on to the first row.
+          initialFocus={popup}
           data-drawer="sessions"
           data-drawer-target={current.kind === "task" ? current.branch : current.path}
         >

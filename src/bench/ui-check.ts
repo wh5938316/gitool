@@ -4,7 +4,7 @@ import type { AnyRouter } from "@tanstack/react-router"
 import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
 import { nextFrame, recordFrames } from "@/bench/measure"
 import { hover, key, leave, press } from "@/bench/pointer"
-import { checkPress } from "@/bench/press-check"
+import { checkPress, foldPress, pressRules } from "@/bench/press-check"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
 import { replaceClipboard } from "@/features/paths/clipboard"
@@ -100,6 +100,59 @@ function rowAt(scroller: HTMLElement) {
     viewTop: box.top,
     inContent: top - box.top + scroller.scrollTop,
     scrollHeight: scroller.scrollHeight,
+  }
+}
+
+/** A scrolling box's width inside its scroll bar, the bar's, its content's, and whether it scrolls. */
+const measureWidths = (box: HTMLElement, inner: HTMLElement) => ({
+  client: box.clientWidth,
+  bar: box.offsetWidth - box.clientWidth,
+  // Its layout width: a page settling in may still be moving (a transform).
+  content: inner.clientWidth,
+  scrolls: box.scrollHeight > box.clientHeight,
+})
+
+/**
+ * The page's view (and a control box) measured short and long: its width inside the scroll
+ * bar, its content's, the room the bar takes, whether it scrolls, and whether a short one can
+ * be scrolled at all. Each state is measured once it has been drawn, never in a scroll event.
+ */
+async function viewWidths() {
+  const scroller = view()
+  const content = scroller?.firstElementChild
+  if (scroller === null || !(content instanceof HTMLElement))
+    throw new Error("the page has no view")
+  const short = measureWidths(scroller, content)
+  if (short.scrolls) throw new Error("the second repository's list is long enough to scroll")
+  scroller.scrollTop = 40
+  await frames(2)
+  const scrollTopAfterTrying = scroller.scrollTop
+  const capsule = one("[data-scroll-ends]")?.dataset["on"]
+  const spacer = document.createElement("div")
+  spacer.style.cssText = `height:${scroller.clientHeight * 2}px;flex:none`
+  content.append(spacer)
+  await frames(2)
+  const long = measureWidths(scroller, content)
+  spacer.remove()
+  await frames(2)
+
+  const box = document.createElement("div")
+  box.style.cssText =
+    "position:fixed;left:0;top:0;width:300px;height:100px;opacity:0;pointer-events:none;overflow-y:auto;scrollbar-gutter:stable"
+  const inner = document.createElement("div")
+  inner.style.height = "50px"
+  box.append(inner)
+  document.body.append(box)
+  await frames(2)
+  const controlShort = measureWidths(box, inner)
+  inner.style.height = "300px"
+  await frames(2)
+  const controlLong = measureWidths(box, inner)
+  box.remove()
+  return {
+    short: { ...short, scrollTopAfterTrying, capsule },
+    long,
+    control: { short: controlShort, long: controlLong },
   }
 }
 
@@ -537,6 +590,32 @@ async function run(
     reduced === "reduce" && still.gliding === false && Math.abs(still.x - (still.target ?? -1)) <= 1
   checks["motionSettingCanBeUndone"] = document.documentElement.dataset["motion"] === undefined
 
+  // A page's view is as wide when it scrolls as when it does not: the room for the scroll bar
+  // is the same in both (Magpie: nothing moves). Measured on the second repository's short
+  // list, then with a spacer made for the test at the foot of its content; and, to show the
+  // measurement catches the fault, on a box made for the test with the room kept as it was
+  // (`scrollbar-gutter: stable` with `overflow-y: auto`).
+  log("a page's width, short and long")
+  await within(
+    "the navigation",
+    router.navigate({ to: "/repos/$repoId", params: { repoId: String(second) } }),
+    WAIT_MS
+  )
+  // One branch: its list is short. Waited for until the long list's rows are gone.
+  await waitFor("the second repository's list", () => rows().length > 0 && rows().length < 5)
+  await frames()
+  const widths = await viewWidths()
+  report["viewWidth"] = widths
+  checks["pageViewIsAsWideWhenItScrollsAsWhenItDoesNot"] =
+    !widths.short.scrolls &&
+    widths.long.scrolls &&
+    widths.short.client === widths.long.client &&
+    widths.short.content === widths.long.content
+  checks["shortPageViewDoesNotScrollAtAll"] =
+    widths.short.scrollTopAfterTrying === 0 && widths.short.capsule === "false"
+  checks["controlGutterAsBeforeChangesWidth"] =
+    widths.control.short.client !== widths.control.long.client
+
   // The sidebar's selection springs from row to row.
   log("the sidebar's spring")
   await within(
@@ -626,6 +705,10 @@ async function run(
   const toggle = pathRow.querySelector<HTMLElement>("[data-fold-toggle]")
   const words = pathRow.querySelector<HTMLElement>(".text-muted-foreground")
   if (toggle === null || words === null) throw new Error("PATH's row has no fold")
+  // A fold's toggle in place: pressed, its box holds still and its face gives (press-check).
+  const foldPressed = foldPress(toggle, pressRules())
+  report["pressSettingsFold"] = foldPressed
+  checks["pressSettingsFoldBoxHoldsStillWhileItsFaceGives"] = foldPressed.holds
   const expandedBefore = toggle.getAttribute("aria-expanded")
   press(words)
   await frames()

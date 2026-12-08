@@ -1,11 +1,13 @@
 import { lastPart } from "@/features/paths/short-path"
 import { locationLabel } from "@/features/tasks/model"
 import type { Location } from "@/lib/bindings/Location"
+import type { OpenWith } from "@/lib/bindings/OpenWith"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
 import type { SessionEntry } from "@/lib/bindings/SessionEntry"
 import type { SessionGroup } from "@/lib/bindings/SessionGroup"
 import type { SessionInfo } from "@/lib/bindings/SessionInfo"
+import type { SessionOpened } from "@/lib/bindings/SessionOpened"
 import type { SessionSource } from "@/lib/bindings/SessionSource"
 
 /**
@@ -21,6 +23,45 @@ export const SOURCES: Record<SessionSource, { name: string }> = {
 }
 
 export const SOURCE_ORDER: ReadonlyArray<SessionSource> = ["claudeCode", "claudeDesktop", "codex"]
+
+/**
+ * Where "Open session" opens a session, as the status pill names it. The Codex app may be
+ * called ChatGPT on the machine (its desktop app keeps `codex://`), so "the Codex app" is what
+ * cannot be wrong.
+ */
+const OPENS_IN: Record<OpenWith, string> = {
+  claudeDesktop: "Claude Desktop",
+  codexApp: "the Codex app",
+  terminal: "a terminal",
+}
+
+/**
+ * What a session's name says a click on it will do, when it opens the session. A terminal
+ * session's says no terminal's name: the one chosen in Settings may change while it shows.
+ */
+export const openHint = (target: OpenWith) =>
+  target === "terminal" ? "Click to resume in a terminal" : `Click to open in ${OPENS_IN[target]}`
+
+/**
+ * What the status pill says once "Open session" has handed the session over: to the app, or
+ * to the terminal by its name ("Warp").
+ */
+export const openedText = (opened: Pick<SessionOpened, "opensWith" | "terminalName">) =>
+  `Handed the session to ${opened.terminalName ?? OPENS_IN[opened.opensWith]}`
+
+/**
+ * Whether "Open session" can be done now: not when the agent deleted the session's record,
+ * nor, for a terminal, when its folder is gone (the menu item is greyed out, and a click on
+ * the name copies the resume command instead).
+ */
+export const canOpenNow = (info: SessionInfo) =>
+  info.opensWith !== null &&
+  !info.recordMissing &&
+  !(info.opensWith === "terminal" && !info.directoryExists)
+
+/** What the status pill says when "Open session" failed, with the backend's words. */
+export const notOpenedText = (target: OpenWith, reason: string) =>
+  `Could not open in ${OPENS_IN[target]}: ${reason}`
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE

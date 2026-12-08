@@ -1042,7 +1042,7 @@ fn the_default_configuration_directory_needs_no_variable() {
 }
 
 #[test]
-fn claude_sessions_of_the_default_configuration_folder_open_in_desktop() {
+fn open_session_goes_by_where_the_session_was_started() {
     let scratch = scratch();
     let home = scratch.path.join("home");
     let default = ClaudeRoot::new(home.join(".claude"));
@@ -1058,13 +1058,16 @@ fn claude_sessions_of_the_default_configuration_folder_open_in_desktop() {
     let cwd = path_text(&repo_dir);
     let t = "2026-11-20T10:00:00Z";
     let uuid = |n: u32| format!("00000000-0000-4000-8000-{n:012}");
-    // On the command line, in ~/.claude.
+    // Started in a terminal: in ~/.claude, in a second configuration folder, in a folder that
+    // is removed below, one whose transcript is deleted below, and one whose id is not a UUID.
+    // Each resumes in a terminal, the second folder's too (its command names the folder).
     default.session(&uuid(1), &cwd, "main", t);
-    // In a second configuration folder (CLAUDE_CONFIG_DIR).
-    second.session(&uuid(2), &cwd, "main", t);
-    default.session("not-a-uuid", &cwd, "main", t);
-    // Its transcript is deleted below.
-    default.session(&uuid(3), &cwd, "main", t);
+    second.session(&uuid(8), &cwd, "main", t);
+    let doomed = repo_dir.join("doomed");
+    std::fs::create_dir_all(&doomed).unwrap();
+    default.session(&uuid(9), &path_text(&doomed), "main", t);
+    default.session(&uuid(10), &cwd, "main", t);
+    default.session("cli-not-a-uuid", &cwd, "main", t);
     // Started in Desktop: its transcript in ~/.claude, and one never found.
     default.session(&uuid(5), &cwd, "main", t);
     let desktop = scratch.path.join("desktop");
@@ -1078,10 +1081,51 @@ fn claude_sessions_of_the_default_configuration_folder_open_in_desktop() {
         "d-4",
         &json!({"sessionId": "local_d-4", "cliSessionId": uuid(4), "cwd": cwd, "title": "Desktop only"}),
     );
-    let codex = scratch.path.join("codex");
+    // Started in Desktop, but its transcript is in a second configuration folder.
+    second.append(
+        &cwd,
+        &uuid(2),
+        &[
+            json!({"type": "user", "cwd": cwd, "sessionId": uuid(2), "gitBranch": "main",
+                 "timestamp": t, "entrypoint": "claude-desktop"})
+            .to_string(),
+        ],
+    );
+    // Started in Desktop: its id is not a UUID; and one whose transcript is deleted below.
+    default.append(
+        &cwd,
+        "not-a-uuid",
+        &[
+            json!({"type": "user", "cwd": cwd, "sessionId": "not-a-uuid", "gitBranch": "main",
+                 "timestamp": t, "entrypoint": "claude-desktop"})
+            .to_string(),
+        ],
+    );
+    default.append(
+        &cwd,
+        &uuid(3),
+        &[
+            json!({"type": "user", "cwd": cwd, "sessionId": uuid(3), "gitBranch": "main",
+                 "timestamp": t, "entrypoint": "claude-desktop"})
+            .to_string(),
+        ],
+    );
+    // Codex, in ~/.codex and in another CODEX_HOME; and one whose id is not a UUID.
+    let codex = home.join(".codex");
     write_rollout(
-        &codex.join("sessions/2026/11/20/rollout-c.jsonl"),
+        &codex.join("sessions/2026/11/20/rollout-a.jsonl"),
         &[codex_head(&uuid(6), &cwd, "main", json!({}))],
+        false,
+    );
+    write_rollout(
+        &codex.join("sessions/2026/11/20/rollout-b.jsonl"),
+        &[codex_head("t-not-a-uuid", &cwd, "main", json!({}))],
+        false,
+    );
+    let codex_second = scratch.path.join("codex-second");
+    write_rollout(
+        &codex_second.join("sessions/2026/11/20/rollout-c.jsonl"),
+        &[codex_head(&uuid(7), &cwd, "main", json!({}))],
         false,
     );
     let roots = [
@@ -1095,6 +1139,10 @@ fn claude_sessions_of_the_default_configuration_folder_open_in_desktop() {
             source: SessionSource::Codex,
             path: path_text(&codex),
         },
+        SessionRoot {
+            source: SessionSource::Codex,
+            path: path_text(&codex_second),
+        },
     ];
     let mut store = Store::open_in_memory().unwrap();
     let repo = crate::repository::add(&mut store, &repo_dir)
@@ -1103,12 +1151,14 @@ fn claude_sessions_of_the_default_configuration_folder_open_in_desktop() {
         .id;
     run(&mut store, &roots);
     std::fs::remove_file(default.transcript(&cwd, &uuid(3))).unwrap();
+    std::fs::remove_file(default.transcript(&cwd, &uuid(10))).unwrap();
     run(&mut store, &roots);
+    std::fs::remove_dir(&doomed).unwrap();
 
     let shape = shape_of(&store, repo, &repo_dir);
     let result = for_repository(&store, &shape, &home, true).unwrap();
     let info = |id: &str| result.sessions.iter().find(|s| s.session_id == id).unwrap();
-    let opens: Vec<(String, SessionSource, bool)> = [
+    let ids = [
         uuid(1),
         uuid(2),
         "not-a-uuid".to_owned(),
@@ -1116,59 +1166,110 @@ fn claude_sessions_of_the_default_configuration_folder_open_in_desktop() {
         uuid(4),
         uuid(5),
         uuid(6),
-    ]
-    .iter()
-    .map(|id| (id.clone(), info(id).source, info(id).opens_in_desktop))
-    .collect();
+        "t-not-a-uuid".to_owned(),
+        uuid(7),
+        uuid(8),
+        uuid(9),
+        uuid(10),
+        "cli-not-a-uuid".to_owned(),
+    ];
+    let opens: Vec<(String, SessionSource, Option<OpenWith>)> = ids
+        .iter()
+        .map(|id| (id.clone(), info(id).source, info(id).opens_with))
+        .collect();
+    let desktop_app = Some(OpenWith::ClaudeDesktop);
+    let terminal = Some(OpenWith::Terminal);
     assert_eq!(
         opens,
         vec![
-            (uuid(1), SessionSource::ClaudeCode, true),
-            (uuid(2), SessionSource::ClaudeCode, false),
-            ("not-a-uuid".to_owned(), SessionSource::ClaudeCode, false),
-            (uuid(3), SessionSource::ClaudeCode, true),
-            (uuid(4), SessionSource::ClaudeDesktop, true),
-            (uuid(5), SessionSource::ClaudeDesktop, true),
-            (uuid(6), SessionSource::Codex, false),
+            (uuid(1), SessionSource::ClaudeCode, terminal),
+            (uuid(2), SessionSource::ClaudeDesktop, None),
+            ("not-a-uuid".to_owned(), SessionSource::ClaudeDesktop, None),
+            (uuid(3), SessionSource::ClaudeDesktop, desktop_app),
+            (uuid(4), SessionSource::ClaudeDesktop, desktop_app),
+            (uuid(5), SessionSource::ClaudeDesktop, desktop_app),
+            (uuid(6), SessionSource::Codex, Some(OpenWith::CodexApp)),
+            ("t-not-a-uuid".to_owned(), SessionSource::Codex, None),
+            (uuid(7), SessionSource::Codex, None),
+            (uuid(8), SessionSource::ClaudeCode, terminal),
+            // Its folder is gone and its record is: still offered, greyed out, and refused.
+            (uuid(9), SessionSource::ClaudeCode, terminal),
+            (uuid(10), SessionSource::ClaudeCode, terminal),
+            ("cli-not-a-uuid".to_owned(), SessionSource::ClaudeCode, None),
         ]
     );
+    assert!(!info(&uuid(9)).directory_exists);
+    assert!(info(&uuid(10)).record_missing);
     assert!(info(&uuid(3)).record_missing);
     assert!(info(&uuid(2)).resume_command.contains("CLAUDE_CONFIG_DIR="));
     assert!(!info(&uuid(4)).resume_command.contains("CLAUDE_CONFIG_DIR="));
+    assert!(info(&uuid(7)).resume_command.contains("CODEX_HOME="));
+    assert!(!info(&uuid(6)).resume_command.contains("CODEX_HOME="));
 
     let key = |id: &str| info(id).key;
-    for n in [1, 4, 5] {
-        let link = desktop_link(&store, key(&uuid(n)), &home).unwrap();
+    let link = |id: &str| match opening(&store, key(id), &home).unwrap() {
+        Opening::App(link) => (link.app(), link.as_str().to_owned()),
+        other @ Opening::Terminal { .. } => panic!("{id}: {other:?}"),
+    };
+    // A terminal runs the very command the row shows.
+    for n in [1, 8] {
+        let opened = opening(&store, key(&uuid(n)), &home).unwrap();
+        assert_eq!(opened.opens_with(), OpenWith::Terminal);
         assert_eq!(
-            link.as_str(),
-            format!("claude://resume?session={}", uuid(n))
+            opened,
+            Opening::Terminal {
+                command: info(&uuid(n)).resume_command.clone()
+            },
+            "{n}"
         );
     }
+    assert!(info(&uuid(8)).resume_command.contains("CLAUDE_CONFIG_DIR="));
+    assert!(!info(&uuid(1)).resume_command.contains("CLAUDE_CONFIG_DIR="));
+    for n in [4, 5] {
+        assert_eq!(
+            link(&uuid(n)),
+            (
+                OpenWith::ClaudeDesktop,
+                format!("claude://resume?session={}", uuid(n))
+            )
+        );
+    }
+    assert_eq!(
+        link(&uuid(6)),
+        (OpenWith::CodexApp, format!("codex://threads/{}", uuid(6)))
+    );
+    let refused = |id: &str| opening(&store, key(id), &home).unwrap_err();
+    assert!(matches!(refused(&uuid(9)), OpeningError::FolderGone));
+    assert_eq!(
+        refused(&uuid(9)).to_string(),
+        "the session's folder is gone"
+    );
+    assert!(matches!(refused(&uuid(10)), OpeningError::RecordGone));
+    assert!(matches!(refused("cli-not-a-uuid"), OpeningError::NotAUuid));
+    for id in [uuid(2), uuid(7)] {
+        assert!(
+            matches!(refused(&id), OpeningError::OtherConfigFolder),
+            "{id}"
+        );
+    }
+    for id in ["not-a-uuid", "t-not-a-uuid"] {
+        assert!(matches!(refused(id), OpeningError::NotAUuid), "{id}");
+    }
+    assert!(matches!(refused(&uuid(3)), OpeningError::RecordGone));
     assert!(matches!(
-        desktop_link(&store, key(&uuid(2)), &home),
-        Err(LinkError::OtherConfigFolder)
+        opening(&store, 999_999, &home),
+        Err(OpeningError::UnknownSession(999_999))
     ));
-    assert!(matches!(
-        desktop_link(&store, key("not-a-uuid"), &home),
-        Err(LinkError::NotAUuid)
-    ));
-    assert!(matches!(
-        desktop_link(&store, key(&uuid(3)), &home),
-        Err(LinkError::RecordGone)
-    ));
-    assert!(matches!(
-        desktop_link(&store, key(&uuid(6)), &home),
-        Err(LinkError::NotClaude)
-    ));
-    assert!(matches!(
-        desktop_link(&store, 999_999, &home),
-        Err(LinkError::UnknownSession(999_999))
-    ));
-    // ~/.claude is the home folder's: under another home, that folder is a second one.
-    assert!(matches!(
-        desktop_link(&store, key(&uuid(1)), Path::new(NO_HOME)),
-        Err(LinkError::OtherConfigFolder)
-    ));
+    // The default folders are the home folder's: under another home, they are other ones.
+    for n in [5, 6] {
+        assert!(
+            matches!(
+                opening(&store, key(&uuid(n)), Path::new(NO_HOME)),
+                Err(OpeningError::OtherConfigFolder)
+            ),
+            "{n}"
+        );
+    }
 }
 
 #[test]

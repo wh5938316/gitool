@@ -21,11 +21,14 @@ import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
 import type { RunEvent } from "@/lib/bindings/RunEvent"
 import type { RunResult } from "@/lib/bindings/RunResult"
 import type { ScanStatus } from "@/lib/bindings/ScanStatus"
+import type { SessionOpened } from "@/lib/bindings/SessionOpened"
 import type { SessionRoot } from "@/lib/bindings/SessionRoot"
 import type { SessionRoots } from "@/lib/bindings/SessionRoots"
 import type { Snapshot } from "@/lib/bindings/Snapshot"
 import type { TaskNote } from "@/lib/bindings/TaskNote"
 import type { TaskStatus } from "@/lib/bindings/TaskStatus"
+import type { TerminalApp } from "@/lib/bindings/TerminalApp"
+import type { TerminalChoice } from "@/lib/bindings/TerminalChoice"
 import type { Tool } from "@/lib/bindings/Tool"
 import type { ToolsReport } from "@/lib/bindings/ToolsReport"
 import type { WatchStatus } from "@/lib/bindings/WatchStatus"
@@ -231,13 +234,21 @@ export const backend = {
   sessionOpenFolder: (session: number) => invoke<string>("session_open_folder", { session }),
 
   /**
-   * Has Claude Desktop open a session (by its `key`, never a link or an id) through its
-   * `claude://resume?session=<id>` link, and resolves with the link once `open` has handed it
-   * over. Rejects, with words for the window, for a session without `opensInDesktop`, one whose
-   * record is gone, or when `open` fails (no app opens claude:// links, say). In a self-test
-   * nothing is opened: the link comes back all the same.
+   * "Open session" (by its `key`, never a link, an id or a command): opens it where it was
+   * started, as its `opensWith` says (Claude Desktop or the Codex app, through its `claude://`
+   * or `codex://` link; a terminal session in the terminal chosen in Settings, running its
+   * resume command), and resolves with where it went once it is handed over. Rejects, with
+   * words for the window, for a session whose `opensWith` is null, one whose record or (for a
+   * terminal) folder is gone, a chosen terminal that is not installed, or when `open` fails.
+   * In a self-test nothing is opened: the link or command comes back in `unopened`.
    */
-  sessionOpenInDesktop: (session: number) => invoke<string>("session_open_in_desktop", { session }),
+  sessionOpen: (session: number) => invoke<SessionOpened>("session_open", { session }),
+
+  /** The terminal terminal sessions resume in, and which terminals are installed. */
+  terminalInfo: () => invoke<TerminalChoice>("terminal_info"),
+
+  /** Chooses that terminal (one of a fixed list, never a path). */
+  terminalSet: (terminal: TerminalApp) => invoke<TerminalChoice>("terminal_set", { terminal }),
 
   /** The folders scanned for session records, and whether each exists. */
   sessionRoots: () => invoke<SessionRoots>("session_roots"),

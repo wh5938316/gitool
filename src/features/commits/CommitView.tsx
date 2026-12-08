@@ -1,10 +1,10 @@
-import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
 import { useCallback, useState } from "react"
 
 import { ErrorNotice } from "@/components/error-notice"
-import { ArrowLeftIcon, ChevronRightIcon } from "@/components/icons"
+import { ArrowLeftIcon } from "@/components/icons"
 import { RowMenuButton } from "@/components/row-menu"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { HashButton, MergeMark, UnpushedMark, commitMenuItems } from "@/features/commits/CommitBits"
@@ -18,7 +18,6 @@ import { exactTime } from "@/features/sessions/model"
 import { TimeAgo } from "@/features/sessions/SessionBits"
 import type { CommitSummary } from "@/lib/bindings/CommitSummary"
 import type { PushTarget } from "@/lib/bindings/PushTarget"
-import { cn } from "@/lib/utils"
 
 type Props = {
   repositoryId: number
@@ -38,26 +37,10 @@ type Props = {
 
 /** The whole message, folded away under the title until asked for. */
 function MessageFold({ message, reading }: { message: string | undefined; reading: boolean }) {
-  const [open, setOpen] = useState(false)
   return (
-    <CollapsiblePrimitive.Root
-      open={open}
-      onOpenChange={setOpen}
-      render={<div className="flex min-w-0 flex-col" data-commit-message-fold />}
-    >
-      <CollapsiblePrimitive.Trigger
-        data-fold-toggle="commit-message"
-        className="mp-press -ml-1.5 flex h-6 w-fit items-center gap-1 rounded-md px-1.5 text-cap text-ctl outline-none hover:bg-pill hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
-      >
-        <ChevronRightIcon
-          className={cn(
-            "size-3 transition-transform duration-200 ease-mp-out",
-            open && "rotate-90"
-          )}
-        />
-        Message
-      </CollapsiblePrimitive.Trigger>
-      <CollapsiblePrimitive.Panel keepMounted className="mp-collapse" data-fold-panel>
+    <Collapsible render={<div className="flex min-w-0 flex-col" data-commit-message-fold />}>
+      <CollapsibleTrigger data-fold-toggle="commit-message" label="Message" />
+      <CollapsiblePanel>
         {message === undefined ? (
           <div className="flex flex-col gap-1.5 pt-1.5 pb-0.5" data-reading={reading}>
             <Skeleton className="h-3 w-4/5 rounded-md" />
@@ -72,8 +55,8 @@ function MessageFold({ message, reading }: { message: string | undefined; readin
             {message}
           </p>
         )}
-      </CollapsiblePrimitive.Panel>
-    </CollapsiblePrimitive.Root>
+      </CollapsiblePanel>
+    </Collapsible>
   )
 }
 

@@ -462,11 +462,10 @@
 .mp-press-icon:active:not(:disabled, [data-press-anchor]) {
   transform: scale(0.9);
 }
-/* A control a popup is placed against (a menu's button, a select) keeps its box when pressed:
-   the popup is placed by that box, and one measured mid-press is placed off and then moves as
-   the press springs back. Its face (what is inside, and for the row menu's button its pill)
-   gives instead, as a tab's label does over its thumb. The bench's press check reads these
-   rules: the anchor must match none that scales, its face one. */
+/* A menu's button keeps its box when pressed: the menu is placed by that box, and one measured
+   mid-press is placed off and then moves as the press springs back. Its face (for the row
+   menu's button the pill you see, which must give itself) gives instead. The bench's press
+   check reads these rules: the anchor must match none that scales, its face one. */
 [data-press-face] {
   transition-property: background-color, color, transform;
   transition-duration: 0.16s;
@@ -477,6 +476,27 @@
 }
 .mp-press-icon[data-press-anchor]:active:not(:disabled) > [data-press-face] {
   transform: scale(0.9);
+}
+/* A control stretched across its line or a popup is placed against keeps its box (ground,
+   border) when pressed, and its own parts give, as a tab's label does over its thumb: a fold's
+   toggle (components/ui/collapsible.tsx) can be as wide as a dialog, and drawn in at 0.96 its
+   ends would move by twenty pixels; a select's list is placed by its box and as wide. Words give
+   toward their start, so the line reads from where it did; an icon about its middle (the
+   chevron as it turns), with its own transition, which covers `scale`: these rules are outside
+   Tailwind's layers and would override it. The press check reads these too. */
+.mp-press-inside {
+  transition-property: background-color, color, border-color, box-shadow;
+  transition-duration: 0.16s;
+  transition-timing-function: var(--mp-ease);
+}
+.mp-press-inside > :not(svg) {
+  transform-origin: left center;
+  transition-property: scale;
+  transition-duration: 0.16s;
+  transition-timing-function: var(--mp-ease);
+}
+.mp-press-inside:active:not(:disabled) > * {
+  scale: 0.96;
 }
 
 /* The theme crossfades rather than snapping (ThemeProvider sets the class for a moment). */

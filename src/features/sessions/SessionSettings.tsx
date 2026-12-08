@@ -17,12 +17,25 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Segmented } from "@/components/ui/segmented"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatBytes, formatCount } from "@/features/diff/format"
 import { messageOf } from "@/features/diff/load"
 import { PathLabel } from "@/features/paths/PathLabel"
 import { SOURCE_ORDER, SOURCES } from "@/features/sessions/model"
-import { useScanNow, useSessionRoots, useSetSessionRoots } from "@/features/sessions/queries"
+import {
+  useScanNow,
+  useSessionRoots,
+  useSetSessionRoots,
+  useSetTerminal,
+  useTerminals,
+} from "@/features/sessions/queries"
 import { useScanStatus } from "@/features/sessions/scan-status"
 import { SourceMark, TimeAgo } from "@/features/sessions/SessionBits"
 import { Fold, SettingRow, toggleFoldOnClick } from "@/features/settings/rows"
@@ -33,6 +46,7 @@ import type { ScanSummary } from "@/lib/bindings/ScanSummary"
 import type { SessionRootStatus } from "@/lib/bindings/SessionRootStatus"
 import type { SessionSource } from "@/lib/bindings/SessionSource"
 import type { SkipCounts } from "@/lib/bindings/SkipCounts"
+import type { TerminalChoice } from "@/lib/bindings/TerminalChoice"
 import { cn } from "@/lib/utils"
 
 /** What each count of passed-over records is, in words (counts only, never a record). */
@@ -354,8 +368,97 @@ function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
 }
 
 /**
+ * The terminal a session started in a terminal is resumed in ("Open session"). The list is
+ * the one there was when the select opened: a look at what is installed that lands while it
+ * is open changes nothing in it. A terminal that is not installed cannot be picked; one
+ * picked before it was removed stays chosen and says so (opening then refuses, and never
+ * uses another terminal instead).
+ */
+function TerminalRow() {
+  const terminals = useTerminals()
+  const set = useSetTerminal()
+  const [frozen, setFrozen] = useState<TerminalChoice | null>(null)
+  const shown = frozen ?? terminals.data
+  const chosen = shown?.terminals.find((option) => option.terminal === shown.chosen)
+  return (
+    <SettingRow
+      data-scroll-key="setting:terminal"
+      data-terminal-setting={shown?.chosen ?? ""}
+      name="Terminal"
+      description="Where a session started in a terminal resumes when opened."
+      className="items-center"
+    >
+      {shown === undefined ? (
+        terminals.isError ? (
+          <span role="alert" className="text-cap text-err">
+            Could not look: {messageOf(terminals.error)}
+          </span>
+        ) : (
+          <Skeleton className="h-7 w-40" />
+        )
+      ) : (
+        <Select
+          items={shown.terminals.map((option) => ({ value: option.terminal, label: option.name }))}
+          value={shown.chosen}
+          onOpenChange={(open) => {
+            setFrozen(open ? (terminals.data ?? null) : null)
+          }}
+          onValueChange={(value) => {
+            const picked = shown.terminals.find((option) => option.terminal === value)
+            if (picked !== undefined) set.mutate(picked.terminal)
+          }}
+        >
+          <SelectTrigger
+            aria-label="Terminal"
+            data-terminal-select
+            aria-invalid={chosen?.installed === false || set.isError || undefined}
+            className="w-40"
+          >
+            <SelectValue>
+              {() => (
+                <>
+                  {chosen?.installed === false && <Dot tone="err" label="Not installed" />}
+                  {chosen?.name ?? shown.chosen}
+                </>
+              )}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {shown.terminals.map((option) => (
+              <SelectItem
+                key={option.terminal}
+                value={option.terminal}
+                disabled={!option.installed && option.terminal !== shown.chosen}
+                data-terminal-option={option.terminal}
+                data-installed={String(option.installed)}
+              >
+                {option.name}
+                {!option.installed && (
+                  <span className="ml-auto pl-3 text-cap text-faint">not installed</span>
+                )}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+      {chosen?.installed === false && (
+        <span data-terminal-missing className="text-cap text-err">
+          {chosen.name} is not installed: sessions will not open.
+        </span>
+      )}
+      {set.isError && (
+        <span role="alert" className="text-cap text-err">
+          Not changed: {messageOf(set.error)}
+        </span>
+      )}
+    </SettingRow>
+  )
+}
+
+/**
  * Agent sessions: the folders their records are read from (the defaults, or a list chosen
- * here), and the scan's state with Scan now. Changing the folders starts no scan.
+ * here), and the scan's state with Scan now. Changing the folders starts no scan. Then the
+ * terminal sessions started in a terminal resume in.
  */
 export function SessionSettings() {
   const roots = useSessionRoots()
@@ -445,6 +548,7 @@ export function SessionSettings() {
             <AddRoot roots={roots.data.roots} />
           </>
         )}
+        <TerminalRow />
       </ListCard>
     </>
   )

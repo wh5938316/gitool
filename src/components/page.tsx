@@ -53,6 +53,10 @@ export function PageTitle({
 /**
  * The page's scrolling view. Its content settles in when the page opens and is at most
  * 1200px wide; the scrollbar's room is kept, so content does not shift when it appears.
+ * That room is the thin bar's own (index.css), always there (`overflow-y: scroll`), its track
+ * clear and with no thumb while nothing overflows. Not `scrollbar-gutter: stable`: WebKit keeps
+ * room for the system's wide bar there while nothing overflows and then draws the thin one, so
+ * content got 9px wider as soon as a page had to scroll.
  *
  * It holds still (`ScrollKeeper`): a click never scrolls it, nor does typing, nor data coming
  * in; coming back to the page finds it where it was left. Rows that mark themselves with
@@ -89,11 +93,7 @@ export function PageView({
   }, [memoryKey])
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div
-        ref={view}
-        className="relative min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto"
-        data-page-view
-      >
+      <div ref={view} className="relative min-h-0 flex-1 overflow-y-scroll" data-page-view>
         <div
           ref={content}
           className={cn(

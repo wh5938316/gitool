@@ -1,13 +1,13 @@
-import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
 import { useQueryClient } from "@tanstack/react-query"
 import type * as React from "react"
 import { Fragment, useId, useState } from "react"
 
 import { ErrorNotice } from "@/components/error-notice"
-import { ChevronRightIcon, CloneIcon, TerminalIcon } from "@/components/icons"
+import { CloneIcon, TerminalIcon } from "@/components/icons"
 import { Dot } from "@/components/status"
 import { copyAndAnnounce } from "@/components/status-pill"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
   Dialog,
   DialogBody,
@@ -57,35 +57,20 @@ function Fold({
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <CollapsiblePrimitive.Root
+    <Collapsible
       open={open}
       onOpenChange={setOpen}
       render={<div data-fold={name} data-fold-open={open} className="flex min-w-0 flex-col" />}
     >
-      <CollapsiblePrimitive.Trigger
+      <CollapsibleTrigger
         data-fold-toggle={name}
-        className="mp-press -mx-1.5 flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs text-ctl outline-none hover:bg-pill hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
-      >
-        <ChevronRightIcon
-          className={cn(
-            "size-3 shrink-0 transition-transform duration-200 ease-mp-out",
-            open && "rotate-90"
-          )}
-        />
-        <span className="shrink-0 font-medium">{label}</span>
-        {summary !== undefined && summary !== null && summary !== "" && (
-          <span
-            className="min-w-0 truncate font-mono text-cap text-muted-foreground"
-            data-fold-summary
-          >
-            {summary}
-          </span>
-        )}
-      </CollapsiblePrimitive.Trigger>
-      <CollapsiblePrimitive.Panel keepMounted className="mp-collapse">
-        {children}
-      </CollapsiblePrimitive.Panel>
-    </CollapsiblePrimitive.Root>
+        size="md"
+        placement="line"
+        label={label}
+        summary={summary}
+      />
+      <CollapsiblePanel>{children}</CollapsiblePanel>
+    </Collapsible>
   )
 }
 

@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client"
 
 import { key, press, pressDown, release, rightClick } from "@/bench/pointer"
 import { animationsEnded, pollUntil } from "@/bench/wait"
+import { ChevronRightIcon } from "@/components/icons"
+import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible"
 
 /**
  * Pressing a popup's trigger (a menu's "…", a select), checked in the `ui` self-test on a task
@@ -15,6 +17,10 @@ import { animationsEnded, pollUntil } from "@/bench/wait"
  * under a press on the trigger (`playPress`). That is what the owner's mouse would draw, and what
  * the popup is then placed by. Two controls keep it honest: the same measurement does see a popup
  * move when the trigger itself is scaled, and a raw Base UI menu does open on a press alone.
+ *
+ * A fold's toggle (components/ui/collapsible.tsx), as wide as an operation's dialog, keeps its
+ * box too and its own parts give, each toward its start; a button as wide that gives as a whole
+ * is the control that shows the measurement sees its ends move.
  */
 
 type Checks = Record<string, boolean>
@@ -157,7 +163,10 @@ async function holdsStill(
   await animationsEnded()
   await frames()
   const pressed = pressedBy(trigger, rules)
-  const face = trigger.querySelector<HTMLElement>("[data-press-face]")
+  // A menu's button gives through its face; a select through its own parts (its value).
+  const face =
+    trigger.querySelector<HTMLElement>("[data-press-face]") ??
+    trigger.querySelector<HTMLElement>(":scope > :not(svg)")
   const before = { popup: boxOf(positioner()), trigger: boxOf(trigger), face: boxOf(face) }
 
   const undo = playPress(trigger, rules)
@@ -181,7 +190,7 @@ async function holdsStill(
     rulesInside: pressed
       .filter(({ element }) => element !== trigger)
       .map(({ element, rule }) => ({
-        element: element.dataset["pressFace"] ?? element.tagName,
+        element: element.dataset["pressFace"] === undefined ? element.tagName : "face",
         ...rule,
       })),
     before,
@@ -263,6 +272,117 @@ async function rawMenuOpensOnThePress({ frames }: Helpers) {
     if (isOpen(trigger)) key("Escape", document.querySelector("[data-raw-menu]") ?? trigger)
     await pollUntil(() => !isOpen(trigger), 3000)
     return opened
+  } finally {
+    root.unmount()
+    host.remove()
+  }
+}
+
+/** How far apart two boxes start, sideways. */
+const movedSideways = (a: Box | null, b: Box | null) =>
+  a === null || b === null ? Number.POSITIVE_INFINITY : tenth(Math.abs(a.x - b.x))
+
+/**
+ * A fold's toggle drawn pressed, from the rules: which rules land on its box and on its parts,
+ * how far its box moved, how far its chevron and its label's start moved, and whether the
+ * label gave.
+ */
+export function foldPress(trigger: HTMLElement, rules: ReadonlyArray<PressRule>) {
+  const chevron = trigger.querySelector<SVGElement>(":scope > svg")
+  const label = trigger.querySelector<HTMLElement>(":scope > span")
+  const pressed = pressedBy(trigger, rules)
+  const measure = () => ({ box: boxOf(trigger), chevron: boxOf(chevron), label: boxOf(label) })
+  const before = measure()
+  const undo = playPress(trigger, rules)
+  const during = measure()
+  undo()
+  const labelGave =
+    before.label !== null &&
+    during.label !== null &&
+    during.label.width <= before.label.width * 0.98
+  const result = {
+    // Its turn as it opens: index.css must not take it over.
+    chevronTransition:
+      chevron === null
+        ? null
+        : `${getComputedStyle(chevron).transitionProperty} ${getComputedStyle(chevron).transitionDuration}`,
+    rulesOnTheBox: pressed
+      .filter(({ element }) => element === trigger)
+      .map(({ rule }) => rule.selector),
+    rulesOnItsParts: pressed
+      .filter(({ element }) => element !== trigger)
+      .map(({ element, rule }) => `${element.tagName.toLowerCase()}: ${rule.selector}`),
+    before,
+    during,
+    boxMoved: apart(before.box, during.box),
+    labelGave,
+    chevronMoved: movedSideways(before.chevron, during.chevron),
+    labelStartMoved: movedSideways(before.label, during.label),
+  }
+  return {
+    ...result,
+    holds:
+      result.rulesOnTheBox.length === 0 &&
+      result.rulesOnItsParts.length > 0 &&
+      result.boxMoved <= 0.25 &&
+      labelGave &&
+      result.chevronTransition !== null &&
+      result.chevronTransition.includes("rotate") &&
+      result.chevronMoved <= 1 &&
+      result.labelStartMoved <= 1,
+  }
+}
+
+/**
+ * The shared fold toggle across an operation's dialog (1000px) with a summary long enough to
+ * be cut, and a button as wide that gives as a whole (the control): pressed, the toggle's box,
+ * chevron and label's start hold still and the summary is still cut; the control's ends move.
+ */
+async function stretchedFoldPress(rules: ReadonlyArray<PressRule>, { frames }: Helpers) {
+  const host = document.createElement("div")
+  host.style.cssText =
+    "position:fixed;left:8px;top:8px;width:1000px;display:flex;flex-direction:column;opacity:0;pointer-events:none;z-index:-1"
+  document.body.append(host)
+  const root = createRoot(host)
+  root.render(
+    <>
+      <Collapsible render={<div className="flex min-w-0 flex-col" />}>
+        <CollapsibleTrigger
+          data-test-fold
+          size="md"
+          placement="line"
+          label="Output"
+          summary={"a last line of output long enough to be cut short at the end ".repeat(4)}
+        />
+      </Collapsible>
+      <button
+        type="button"
+        data-test-wide
+        className="mp-press -mx-1.5 flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs"
+      >
+        <ChevronRightIcon className="size-3 shrink-0" />
+        <span className="shrink-0 font-medium">Commands</span>
+      </button>
+    </>
+  )
+  try {
+    await pollUntil(() => host.querySelector("[data-test-wide]") !== null, 3000)
+    await frames()
+    const fold = host.querySelector<HTMLElement>("[data-test-fold]")
+    const wide = host.querySelector<HTMLElement>("[data-test-wide]")
+    const summary = host.querySelector<HTMLElement>("[data-test-fold] [data-fold-summary]")
+    if (fold === null || wide === null || summary === null) return null
+    const pressed = foldPress(fold, rules)
+    const cut = summary.scrollWidth > summary.clientWidth
+    const wideBefore = boxOf(wide)
+    const undo = playPress(wide, rules)
+    const wideDuring = boxOf(wide)
+    undo()
+    return {
+      fold: pressed,
+      summaryCut: cut,
+      control: { before: wideBefore, during: wideDuring, moved: apart(wideBefore, wideDuring) },
+    }
   } finally {
     root.unmount()
     host.remove()
@@ -377,4 +497,11 @@ export async function checkPress(
     plainBefore !== null &&
     plainDuring !== null &&
     plainDuring.width <= plainBefore.width * 0.95
+
+  log("press: a fold's toggle across a dialog's width")
+  const stretched = await stretchedFoldPress(rules, helpers)
+  report["pressFold"] = stretched
+  checks["pressFoldBoxHoldsStillWhileItsFaceGives"] =
+    stretched !== null && stretched.fold.holds && stretched.summaryCut
+  checks["pressControlWideButtonMovesItsEnds"] = stretched !== null && stretched.control.moved >= 10
 }

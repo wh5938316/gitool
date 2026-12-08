@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
+use super::OpenWith;
+
 /// Makes a recorded directory comparable with registered repositories and git's worktree
 /// paths, which are canonical: an agent may have written `/var/...` for `/private/var/...`,
 /// or gone through a symbolic link. The directory itself may be gone (a deleted worktree),
@@ -136,34 +138,61 @@ pub fn resume_command(
     )
 }
 
-/// The link that has Claude Desktop open a Claude Code session: `claude://resume?session=<id>`,
-/// with the id `claude --resume` takes (Desktop's index calls it `cliSessionId`; not the index's
-/// own `local_<uuid>`).
+/// A link that has an agent's desktop app open one of its sessions ("Open session"). Built only
+/// in the core, from an id shaped like a UUID (8-4-4-4-12 hex digits), so nothing else (`&`,
+/// `#`, `/`, a second parameter) can get into it. Whatever app registered the link's scheme
+/// gets it, so a session another configuration folder keeps (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`)
+/// gets no link: that app would not know it.
 ///
-/// Not a documented interface. The owner found that it opens the session in Desktop; Claude
-/// Code's documentation mentions it only in the example of one error message ("Couldn't open
-/// Claude Desktop"), with no parameters, versions or promise that it stays. It looks like the
-/// link `/desktop` and `claude --desktop --resume <id>` hand to Desktop (a guess: nothing says
-/// so). Whatever app registered `claude://` gets it, so a session another configuration folder
-/// holds (a second Desktop started with `CLAUDE_CONFIG_DIR`) gets no link.
-///
-/// Built only from an id shaped like a UUID (8-4-4-4-12 hex digits): nothing else (`&`, `#`, a
-/// second parameter) can get into the link.
+/// - Claude Desktop: `claude://resume?session=<id>`, with the id `claude --resume` takes
+///   (Desktop's index calls it `cliSessionId`; not the index's own `local_<uuid>`). Not a
+///   documented interface: the owner found that it opens the session in Desktop; Claude Code's
+///   documentation mentions it only in the example of one error message ("Couldn't open Claude
+///   Desktop"), with no parameters, versions or promise that it stays. It looks like the link
+///   `/desktop` and `claude --desktop --resume <id>` hand to Desktop (a guess: nothing says so).
+/// - The Codex app: `codex://threads/<thread-id>`. Documented: the Codex app's Commands page,
+///   "Deep links" (`codex://threads/<thread-id>`: "A local chat. `<thread-id>` is its technical
+///   thread ID."; "The ChatGPT desktop app keeps the `codex://` URL scheme for compatibility"),
+///   and Codex's own `/app` opens `codex://threads/{thread_id}` (openai/codex,
+///   `codex-rs/tui/src/app/history_ui.rs`). The thread id is the `id` of a rollout's
+///   `session_meta` line, the id indexed here: Codex writes `SessionMeta { id: conversation_id }`
+///   with a `ThreadId`, a UUID (`codex-rs/rollout/src/recorder.rs`,
+///   `codex-rs/protocol/src/protocol.rs`, `codex-rs/protocol/src/thread_id.rs`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DesktopLink {
+pub struct SessionLink {
+    app: LinkApp,
     link: String,
     id_at: usize,
 }
 
-impl DesktopLink {
-    const PREFIX: &'static str = "claude://resume?session=";
+/// The apps a link opens a session in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LinkApp {
+    ClaudeDesktop,
+    CodexApp,
+}
 
-    /// The link for the session `id`; `None` unless `id` is a UUID.
+impl SessionLink {
+    const CLAUDE_DESKTOP: &'static str = "claude://resume?session=";
+    const CODEX_APP: &'static str = "codex://threads/";
+
+    /// Claude Desktop's link for the Claude Code session `id`; `None` unless `id` is a UUID.
     #[must_use]
-    pub fn for_session(id: &str) -> Option<Self> {
+    pub fn claude_desktop(id: &str) -> Option<Self> {
+        Self::new(LinkApp::ClaudeDesktop, Self::CLAUDE_DESKTOP, id)
+    }
+
+    /// The Codex app's link for the thread `id`; `None` unless `id` is a UUID.
+    #[must_use]
+    pub fn codex_app(id: &str) -> Option<Self> {
+        Self::new(LinkApp::CodexApp, Self::CODEX_APP, id)
+    }
+
+    fn new(app: LinkApp, prefix: &str, id: &str) -> Option<Self> {
         is_uuid(id).then(|| Self {
-            link: format!("{}{id}", Self::PREFIX),
-            id_at: Self::PREFIX.len(),
+            app,
+            link: format!("{prefix}{id}"),
+            id_at: prefix.len(),
         })
     }
 
@@ -177,11 +206,29 @@ impl DesktopLink {
     pub fn session_id(&self) -> &str {
         &self.link[self.id_at..]
     }
+
+    /// The app it is for.
+    #[must_use]
+    pub fn app(&self) -> OpenWith {
+        match self.app {
+            LinkApp::ClaudeDesktop => OpenWith::ClaudeDesktop,
+            LinkApp::CodexApp => OpenWith::CodexApp,
+        }
+    }
+
+    /// Its scheme, as people know it: `claude://` or `codex://`.
+    #[must_use]
+    pub fn scheme(&self) -> &'static str {
+        match self.app {
+            LinkApp::ClaudeDesktop => "claude://",
+            LinkApp::CodexApp => "codex://",
+        }
+    }
 }
 
-/// Whether `text` is a UUID as Claude Code writes its session ids: 8-4-4-4-12 hexadecimal
-/// digits (either case), nothing before or after.
-fn is_uuid(text: &str) -> bool {
+/// Whether `text` is a UUID as Claude Code and Codex write their session ids: 8-4-4-4-12
+/// hexadecimal digits (either case), nothing before or after.
+pub(super) fn is_uuid(text: &str) -> bool {
     const DASHES: [usize; 4] = [8, 13, 18, 23];
     text.len() == 36
         && text.bytes().enumerate().all(|(at, byte)| {
@@ -274,19 +321,32 @@ mod tests {
 
     // Synthetic ids only.
     #[test]
-    fn a_desktop_link_is_made_from_a_uuid_and_nothing_else() {
+    fn a_session_link_is_made_from_a_uuid_and_nothing_else() {
         let id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
-        let link = DesktopLink::for_session(id).unwrap();
+        let claude = SessionLink::claude_desktop(id).unwrap();
         assert_eq!(
-            link.as_str(),
+            claude.as_str(),
             "claude://resume?session=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
         );
-        assert_eq!(link.session_id(), id);
-        assert!(DesktopLink::for_session("0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D").is_some());
+        assert_eq!(
+            (claude.session_id(), claude.app(), claude.scheme()),
+            (id, OpenWith::ClaudeDesktop, "claude://")
+        );
+        let codex = SessionLink::codex_app(id).unwrap();
+        assert_eq!(
+            codex.as_str(),
+            "codex://threads/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        );
+        assert_eq!(
+            (codex.session_id(), codex.app(), codex.scheme()),
+            (id, OpenWith::CodexApp, "codex://")
+        );
+        assert!(SessionLink::claude_desktop("0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D").is_some());
         for refused in [
             "",
             "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d&x=1",
             "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c&x",
+            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3/..",
             "local_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
             "local_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b",
             "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d0",
@@ -296,8 +356,10 @@ mod tests {
             "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4\u{e9}",
             " 0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4",
             "s-a",
+            "t-1",
         ] {
-            assert_eq!(DesktopLink::for_session(refused), None, "{refused:?}");
+            assert_eq!(SessionLink::claude_desktop(refused), None, "{refused:?}");
+            assert_eq!(SessionLink::codex_app(refused), None, "{refused:?}");
         }
     }
 }

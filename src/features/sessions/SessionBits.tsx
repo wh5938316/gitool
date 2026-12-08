@@ -26,16 +26,21 @@ import { COPIED_FOR_MS, PathLabel } from "@/features/paths/PathLabel"
 import { lastPart } from "@/features/paths/short-path"
 import {
   SOURCES,
+  canOpenNow,
   exactTime,
   folderLabel,
+  notOpenedText,
+  openHint,
+  openedText,
   sessionCount,
   sessionFlags,
   sessionName,
   shortAgo,
 } from "@/features/sessions/model"
 import { openSessionFolder } from "@/features/sessions/open-folder"
-import { openInClaudeDesktop } from "@/features/sessions/open-in-desktop"
+import { openSession } from "@/features/sessions/open-session"
 import type { Location } from "@/lib/bindings/Location"
+import type { OpenWith } from "@/lib/bindings/OpenWith"
 import type { SessionGroup } from "@/lib/bindings/SessionGroup"
 import type { SessionInfo } from "@/lib/bindings/SessionInfo"
 import type { SessionSource } from "@/lib/bindings/SessionSource"
@@ -171,8 +176,22 @@ export function SessionCount({
 }
 
 /**
- * A session's name, copying its resume command on click: the command on hover (it names the
- * folder whole), "Copied" there after a click, as a path label does.
+ * Opens a session where it was started and says so (or why not) in the status pill: the
+ * terminal by the name the backend gives, since the one chosen in Settings decides.
+ */
+function openAndAnnounce(session: number, target: OpenWith) {
+  openSession(session).then(
+    (opened) => announce(openedText(opened)),
+    (error: unknown) => announce(notOpenedText(target, messageOf(error)), true)
+  )
+}
+
+/**
+ * A session's name. A click opens the session where it was started, as "Open session" in its
+ * menu does, when it can be opened now (`canOpenNow`: its record, and for a terminal its
+ * folder, still there); otherwise it copies the resume command, with "Copied" on the tooltip,
+ * as a path label does. The tooltip shows the name and the command whole and says what a
+ * click does; copying the command is in the menu.
  */
 function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
   const [copy, setCopy] = useState<"copied" | "failed">()
@@ -187,19 +206,51 @@ function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
       setCopy(undefined)
     }, COPIED_FOR_MS)
   }
+  const opensWith = canOpenNow(info) ? info.opensWith : null
   const untitled = info.title === null || info.title.trim() === ""
+  // Every line the hint can say, in one cell: the tooltip is as wide as the longest of them
+  // and does not change size when "Copied" replaces the hint.
+  const hints = [
+    {
+      key: "idle",
+      text: opensWith === null ? "Click to copy the resume command" : openHint(opensWith),
+      icon:
+        opensWith === null ? (
+          <CloneIcon className="size-3" />
+        ) : (
+          <ExternalLinkIcon className="size-3" />
+        ),
+    },
+    ...(opensWith === null
+      ? [
+          { key: "copied", text: "Copied", icon: <CheckIcon className="size-3" /> },
+          {
+            key: "failed",
+            text: "Could not copy",
+            icon: <TriangleWarningIcon className="size-3" />,
+          },
+        ]
+      : []),
+  ]
+  const shown = copy ?? "idle"
   return (
     <>
       <Tooltip open={open} onOpenChange={setOpen}>
         <TooltipTrigger
           closeOnClick={false}
           data-session-title
+          data-click={opensWith === null ? "copy" : "open"}
           data-copied={copy ?? ""}
           className={cn(
-            "block max-w-full min-w-0 cursor-copy truncate rounded-xs text-left font-medium tracking-[-0.005em] decoration-faint decoration-dotted underline-offset-[3px] outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tint",
+            "block max-w-full min-w-0 truncate rounded-xs text-left font-medium tracking-[-0.005em] decoration-faint decoration-dotted underline-offset-[3px] outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tint",
+            opensWith === null ? "cursor-copy" : "cursor-pointer",
             untitled ? "text-fg-2" : "text-fg"
           )}
           onClick={() => {
+            if (opensWith !== null) {
+              openAndAnnounce(info.key, opensWith)
+              return
+            }
             copyText(info.resumeCommand).then(
               () => show("copied"),
               () => show("failed")
@@ -216,20 +267,20 @@ function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
           <span className="font-mono text-cap font-normal break-all whitespace-normal">
             {info.resumeCommand}
           </span>
-          <span className="flex items-center gap-1 text-tiny opacity-70" data-resume-hint>
-            {copy === "copied" ? (
-              <>
-                <CheckIcon className="size-3" /> Copied
-              </>
-            ) : copy === "failed" ? (
-              <>
-                <TriangleWarningIcon className="size-3" /> Could not copy
-              </>
-            ) : (
-              <>
-                <CloneIcon className="size-3" /> Click to copy the resume command
-              </>
-            )}
+          <span className="grid text-tiny opacity-70" data-resume-hint>
+            {hints.map((hint) => (
+              <span
+                key={hint.key}
+                aria-hidden={hint.key !== shown}
+                data-hint-shown={hint.key === shown ? "" : undefined}
+                className={cn(
+                  "col-start-1 row-start-1 flex items-center gap-1 whitespace-nowrap",
+                  hint.key !== shown && "invisible"
+                )}
+              >
+                {hint.icon} {hint.text}
+              </span>
+            ))}
           </span>
         </TooltipContent>
       </Tooltip>
@@ -301,9 +352,10 @@ function Flags({ info }: { info: SessionInfo }) {
 
 /**
  * A session's actions, in its row's menu and its right-click menu alike. "Open session" comes
- * first and opens it in Claude Desktop (the owner works there most; the row's mark already says
- * which tool the session is from, so the item does not name the app), only for a session the
- * backend says Desktop can open; greyed out once its record is gone.
+ * first and opens it where it was started, as the backend's `opensWith` says (the row's mark
+ * already says which tool a session is from, so the item does not name the app or the
+ * terminal); only for a session that can be opened, greyed out once its record is gone or,
+ * for a terminal, its folder (`canOpenNow`).
  */
 export function SessionMenuItems({
   info,
@@ -317,18 +369,16 @@ export function SessionMenuItems({
   onPutBack: () => void
 }) {
   const name = sessionName(info, now)
+  const opensWith = info.opensWith
   return (
     <>
-      {info.opensInDesktop && (
+      {opensWith !== null && (
         <DropdownMenuItem
-          data-action="open-in-desktop"
-          disabled={info.recordMissing}
+          data-action="open-session"
+          data-opens-with={opensWith}
+          disabled={!canOpenNow(info)}
           onClick={() => {
-            openInClaudeDesktop(info.key).then(
-              () => announce("Handed the session to Claude Desktop"),
-              (error: unknown) =>
-                announce(`Could not open in Claude Desktop: ${messageOf(error)}`, true)
-            )
+            openAndAnnounce(info.key, opensWith)
           }}
         >
           <ExternalLinkIcon />

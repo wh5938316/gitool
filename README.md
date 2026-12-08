@@ -66,7 +66,7 @@ focus and marks. Each page shows the little that is enough, the rest on demand: 
 actions are in the "…" menu at its end (shown on hover, on keyboard focus and while open;
 a right-click on the row opens the same menu; a menu or a select opens and closes when the
 mouse button comes up, as Magpie's do, and pressing one shrinks what is inside it, never the
-box its popup is placed against), a task's details in a card on hovering its
+box its popup is placed against; a fold's toggle, as wide as its line, does the same), a task's details in a card on hovering its
 name and in its drawer, an error as one line with git's own words under "Details". What a
 menu item did (a copy, say) is said in a pill at the foot of the window. Motion is short
 and eased, and off when macOS asks for reduced motion.
@@ -160,42 +160,85 @@ Code Desktop, Codex's in the text colour; the name on hover), its title or, with
 ("Claude Code in app, Nov 20, 10:41"), where it ran (the folder's last part, the checkout's
 name for a checkout; whole on hover, copied on click; struck through and marked "gone" when
 it is not there), when it was last active there ("3 h ago", the exact time on hover) and any
-flags (moved by hand, deleted in Desktop, archived, record gone). A click on its name copies
-its resume command (shown whole on hover). Its menu ("…" or a right-click): "Open session",
-which opens it in Claude Desktop (first, and only for the sessions that can be, below; the
-row's mark already says which tool a session is from, so the item does not name the app), copy
-the resume command, open the folder in Finder (not offered when the folder is gone), copy the
+flags (moved by hand, deleted in Desktop, archived, record gone). A click on its name opens
+the session where it was started, as "Open session" below does, when it can be opened now (its
+record still there, and for a terminal its folder); otherwise it copies the resume command. The name's tooltip shows the
+title and the resume command whole and says what a click does. Its menu ("…" or a
+right-click): "Open session" (first, and only for the sessions that can be opened; the row's
+mark already says which tool a session is from, so the item does not name the app or the
+terminal), copy the
+resume command, open the folder in Finder (not offered when the folder is gone), copy the
 session id, move it to another task of the repository (a dialog that narrows the branches as
-you type) and, once moved, put it back where it was found. Opening the folder goes by the session's key: the
-backend looks the folder up and runs `/usr/bin/open` on it, so the page cannot have just any
-folder opened; in a self-test nothing is opened and the folder comes back unopened.
+you type) and, once moved, put it back where it was found. Opening the folder goes by the
+session's key: the backend looks the folder up and runs `/usr/bin/open` on it, so the page
+cannot have just any folder opened; in a self-test nothing is opened and the folder comes back
+unopened.
 
-**Open session.** `/usr/bin/open -u claude://resume?session=<id>`, the id being the
-one `claude --resume` takes (Desktop's index calls it `cliSessionId`, not its own
-`local_<uuid>`). This link is not a documented interface: the owner found that it opens the
-session in Claude Code Desktop, and Claude Code's documentation mentions it only in the example
-of one error message ("Couldn't open Claude Desktop"), with no parameters, versions or promise
-that it stays; it looks like what `/desktop` and `claude --desktop --resume <id>` hand to
-Desktop, which is a guess. Offered for Claude Code and Desktop sessions whose id is a UUID and
-whose resume command names no `CLAUDE_CONFIG_DIR`: the link goes to whichever app registered
-`claude://`, which would not know a session another configuration folder keeps (a second
-Desktop started with `CLAUDE_CONFIG_DIR`, say). A Desktop session whose transcript was never
-found counts as one of `~/.claude`, as for its resume command. Not for Codex. Greyed out once
-the record is gone. Like opening the folder it goes by the session's key, the link made in the
-backend from an id that has to look like a UUID (so nothing else can get into it); in a
-self-test nothing is opened and the link comes back unopened, and under `cargo test` the
-opener refuses. The status pill says it was handed to Desktop, or why not: "no app opens
-claude:// links (not installed?)" when `open` fails with LaunchServices' -10814 (the error the
-documentation shows for a Mac without Desktop), otherwise `open`'s own words without the link
-or the id. What the documentation says of continuing a session in Desktop
-(`claude --desktop --resume`): it needs a Claude subscription sign-in; a session open in
-another terminal or still running in the background is not moved over; Desktop continues the
-same session, not a copy.
+Opening a session's drawer puts the focus on the drawer, not on its first row (Tab goes on to
+it); and no tooltip opens on a focus that follows a click, only on hover and on keyboard focus.
+
+**Open session.** Where a session goes is decided by where it was started (`opensWith` on each
+session; `sessionOpen` takes the session's key and nothing else):
+
+| Started in              | Opens in                                                           | How                                             |
+| ----------------------- | ------------------------------------------------------------------ | ----------------------------------------------- |
+| Claude Code Desktop     | Claude Desktop                                                     | `/usr/bin/open -u claude://resume?session=<id>` |
+| Codex                   | the Codex app (or the ChatGPT desktop app, which keeps the scheme) | `/usr/bin/open -u codex://threads/<thread-id>`  |
+| Claude Code, a terminal | the terminal chosen in Settings, running its resume command        | `/usr/bin/open -a <the app> <script>.command`   |
+
+- Claude Desktop's link takes the id `claude --resume` takes (Desktop's index calls it
+  `cliSessionId`, not its own `local_<uuid>`). It is not a documented interface: the owner found
+  that it opens the session in Claude Code Desktop, and Claude Code's documentation mentions it
+  only in the example of one error message ("Couldn't open Claude Desktop"), with no
+  parameters, versions or promise that it stays; it looks like what `/desktop` and
+  `claude --desktop --resume <id>` hand to Desktop, which is a guess. What the documentation
+  says of continuing a session in Desktop: it needs a Claude subscription sign-in; a session
+  open in another terminal or still running in the background is not moved over; Desktop
+  continues the same session, not a copy.
+- The Codex app's link is documented (the Codex app's Commands page, "Deep links":
+  `codex://threads/<thread-id>`, "A local chat"), and Codex's own `/app` opens it. The thread
+  id is the `id` of a rollout's `session_meta` line, the id indexed here.
+- Offered only for an id that is a UUID (the link is made in the backend from it, so nothing
+  else can get into it) and for a session whose resume command names no `CLAUDE_CONFIG_DIR` or
+  `CODEX_HOME`: the link goes to whichever app registered the scheme, which would not know a
+  session another configuration folder keeps (a second Desktop started with
+  `CLAUDE_CONFIG_DIR`, say). A Desktop session whose transcript was never found counts as one of
+  `~/.claude`, as for its resume command. Greyed out once the record is gone.
+- In a self-test nothing is opened and the link comes back unopened; under `cargo test` the
+  opener refuses. The status pill says to which app it was handed, or why not: "no app opens
+  claude:// links (not installed?)" (or codex://) when `open` fails with LaunchServices' -10814
+  (the error the documentation shows for a Mac without Desktop), otherwise `open`'s own words
+  without the link or the id.
+- A terminal (`crates/gitool-core/src/terminal.rs`): Terminal (the default), Warp, iTerm2 or
+  Ghostty, chosen in Settings (kept in the database; the page sends one of those four, never a
+  path). Each is looked for in its usual place (`/System/Applications/Utilities/Terminal.app`,
+  `/Applications/Warp.app`, `/Applications/iTerm.app`, `/Applications/Ghostty.app`) when
+  Settings or "Open session" asks, never at startup, and launched by that path. The core writes
+  the session's resume command (the one the row shows, `CLAUDE_CONFIG_DIR` included) into a
+  script of its own in `$TMPDIR/gitool-resume` (a folder only its owner can enter; the script
+  readable and runnable by its owner only, under a random name with nothing of the session in
+  it) and has `open` give it to the terminal, as a double-click in Finder would. The script
+  deletes itself first, then runs the command in the person's own interactive shell
+  (`exec "${SHELL:-/bin/zsh}" -i -c '<command>'`), so `claude` is found as when they type it,
+  aliases and functions included. The app never deletes a script it has just handed over;
+  scripts left unrun for an hour are deleted the next time a session is opened in a terminal.
+  No AppleScript, no terminal's settings folder, no URL scheme. Warp documents opening a
+  `.command` file ("Files and links", Scripts); that it runs one in the script's folder with no
+  question, iTerm2 asking "OK to run …?" and Ghostty "Allow Ghostty to execute …?" first are
+  read in their sources only, and none of it has been tried by a test. Offered for a UUID id,
+  greyed out when the record or the folder is gone; refused, with no other terminal used
+  instead, when the chosen one is not installed ("Ghostty is not installed; pick another in
+  Settings"). The pill names the terminal ("Handed the session to Warp"), never the folder,
+  the id or the command. In a self-test no script is written and nothing is opened: the
+  terminal and the command come back unopened, and the self-test's list of installed
+  terminals is fixed (Terminal, Warp and iTerm2, not Ghostty).
 
 Settings has the folders scanned (each with its source and whether it is there), adding one
 (typed or chosen), stopping one, going back to the defaults, and the scan: running and how
 far, or what the last one found (per source on demand), with "Scan now". Changing the
-folders starts no scan.
+folders starts no scan. Then the terminal sessions started in a terminal resume in: a select of
+the four, those not installed listed but not to be picked; one chosen before it was removed
+stays chosen and says it is not installed.
 
 What is shown follows by itself: when a scan finishes every session query is marked stale
 (the one subscription to the scan status lives in `features/sessions/scan-status.ts`), and the
@@ -542,10 +585,15 @@ node bench/watch-selftest.mjs /tmp/gitool-watch
 # right-click first, an arrow key and a keyboard click still open it; the box its popup is
 # placed against does not scale while pressed and the popup holds still, the press played from
 # the stylesheets' :active rules, while a raw Base UI menu does open on a press alone and a
-# scaled box does move the popup; a plain button still gives as a whole), the tabs' thumb
-# gliding and standing still with less motion, the sidebar's spring, an inner box holding
-# the wheel only while it overflows, a row of Settings opening on a click, typing that moves
-# nothing. The runner adds and deletes a branch when the page asks (`ui-cue`).
+# scaled box does move the popup; a plain button still gives as a whole; a fold's toggle as
+# wide as a dialog, and one in Settings, keep their box while their chevron and words give, the
+# chevron's turn still its own, while a button as wide that gives as a whole moves its ends),
+# the tabs' thumb gliding and standing still with less motion, a page's view as wide when it
+# scrolls as when it does not (a short one not scrollable at all; a box with the room kept as
+# it was, `scrollbar-gutter: stable`, is the control that changes width), the sidebar's
+# spring, an inner box holding the wheel only while it overflows, a row of Settings opening on
+# a click, typing that moves nothing. The runner adds and deletes a branch when the page asks
+# (`ui-cue`).
 node bench/ui-selftest.mjs /tmp/gitool-ui
 
 # the operations on screen, offline, on a sample made afresh every run (under the temporary
@@ -628,9 +676,12 @@ click menu, the task page's menu button and status select drawn pressed (from th
 stylesheets' :active rules), tooltips, the hover card, drawers, dialogs, empty and error states, long names,
 the scroll capsule, the segmented control on another tab, the Appearance settings, and the
 session pages: counts, their tooltip, the drawer, a row's menus, the move dialog, a moved
-session, a folder that is gone, a menu with "Open session" (Claude Desktop) and the status
-pill of a failed open, the sessions page's four views, Settings' session folders,
-the last scan and the defaults), and saves a picture of each from the window's own web view (WebKit's snapshot, not a screen
+session, a folder that is gone, "Open session" for each destination (Claude Desktop's menu,
+tooltip and failed open; a terminal session handed to the terminal and refused when the chosen
+one is not installed; a Codex thread of the synthetic home's ~/.codex, which the runner
+writes, with its tooltip and menu), the sessions page's four views, Settings' session folders,
+the last scan, the defaults and the terminal (its select open, and one chosen that is not
+installed)), and saves a picture of each from the window's own web view (WebKit's snapshot, not a screen
 capture: no Screen Recording permission, and an unfocused window works). The session folders
 in Settings are synthetic in every launch: empty ones in the first three, and in the session
 pages' launch the sample's, with a synthetic home folder so the defaults pictured are
@@ -665,16 +716,25 @@ node bench/sessions-selftest.mjs /tmp/gitool-sessions
 
 # the session pages on screen, one launch, with a synthetic home folder and a fake login
 # shell: the task list's counts and leftovers (and no full list asked for), a task's drawer
-# (names, marks, times, folders), each row's menu and its right-click twin (copy the resume
-# command and the id with the clipboard replaced, open the folder with the opener replaced and
-# the backend's answer checked; "Open session" (Claude Desktop) first for D2, the sample's one
-# session of the synthetic home's ~/.claude, and absent for Codex and another configuration
-# folder, the link the backend makes for it, the status pill after it and after a failed open
-# (not cut short), the backend refusing the others, and the item greyed out once the runner
-# deletes D2's record), moving a session by hand and putting it back, the
+# (names, marks, times, folders; nothing popped up as it opens and the focus not on a row; a
+# focus that follows a click opens no tooltip, one that follows a key does), each row's menu
+# and its right-click twin (copy the resume command and the id with the clipboard replaced,
+# open the folder with the opener replaced and the backend's answer checked; "Open session"
+# first for D2, the sample's one session of the synthetic home's ~/.claude, to Claude Desktop,
+# and for CX, a Codex thread the runner writes into the synthetic home's ~/.codex, to the Codex
+# app, absent for C1, a Codex session of another CODEX_HOME, the link the backend makes for
+# each, a click on their names doing the same and copying nothing while C1's name copies, the
+# status pill after it and after a failed open (not cut short), the backend refusing C1; for S9,
+# started in a terminal and kept in another CLAUDE_CONFIG_DIR, to the chosen terminal: the
+# terminal and S9's own resume command coming back unopened, the pill naming the terminal, a
+# chosen terminal that is not installed refused; the item greyed out once the runner deletes
+# D2's record and once S8's folder is removed, their names copying then), moving a
+# session by hand and putting it back, the
 # repository's sessions in each view, the counts following a scan, a renamed branch and a
 # removed worktree without a reload (the runner changes the sample on `sessions-ui-cue`),
-# Settings' folders (add, refuse a relative one, stop, the defaults and back) and Scan now;
+# Settings' folders (add, refuse a relative one, stop, the defaults and back) and Scan now,
+# and its terminal (one chosen before it was removed says so, Warp picked in the select has S9
+# handed to Warp, one not installed cannot be picked, back to Terminal);
 # then a repository with 2,000 sessions (`--bulk <n>` for another number): the time to its
 # counts and its first rows, the list's size, the rows and elements in the page at its top,
 # middle and end, the biggest task's drawer, coming back to the list where it was left, and

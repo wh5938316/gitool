@@ -16,11 +16,12 @@ use gitool_core::operations::{
 };
 use gitool_core::repository::{self, Added, Repository, RepositoryOverview};
 use gitool_core::sessions::{
-    self, RepositorySessions, ScanLimits, ScanStatus, Schedule, SessionIndexer, SessionRoot,
-    SessionRoots,
+    self, OpenWith, RepositorySessions, ScanLimits, ScanStatus, Schedule, SessionIndexer,
+    SessionOpened, SessionRoot, SessionRoots,
 };
 use gitool_core::status::{self, LocationStatus};
 use gitool_core::store::{self, Store, TaskNote, TaskStatus};
+use gitool_core::terminal::{self, TerminalApp, TerminalChoice};
 use gitool_core::tools::{self, Resolution, Tool, ToolsReport};
 use gitool_core::watch::{ChangeBatch, WatchStatus, WatchedRepository, Watcher};
 use tauri::Manager;
@@ -778,22 +779,81 @@ async fn session_open_folder(app: tauri::AppHandle, session: i64) -> Result<Stri
     .await
 }
 
-/// Has Claude Desktop open a session through its `claude://resume?session=<id>` link and says
-/// which link it was. The page names the session, never a link or an id: the link is made in
-/// the core, from the session's id, and only for a session that has one there. A self-test
-/// never opens anything (Desktop would come up in front of whoever is at the machine): it gets
-/// the link back unopened, to check what would have been opened.
+/// Which terminals are installed: looked for in their places on this disk, or, in a self-test,
+/// a fixed list (Terminal, Warp and iTerm2, not Ghostty) whatever this machine has.
+fn installed_terminals() -> terminal::Installed {
+    if selftest::active() {
+        terminal::Installed::synthetic()
+    } else {
+        terminal::Installed::look(Path::new("/"))
+    }
+}
+
+/// "Open session": opens a session where it was started and says where it went. A session
+/// started in Claude Code Desktop goes to Desktop and a Codex session to the Codex app, each by
+/// its link (`claude://`, `codex://`); a Claude Code session started in a terminal goes to the
+/// terminal chosen in Settings, which runs its resume command. The page names the session,
+/// never a link, an id or a command: what to open is decided in the core, from the session's
+/// row. A self-test never opens anything and writes no script (an app would come up in front
+/// of whoever is at the machine): it gets the link or the command back, to check.
 #[tauri::command]
-async fn session_open_in_desktop(app: tauri::AppHandle, session: i64) -> Result<String, String> {
-    let link = with_store(app, move |store| {
-        sessions::desktop_link(store, session, &sessions::home()).map_err(|error| error.to_string())
+async fn session_open(app: tauri::AppHandle, session: i64) -> Result<SessionOpened, String> {
+    let (opening, chosen) = with_store(app, move |store| {
+        let opening = sessions::opening(store, session, &sessions::home())
+            .map_err(|error| error.to_string())?;
+        let chosen = terminal::chosen(store).map_err(|error| error.to_string())?;
+        Ok((opening, chosen))
     })
     .await?;
-    if selftest::active() {
-        return Ok(link.as_str().to_owned());
+    match opening {
+        sessions::Opening::App(link) => {
+            let opened = SessionOpened {
+                opens_with: link.app(),
+                terminal: None,
+                terminal_name: None,
+                unopened: selftest::active().then(|| link.as_str().to_owned()),
+            };
+            if !selftest::active() {
+                blocking(move || gitool_core::opener::open_session_link(&link)).await?;
+            }
+            Ok(opened)
+        }
+        sessions::Opening::Terminal { command } => {
+            let launch =
+                blocking(move || terminal::plan(chosen, &installed_terminals(), command)).await?;
+            let opened = SessionOpened {
+                opens_with: OpenWith::Terminal,
+                terminal: Some(launch.terminal()),
+                terminal_name: Some(launch.terminal().name().to_owned()),
+                unopened: selftest::active().then(|| launch.command().to_owned()),
+            };
+            if !selftest::active() {
+                blocking(move || terminal::launch(&launch, &terminal::scripts_dir())).await?;
+            }
+            Ok(opened)
+        }
     }
-    blocking(move || {
-        gitool_core::opener::open_desktop_link(&link).map(|()| link.as_str().to_owned())
+}
+
+/// The terminal sessions started in a terminal are resumed in, and which terminals are
+/// installed (looked for now, not at startup).
+#[tauri::command]
+async fn terminal_info(app: tauri::AppHandle) -> Result<TerminalChoice, String> {
+    with_store(app, |store| {
+        terminal::choice(store, &installed_terminals()).map_err(|error| error.to_string())
+    })
+    .await
+}
+
+/// Chooses that terminal; one that is not installed is taken too (opening then says so).
+#[tauri::command]
+async fn terminal_set(
+    app: tauri::AppHandle,
+    terminal: TerminalApp,
+) -> Result<TerminalChoice, String> {
+    with_store(app, move |store| {
+        terminal::choose(store, terminal).map_err(|error| error.to_string())?;
+        terminal::choice(store, &installed_terminals()).map_err(|error| error.to_string())
     })
     .await
 }
@@ -871,7 +931,9 @@ pub fn run() {
             session_bind,
             session_unbind,
             session_open_folder,
-            session_open_in_desktop,
+            session_open,
+            terminal_info,
+            terminal_set,
             session_roots,
             session_roots_set,
             operation_previews,

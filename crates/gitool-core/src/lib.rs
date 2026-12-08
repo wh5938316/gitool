@@ -16,6 +16,7 @@ pub mod sessions;
 pub mod staging;
 pub mod status;
 pub mod store;
+pub mod terminal;
 pub mod tools;
 mod untracked;
 pub mod watch;

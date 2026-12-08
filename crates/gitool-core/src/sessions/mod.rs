@@ -29,11 +29,11 @@ use ts_rs::TS;
 pub use db::{BindError, bind, unbind};
 pub use indexer::{Schedule, SessionIndexer, open_for_scan};
 pub use matching::{
-    FolderError, LinkError, RepositoryShape, ShapeLocation, desktop_link, for_repository,
+    FolderError, Opening, OpeningError, RepositoryShape, ShapeLocation, for_repository, opening,
     read_shape, session_folder,
 };
 pub use parse::usable_branch;
-pub use paths::{DesktopLink, Resumer, is_within, normalize, resume_command, shell_quote};
+pub use paths::{Resumer, SessionLink, is_within, normalize, resume_command, shell_quote};
 pub use roots::{ROOTS_SETTING, RootsError, default_roots, describe, roots, set_roots};
 pub use scan::{ScanLimits, scan};
 
@@ -58,6 +58,37 @@ pub enum SessionSource {
     ClaudeDesktop,
     /// Codex. Root: its home (`~/.codex`, or what `CODEX_HOME` names).
     Codex,
+}
+
+/// Where "Open session" opens a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum OpenWith {
+    /// A session started in Claude Code Desktop: its `claude://` link.
+    ClaudeDesktop,
+    /// A Codex session: its `codex://` link, which the Codex app (or the ChatGPT desktop app,
+    /// which keeps the scheme) opens.
+    CodexApp,
+    /// A Claude Code session started in a terminal: the terminal chosen in Settings, running
+    /// its resume command (`terminal.rs`).
+    Terminal,
+}
+
+/// What "Open session" did: where the session went, and, in a self-test (which opens
+/// nothing), what would have been handed over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SessionOpened {
+    pub opens_with: OpenWith,
+    /// The terminal it was handed to, for a session resumed in a terminal.
+    pub terminal: Option<crate::terminal::TerminalApp>,
+    /// That terminal's name ("Warp"), for the status pill.
+    pub terminal_name: Option<String>,
+    /// Only in a self-test: the link, or the command the terminal would have run. Never set
+    /// otherwise, so the session's id and folder do not travel for nothing.
+    pub unopened: Option<String>,
 }
 
 /// A directory to scan, and which agent's records it holds.
@@ -256,11 +287,13 @@ pub struct SessionInfo {
     /// even when the directory is gone: it says so on its own, and works again if the
     /// directory comes back.
     pub resume_command: String,
-    /// Claude Desktop can be asked to open it (`desktop_link`): a Claude Code or Desktop
-    /// session from the default configuration folder (its resume command names none) whose id
-    /// is a UUID. Says nothing of whether its record is still there (`record_missing`); opening
-    /// is refused when it is not.
-    pub opens_in_desktop: bool,
+    /// Where "Open session" opens it (`opening`), decided by where it was started; `null` when
+    /// it cannot be opened: an id that is not a UUID, or a link for a session from another
+    /// configuration folder than the default (its resume command names one; a terminal is
+    /// still offered). Says nothing of whether its record is still there (`record_missing`) or,
+    /// for a terminal, whether its folder is (`directory_exists`): opening is refused when
+    /// either is gone.
+    pub opens_with: Option<OpenWith>,
     /// None of the files it was read from exists any more (the agent cleaned it up); the
     /// index keeps it.
     pub record_missing: bool,

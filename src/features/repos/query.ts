@@ -46,6 +46,8 @@ export const queryKeys = {
     ["repository", id, "sessions", "list", shape] as const,
   /** The folders scanned for session records. */
   sessionRoots: ["session-roots"] as const,
+  /** The terminal terminal sessions resume in, and which terminals are installed. */
+  terminals: ["terminals"] as const,
   /** Where PATH came from, and which git and gh are used. */
   tools: ["tools"] as const,
   watchStatus: ["watch-status"] as const,

@@ -1,9 +1,7 @@
-import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
 import { cn } from "cn"
-import { useState } from "react"
 
-import { ChevronRightIcon } from "@/components/icons"
 import { Dot } from "@/components/status"
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { TextWithPaths } from "@/features/paths/PathLabel"
 import type { PathForm } from "@/features/paths/short-path"
 
@@ -30,13 +28,10 @@ export function ErrorNotice({
   pathForm?: PathForm
   className?: string
 } & Omit<React.ComponentProps<"div">, "title">) {
-  const [open, setOpen] = useState(false)
   const text = message?.trim() ?? ""
   const summary = firstLine(text)
   return (
-    <CollapsiblePrimitive.Root
-      open={open}
-      onOpenChange={setOpen}
+    <Collapsible
       render={
         <div
           role="alert"
@@ -57,30 +52,19 @@ export function ErrorNotice({
           )}
         </p>
         {text !== "" && (
-          <CollapsiblePrimitive.Trigger
-            data-error-details-toggle
-            className="mp-press flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-cap text-ctl outline-none hover:bg-pill hover:text-fg"
-          >
-            Details
-            <ChevronRightIcon
-              className={cn(
-                "size-3 transition-transform duration-200 ease-mp-out",
-                open && "rotate-90"
-              )}
-            />
-          </CollapsiblePrimitive.Trigger>
+          <CollapsibleTrigger data-error-details-toggle placement="end" label="Details" />
         )}
       </div>
       {text !== "" && (
-        <CollapsiblePrimitive.Panel keepMounted className="mp-collapse">
+        <CollapsiblePanel>
           <pre
             data-error-detail
             className="mx-3 mb-2.5 max-h-60 overflow-auto rounded-lg bg-pill px-2.5 py-2 leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-fg-2"
           >
             <TextWithPaths text={text} paths={paths} form={pathForm} />
           </pre>
-        </CollapsiblePrimitive.Panel>
+        </CollapsiblePanel>
       )}
-    </CollapsiblePrimitive.Root>
+    </Collapsible>
   )
 }
