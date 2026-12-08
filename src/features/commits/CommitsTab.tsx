@@ -154,8 +154,10 @@ export function CommitsTab({
   const opened = commit === undefined ? undefined : (find(own, commit) ?? find(earlier, commit))
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col" data-commits={plan.branch}>
-      <div className="flex min-h-0 flex-1 flex-col" inert={commit !== undefined}>
+    // min-w-0: in the tab's panel (a row) a long subject would otherwise widen the whole tab
+    // past the window instead of being cut.
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-commits={plan.branch}>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={commit !== undefined}>
         <PageView
           memoryKey={`commits\u0000${repositoryId}\u0000${plan.branch}`}
           className="gap-2.5 pt-2.5"

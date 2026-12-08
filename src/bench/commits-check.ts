@@ -139,8 +139,12 @@ async function diffFiles(what: string): Promise<Array<string>> {
 async function scrollTo(target: HTMLElement | null) {
   const view = target?.closest<HTMLElement>("[data-page-view]")
   if (target === null || view === null || view === undefined) return
-  view.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100 }))
-  target.scrollIntoView({ block: "center" })
+  const box = view.getBoundingClientRect()
+  const by =
+    target.getBoundingClientRect().top - box.top - (view.clientHeight - target.offsetHeight) / 2
+  view.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: by }))
+  // The view alone: scrollIntoView would scroll every box around it too.
+  view.scrollTop += by
   await sleep(300)
 }
 

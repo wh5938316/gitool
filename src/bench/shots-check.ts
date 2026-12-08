@@ -1036,7 +1036,17 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
     const earlier = one('[data-action="commits-earlier"]')
     if (earlier !== null) press(earlier)
     await element("the shared history", '[data-commit-part="shared"][data-reading="false"]')
-    one('[data-commit-part="shared"]')?.scrollIntoView({ block: "start" })
+    // The list's own view only (scrollIntoView would move every box around it).
+    const sharedPart = one('[data-commit-part="shared"]')
+    const listView = sharedPart?.closest<HTMLElement>("[data-page-view]")
+    if (sharedPart != null && listView != null) {
+      const by = sharedPart.getBoundingClientRect().top - listView.getBoundingClientRect().top - 8
+      // A wheel first, as a person's scroll: the keeper puts back scrolls it takes for the page's.
+      listView.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: by })
+      )
+      listView.scrollTop += by
+    }
     await snap("commits", "earlier-history")
 
     log(`${scheme}: a merge, and a message unfolded`)

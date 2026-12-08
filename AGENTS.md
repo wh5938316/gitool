@@ -17,12 +17,16 @@
 - **agent 会话目录只读**（`~/.claude`、`~/.codex`、Desktop 的 `claude-code-sessions` 等扫描根）：扫描器绝不往里写。测试、自测、样本一律用手写合成的目录树放在系统临时目录，靠可配置的扫描根指过去；自测模式下索引器不会自己扫描（`Schedule::manual()`），自测必须先 `sessionRootsSet` 再 `sessionScan`。会打开设置页的自测也要先 `sessionRootsSet`（合成目录或空数组）：设置页会查每个扫描根是否存在，而默认的扫描根是本人的目录。在真实目录上测性能只能用 `examples/sessions.rs scan`，数据库放临时目录、跑完删除，只输出汇总数字；它的输出和扫描摘要（`ScanSummary`）都只有计数，不要往里加路径、id、标题或错误原文。
 - **会话的归属不入库**：会话属于哪个仓库、任务、位置，每次查询时对着 `git worktree list` 和分支列表现算（`sessions::for_repository`），库里只存扫到的事实和手动绑定。
 - **改仓库的操作只有一个入口**：fetch、pull、push、合并、开 PR 一律经 `operations::preview`（只读）和 `operations::run`。`run` 接收预览时读到的快照，执行前重读一遍，有任何不同就拒绝。每一步的命令用 `git::step_command` 加 `prompt_free` 构造（没有终端、不等编辑器和提示），gh 一律经 `github::gh_command`。预览显示的命令和执行的命令出自同一个 `plan()`。不要在别处拼会写仓库或联网的命令，也不要加任何形式的强推。
-- **测试和自测是离线的**（`guard.rs`）：`cargo test` 和带 `GITOOL_SELFTEST` 的进程里，git 只允许 `file` 协议、不读全局和系统配置，不在临时目录下的 gh 一律不运行，改仓库的操作拒绝临时目录以外的仓库。样本放在系统临时目录，远端用本地裸仓库，gh 用 `bench/fake-gh.mjs`；每个样本仓库要自己配提交身份。不要为了让某个测试通过去放宽这道护栏，也不要查询真实仓库来了解 gh 的输出，看 `--help` 和手册。
+  - 暂存、取消暂存、提交也是这个入口里的操作（`Operation::Stage`、`Unstage`、`Commit`）。暂存和取消暂存在界面上不弹确认框，经 `operations::run_now`（先 preview、再用那份快照 run，所以读两遍）；提交照常先预览、确认。不要在别处写索引。
+  - 页面只传位置和指纹（哪个文件、旧侧或新侧的行号），不传补丁文本。暂存的内容由核心拼出新版本（`staging/lines.rs`），用 `git hash-object -w` 和 `git update-index --index-info` 写入，不要改用补丁加 `git apply`。
+  - `diff.rs` 的 `UNCOMMITTED_PINNED`（Uncommitted 目标钉死的 diff 选项）不要随手改：页面画的 diff 和核心暂存时读的 diff 必须逐行一致。
+  - 提交不加 `--no-verify`、`--amend`、`--allow-empty`、`-a`；`index.lock` 被占时失败一次并带回 git 的原话，不重试，不碰锁文件。
+- **测试和自测是离线的**（`guard.rs`）：`cargo test` 和带 `GITOOL_SELFTEST` 的进程里，git 只允许 `file` 协议、不读全局和系统配置，不在临时目录下的 gh 一律不运行，改仓库的操作拒绝临时目录以外的仓库。样本放在系统临时目录，远端用本地裸仓库，gh 用 `bench/fake-gh.mjs`；每个样本仓库要自己配提交身份。不要为了让某个测试通过去放宽这道护栏，也不要查询真实仓库来了解 gh 的输出，看 `--help` 和手册。会在测试仓库里提交、之后又复制或逐文件比较这个仓库的测试，要先设 `maintenance.auto false` 和 `gc.auto 0`：否则 git 在提交之后自动打包对象，文件会在比较中途消失。
 - **扫描状态只订阅一次**：`sessionScanSubscribe` 只在 `src/features/sessions/scan-status.ts` 里调用，后端只保留一个订阅通道，第二个订阅会顶掉第一个；别处用 `onScanStatus` 或 `useScanStatus`。会话查询的键带着分支和检出的指纹（`shapeKey`），分支或 worktree 变了才重取，改文件不会。
 - **打开目录只认会话的 key**：`session_open_folder` 不收路径，目录在核心 crate 里按 key 解析（`sessions::session_folder`），页面因此没法让应用打开任意目录。`opener.rs` 用绝对路径调 `/usr/bin/open`，属于上面“用绝对路径调的系统程序”那一类例外。自测里它什么都不打开，只把目录交回来供检查。
 - **大数据不走 JSON**：补丁这类内容用 `tauri::ipc::Response`（原始字节）或 `Channel` 流式传。
 - **依赖版本现查**：`npm view <包> version`、`cargo info <crate>`。Tauri 相关包锁精确版本，其余用最新稳定版。
-- **改动 diff 的加载或渲染后重跑基准**（`README.md` 有命令），并在汇报里给出数字。基准同时检查代码是否真的上了色：只看帧率会被"什么都没画"的配置骗。
+- **大 diff 的滚动测试默认不跑**：基准（`bench/run.mjs`）、`bench/wheel-selftest.mjs`、`bench/line-marks-selftest.mjs` 都会在侧屏开窗口滚动大 diff。负责人 2026-12-07 的原话：“后面不需要再进行大规模diff滚动测试了，不是已经过了嘛，再反复测试也没有意义，还在侧屏晃的我不舒服”。下面的具体做法是主会话据这句话定的，负责人没有逐条确认。改了 diff 的加载、渲染或滚动、认为确实可能变慢时，不要自己跑：在汇报里写明为什么想跑，由主会话去问负责人，同意了才跑一遍；没跑就在汇报里写“没有测滚动性能”。命令在 `README.md`。基准同时检查代码是否真的上了色：只看帧率会被"什么都没画"的配置骗。
 - **界面信息分层展示**（`docs/requirements.md` 的"界面"一节）：默认只显示够用的那一小部分，细节放进 tooltip、hover card、drawer。路径一律不完整显示：只显示最后一段，悬停看完整路径，点击复制并给出反馈。自测不能写用户真实的剪贴板。
 - **界面按 Magpie 的设计语言**（`docs/ui-magpie-reference.md`，令牌在 `src/index.css`）：行的操作放进行尾的 "…" 菜单（`src/components/row-menu.tsx`），右键打开同一个菜单，不要在行里排一排按钮；悬停才出现的控件也要在键盘焦点和其菜单打开时出现。自测只能检查"菜单打开时出现"：页面里造不出 `:hover`，也造不出键盘焦点（自测窗口不是 key window，`:focus` 和 `:focus-visible` 都不匹配），这两项要人按 Tab 看。菜单项做完的事用底部状态胶囊说（`announce`/`copyAndAnnounce`）。
 - **图标只用 `src/components/icons.tsx` 里的 Nucleo micro 组件**（20px 网格、2px 描边）。不要再装 lucide 或别的图标库，不要混用 Nucleo 的其他家族，不要自己画，不要给图标传 `strokeWidth`；尺寸靠 `size-*` 或父级的 `[&_svg]` 规则。
@@ -31,9 +35,15 @@
   - 会话来源的三个标志在 `src/components/brand-icons.tsx`，是 Anthropic 和 OpenAI 的商标，只用来标明会话出自哪个工具，不当通用图标用；Codex 的跟随正文颜色。表示“会话”这个概念的通用图标是 `ChatBotIcon`。
   - 许可上的限制见 `docs/requirements.md` 的“界面”一节：仓库公开之前要先看那一条。
 - **改了界面要截图自己看**：`node bench/shots.mjs <目录>` 在合成样本上走一遍各页，两种配色都存图。截图用 WebView 自己的快照（`selftest_snapshot`），不要用 `screencapture` 或任何要屏幕录制权限的东西，也不要用系统级的鼠标键盘注入（cliclick、AppleScript、CGEvent 之类）；新的页面状态加进 `src/bench/shots-check.ts`。
-- **页面不乱动**（Magpie 的滚动规则，`src/features/scroll`）：会滚动的页面用 `PageView`（`src/components/page.tsx`），列表的行带 `data-scroll-key`，这样点击、打字、数据刷新都不会让读者正在看的那一行移位。`[data-page-view]` 上关掉了浏览器自带的滚动锚定（`overflow-anchor: none`），位置只由 `keeper.ts` 管，不要再加第二套。不要在 `wheel`、`scroll` 这类每帧都来的事件里读布局（`scrollHeight`、`getComputedStyle` 等）：diff 滚动时每帧都在换行，读一次就强制排版一次；`holds.ts` 的做法是每个滚轮手势量一次，并等这一帧画完再量。改了滚轮路径或外壳里的全局监听后跑 `node bench/wheel-selftest.mjs <基准样本目录>`（在任务页里用滚轮事件滚大 diff，只报告帧时间），基准测不到这条路径。
+- **页面不乱动**（Magpie 的滚动规则，`src/features/scroll`）：会滚动的页面用 `PageView`（`src/components/page.tsx`），列表的行带 `data-scroll-key`，这样点击、打字、数据刷新都不会让读者正在看的那一行移位。`[data-page-view]` 上关掉了浏览器自带的滚动锚定（`overflow-anchor: none`），位置只由 `keeper.ts` 管，不要再加第二套。不要在 `wheel`、`scroll` 这类每帧都来的事件里读布局（`scrollHeight`、`getComputedStyle` 等）：diff 滚动时每帧都在换行，读一次就强制排版一次；`holds.ts` 的做法是每个滚轮手势量一次，并等这一帧画完再量。滚轮路径和外壳里的全局监听由 `node bench/wheel-selftest.mjs <基准样本目录>` 测（在任务页里用滚轮事件滚大 diff，只报告帧时间），基准测不到这条路径；它也是上面说的滚动测试，先问再跑。
 - **弹出来的东西打开之后也不乱动**：对话框一律顶边固定（`src/components/ui/dialog.tsx` 的 `DIALOG_PLACE`，距离是 `src/index.css` 的 `--mp-dialog-top`），不要垂直居中，内容变多只往下长。要等数据的对话框先画和结果同形的占位（`OperationDialog` 的 `readingShape`）。菜单里随异步答案变化的文字要定宽、定高；菜单里有哪些项在打开那一刻定下，开着的时候不增不减（菜单关上就卸载，下次打开重新读）。
   - 合成样本上答案几乎立刻回来，“等待中”的状态在自测里一闪而过，这类毛病就是这样漏掉的。要检查等待中的状态，用 `src/bench/hold-still.ts` 的 `holdPreviews()` 把答案扣住再放行，不要在产品代码里加延迟。
+- **弹出层的触发器在鼠标松开时打开和关闭**（菜单的按钮、选择框；Magpie 也是这样）。按下就打开的话，按钮按下时缩小，弹出层按缩小了的按钮定位，松开时跟着挪一下，负责人 2026-12-07 指出过。
+  - 做法在 `src/components/ui/press.ts` 的 `OPEN_ON_RELEASE`：鼠标和触控笔的 pointerdown、mousedown 上调 `preventBaseUIHandler()`，让 Base UI 不在按下时打开，由随后的 click 开关。键盘、触摸、右键菜单不变。
+  - 弹出层定位所参照的元素带 `data-press-anchor`，按下时不缩放；缩小的是它里面带 `data-press-face` 的那一层（规则在 `src/index.css`）。普通按钮照旧整体缩小。
+  - 新加的菜单触发器、选择框照 `src/components/ui/dropdown-menu.tsx`、`select.tsx` 的写法，不要直接用 Base UI 的触发器。检查在 `src/bench/press-check.tsx`（`ui` 自测里），里面有一组“按下就开、整体缩放”的对照，用来证明检查抓得到问题。
+  - `preventBaseUIHandler()` 的标记会随事件冒泡，触发器外层元素上同一事件的 Base UI 处理也会被跳过。在触发器外面再套 Base UI 组件时要想到这一点。
+  - 自测造不出真的 `:active`：它把样式表里的 `:active` 规则搬到元素上来演，真实鼠标按住时的样子要人看。
 - **unsafe**：工作区禁止 unsafe，`src-tauri` 改成 deny，只有 `selftest.rs` 里调 WebKit 截图的 `snapshot` 模块用 `#[allow(unsafe_code)]`。新的 unsafe 同样限定在一个模块里并写明理由。
 - **代码和注释用英文，文档用中文。** 注释写"为什么"和不明显的约束，不复述代码。
 - 给纯逻辑写测试。Rust 测试可以用真实的 git 建临时仓库（见 `diff.rs` 的测试）。
@@ -60,9 +70,11 @@ node bench/launch.mjs ping
 验证不要一遍遍重复跑。负责人 2026-12-06 的原话是“后续不需要再一遍遍测这些了吧”；下面的具体做法是主会话据此定的，负责人没有逐条确认：
 
 - 改动之后，相关的自测各跑**一遍**。重复跑只用于追一个偶发失败或定位性能差异，查清就停，汇报里写明跑了几遍、为什么。
-- 基准只在 diff 的加载、渲染或滚动相关代码变了的时候跑，跑一遍，没达标才再跑。怀疑变慢时，用两个构建交替着比，不要拿单独的一遍下结论：同一个构建在忙的机器上 p95 会在 18 到 22 ms 之间摆动。
+- 基准、wheel、line-marks 这三个滚动大 diff 的测试默认不跑，见上面“大 diff 的滚动测试默认不跑”。负责人同意跑的时候：跑一遍；没达标、要判断是不是变慢了，再问一次能不能用两个构建交替着比，不要拿单独的一遍下结论（同一个构建在忙的机器上 p95 会在 18 到 22 ms 之间摆动）。
+- 其他自测也会在侧屏开窗口：只跑和改动有关的，各一遍。
 - 每次运行的原始输出连同时间、负载、对应的构建留在临时目录里并在汇报中列出，主会话读日志验收，不再整套重跑。
-- 整套自测现在包括：`ping`、`operations`、`tasks`、`ui`、`tools`、`sessions`、`sessions-ui`、`watch`（各自的 runner 在 `bench/`），加上截图。
+- 整套自测现在包括：`ping`、`operations`、`tasks`、`ui`、`tools`、`sessions`、`sessions-ui`、`watch`、`commits`（各自的 runner 在 `bench/`），加上截图。`line-marks` 不在其中：它是按行标记的测量，评估按行提交、改 diff 的行渲染或升级 `@pierre/diffs` 时才用，而且属于先问再跑的滚动测试。
+- `watch` 自测里那 30 秒空闲期间，窗口要是从外面得到了焦点（有人点了它或切到它），TanStack 会重取查询，`idleRefreshesNothing` 就失败。这种失败先看结果里的 `idle.focusAt` 和 `watchEvents`：有焦点记录而文件事件是 0，就是这个原因，重跑那一遍。
 - 改了界面时先跑截图、自己看过、修完看得见的毛病，再跑那一遍整套自测。做会话页面时是整套跑完才看截图，看出三处毛病后整套又跑了一遍。
 - 自测的结论有四种：PASS、FAIL、VOID、INCOMPLETE。VOID 是窗口没被绘制或机器睡过，什么都没法判断（runner 退出码 3，直接启动应用时是 4）；它不算通过也不算失败，条件恢复后重跑那一遍。VOID 之前已经失败的检查仍算 FAIL。`bench/run.mjs` 在产品视图没达标时退出码是 1。
 - 只有一块屏幕时不要启动任何自测窗口（包括 `ping`），除非负责人明确说可以：那时窗口会置顶并抢走键盘焦点（下一段说的是应用在单屏时的行为，不是说可以随时这么跑）。`bench/launch.mjs` 在每一次启动前自己查：开着盖且至少两块屏幕在线才启动，查不出来也不启动，这时 runner 打印 `NOT LAUNCHED` 并以退出码 5 结束，不算通过也不算失败。所以自测一律经 runner 或 `node bench/launch.mjs <模式>` 启动，不要直接运行二进制（那样绕过了这道检查）。`GITOOL_SELFTEST_ONE_DISPLAY_OK=1` 只有负责人说了一块屏幕也行时才能设。没启动就交回主会话，不要空等。
@@ -87,6 +99,15 @@ node bench/launch.mjs ping
   - 预览回来时仍然会变的：对话框的标题文字；开 PR 的表单底部往下长约 40px（分支名长、说明多时更多），因为占位的行数是按样本估的。
   - 打开菜单时仓库的 PR 还没读到的话，“Open pull request…” 会一直显示到下次打开；点它时预览会说明为什么不能开。
   - 合并冲突的对话框正文顶上多出约 12px 空白（说明为空时仍画了一个空列表），是原有的小毛病，没改。
+- 按压、提交记录、按行提交（2026-12-07）：
+  - 按压：没有人看过的有真实鼠标按住时的 `:active` 缩放、Tab 移动时的焦点环（"…" 按钮、状态选择框、Commits 行里的标题链接、短哈希、行菜单）、“减少动效”打开时的表现。按住、拖到菜单项上再松开来选的手势没有了。
+  - 提交记录：只在合成样本上看过。列表没有虚拟化，每页 50 条，重取时最多 500 条。只有标题链接和菜单能打开一条提交，不是整行可点。“Copy message” 要先读一次详情。一条提交的 diff 不会自动重载。只有一行标题的提交也显示 “Message” 折叠（为了顶部高度不变）。基线自己的历史那一节标题后面没有数量。
+  - 提交记录的列表键在概览每次更新时都重问一次，包括改文件之后（一次 `for-each-ref`，不重取分页）。
+  - 没有检出、又没有 “Committed vs base” 标签的分支（没检出的基线本地分支、没有基线的仓库里的分支、和基线没有共同历史的分支）现在直接落在 Commits 标签，以前显示一句 “Not checked out anywhere…”。
+  - 按行暂存和提交的核心只被 `cargo test` 和例子程序执行过，页面上还没有入口。没有被任何测试覆盖的：提交在 300 秒时限处被停掉、`git add -N` 留下的条目、SHA-256 的仓库、真实仓库上的耗时。一处改动里有内容相同的行时，显示为已暂存的可能不是点的那一行（内容一样）。一次暂存多个文件时，新版本会短暂写进系统临时目录下自己的文件夹，用完即删。
+  - 行标记的测量（`line-marks`，1 遍）：每隔一行标一个、共 3.6 万个标记，开关一次约两帧画完、不重新分词，滚动 p95 关 18 ms、开 19 ms。用的是 `@pierre/diffs` 1.7.2 没写进文档的行装饰钩子（`DiffHunksRenderer.getUnifiedLineDecoration` / `getSplitLineDecoration`），测量代码是给原型打补丁；正式用之前要负责人决定是否锁住这个库的版本。
+  - diff 的 item 没有设 `cacheKey`：滚出视口的文件滚回来要重新分词。
+  - 页面从不用滚动变成要滚动时，内容区会宽 9px（任务列表、设置页、Commits 标签都这样；在 2026-12-07 的截图上量到，当时接着外接显示器）。`PageView` 上的 `scrollbar-gutter: stable` 本来是为了不让内容在滚动条出现时移位，实际效果相反，原因没查。在 Commits 标签里点 “Show earlier history” 就能看到列表变宽。
 - 图标（2026-12-07 换成 Nucleo micro）：
   - 换完后基准跑了 2 遍，两遍都以退出码 1 结束：第 1 遍默认上限视图 p95 22 ms，第 2 遍不设上限视图 p95 22 ms，其余视图和对照都是 19 ms，负载约 6，负责人自己开着的一个 gitool 也在运行。和上一个构建没有交替比过，所以没有结论。diff 相关的改动只有 `DiffStatus` 里“加载中”和“没有改动”两个图标，有文件显示出来后它们就不在页面里了。
   - 没有在应用里看过的：草稿 PR 的标记（操作样本里没有草稿 PR）、diff 加载时的转圈。它们只在图标总览图里看过。
