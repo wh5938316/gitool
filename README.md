@@ -13,7 +13,9 @@ left the base. What is on screen follows changes made outside the app (see "Watc
 below). Each task also says which agent sessions worked on it (see "Agent sessions" below):
 how many and when the last was active on its row, the sessions themselves in a drawer, and
 every session of a repository on a page of its own. Fetch, pull, push, merge and opening a
-pull request exist in the core (see "Operations" below); the page does not offer them yet.
+pull request exist in the core (see "Operations" below); the page does not offer them yet. So
+do staging files, single lines or permission changes, and committing (see "Staging and
+committing").
 
 Archiving a repository (Archive, in its row's menu in the sidebar) takes it out of the
 sidebar: it moves to the archive (the entry at the bottom of the sidebar), keeps its notes
@@ -232,6 +234,8 @@ pass on to hooks):
 | Push                           | `git push --porcelain --progress --no-follow-tags --recurse-submodules=no [--set-upstream] <remote> refs/heads/<b>:refs/heads/<b>`: to the upstream when the branch follows its own name there; otherwise it is a first push (also for a branch made with `git switch -c feat/x origin/main`, which follows `origin/main`, and for one following a local branch): to `branch.<b>.pushRemote`, `remote.pushDefault`, `origin` or the only remote, under its own name, and afterwards it follows `<remote>/<b>`. Never forced; nothing goes to the branch it followed before                                                      |
 | Merge                          | `git -c branch.<into>.mergeOptions= merge --no-ff --commit --no-squash --no-edit --no-autostash --no-overwrite-ignore --strategy=ort --no-strategy-option -m "Merge branch '<b>' into <into>" refs/heads/<b>`, in the folder where `<into>` is checked out. `<into>` is the local branch named like the base (`origin/main` → `main`, `origin/release/2.0` → `release/2.0`). Not offered when that folder has uncommitted changes to tracked files or something under way, or when conflicts are predicted (the files are listed). A merge that fails is aborted (`git merge --abort`) and the folder checked to be as it was   |
 | Open a pull request            | the push above when the branch is not pushed or has unpushed commits, then `gh pr create --repo=github.com/<owner>/<name> --base=<base> --head=<x> --title=<title> --body-file=- [--draft]` with the description on stdin                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Stage, unstage (a checkout)    | per file, the index entry it gets: new versions put together from some lines are written with `git hash-object -w -t blob --no-filters --stdin` (several: `--stdin-paths`, from files in the temporary folder), entries set back to HEAD's or removed with `git update-index --add -z --index-info`, whole files taken from the folder with `git update-index --add --remove -z --stdin` (what `git add` does for them). Paths on stdin, never as arguments. No hooks, no network; a held `index.lock` fails the step once, with git's words                                                                                    |
+| Commit (a checkout)            | `git -c i18n.commitEncoding=UTF-8 commit --cleanup=whitespace --untracked-files=no --file=-` with the message on stdin: only what is staged, the repository's hooks, identity and signing; never `-a`, `--amend`, `--allow-empty` or `--no-verify`                                                                                                                                                                                                                                                                                                                                                                              |
 
 Pull request state is `gh pr list --repo=github.com/<owner>/<name> --state=all --limit=200
 --json=number,state,isDraft,title,headRefName,headRefOid,baseRefName,url,isCrossRepository,updatedAt`
@@ -309,6 +313,61 @@ never because a file changed; a commit's diff never reloads on its own.
 ```sh
 # the first pages on a 20,000-commit repository made with git fast-import in a temporary folder
 cargo run --release -p gitool-core --example commits
+```
+
+## Staging and committing
+
+One list of a checkout's uncommitted changes: HEAD against the working tree, staged or not,
+untracked files included (`DiffTarget::Uncommitted`, `git diff HEAD` with every option that
+could change which lines count as changed pinned: no renames, git's default algorithm with the
+indent heuristic, three lines of context, full ids on the `index` lines, no text conversion,
+whatever the configuration says). Before the first commit it compares with the empty tree.
+Staging changes neither this diff nor its fingerprint.
+
+`staging::uncommitted` says, for each file of that list, whether nothing, part or all of it is
+staged, read from the real index: what an agent or a terminal staged shows the same way. A text
+file whose content changed is staged line by line: a removed line by its number in HEAD's
+version, an added line by its number in the working tree's. Which lines are staged is only said
+when HEAD's version with exactly those lines changed is, byte for byte, the index's version;
+otherwise (staged, then the file changed again in a way that took back something staged) the
+file is staged and unstaged whole, and says why. New, untracked, deleted, binary, renamed (a
+deletion and an addition: no renames), permission-only, symbolic-link, submodule and
+kind-changed files are whole-file only too. A file whose content and permissions both changed
+has its lines and its permission change staged apart. Changes staged that the list no longer
+shows (staged, then changed back) are listed apart, and the commit preview lists them as well.
+Each file carries a fingerprint (HEAD's, the index's and the working tree's versions); a stage
+names its files with it and is refused when a file is no longer what the page read. Up to 64
+runs of staged lines come with each file; a file with more has them from `staging::staged_lines`
+(two bytes per run in its compact form).
+
+A stage or unstage (`Operation::Stage`, `Operation::Unstage`) picks whole files, changed lines
+(as spans of one side) and the permission change. What lines mean is what editing a hunk in
+`git add -p` means: a removed line not picked stays, an added line not picked is left out. Every
+version is compared as git stores it (after `core.autocrlf`, `eol` and clean filters), so
+picking every line of a file stores the blob `git add` stores; the working tree is never
+written. A pick that would put a line after one without a line end (a file's old or new last
+line) is refused with the reason. They go through `operations::preview` and `operations::run`
+like every other operation; `operations::run_now` does both, for staging without a
+confirmation. Committing (`Operation::Commit`) is previewed and confirmed: the preview names the
+branch, the identity, the signing, every staged file with its lines added and removed, the hooks
+that will run and the command. A hook's output streams as any step's; a hook that fails stops
+the commit and its words come back; a hook may change files or what is staged, and the result
+names the commit made. Like a merge, a commit cannot be cancelled and is stopped after 300 s.
+
+| State                                | Stage, unstage | Commit  |
+| ------------------------------------ | -------------- | ------- |
+| A merge, rebase, cherry-pick, revert | refused        | refused |
+| A bisect                             | allowed        | refused |
+| Unresolved conflicts                 | refused        | refused |
+| Detached HEAD                        | allowed        | refused |
+| No working tree (a bare repository)  | refused        | refused |
+| No commit yet                        | allowed        | allowed |
+| Nothing staged, or an empty message  |                | refused |
+
+```sh
+# stages, unstages and commits on synthetic repositories in the temporary folder, checks each
+# result against git, and times the calls (a 50,000-line file, 500 changed files)
+cargo run --release -p gitool-core --example staging
 ```
 
 ## Data

@@ -26,4 +26,8 @@ pullRequest: CreatedPullRequest | null,
  * Set when a network step failed because git or gh could not sign in without a
  * terminal: what to run once in one before trying again.
  */
-signIn: SignIn | null, };
+signIn: SignIn | null, 
+/**
+ * The commit a commit run made.
+ */
+commit: string | null, };

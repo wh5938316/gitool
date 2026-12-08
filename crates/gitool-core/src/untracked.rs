@@ -68,9 +68,41 @@ pub(crate) fn untracked_patches(
     root: &Path,
     paths: &[String],
     max_file_bytes: Option<usize>,
+    full_index: bool,
     mut each: impl FnMut(UntrackedPatch) -> bool,
 ) -> Result<bool, GitError> {
-    let candidates: Vec<Candidate<'_>> = paths
+    let candidates = candidates(root, paths);
+    if candidates.is_empty() {
+        return Ok(true);
+    }
+    let binary_by_attribute = binary_by_attribute(root, &candidates)?;
+    let oids = object_ids(root, &candidates)?;
+
+    for candidate in &candidates {
+        let Some(oid) = oids.get(candidate.path) else {
+            continue;
+        };
+        let forced_binary = binary_by_attribute.contains(candidate.path);
+        let shown_oid = if full_index {
+            oid.as_str()
+        } else {
+            &oid[..oid.len().min(7)]
+        };
+        let Some(patch) = make_patch(root, candidate, shown_oid, forced_binary, max_file_bytes)
+        else {
+            continue;
+        };
+        if !each(patch) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// What is at each of `paths` (relative to `root`): a file or a symbolic link; anything
+/// else, and whatever vanished meanwhile, is left out.
+fn candidates<'a>(root: &Path, paths: &'a [String]) -> Vec<Candidate<'a>> {
+    paths
         .iter()
         .filter_map(|path| {
             let full = root.join(path);
@@ -92,47 +124,65 @@ pub(crate) fn untracked_patches(
             };
             Some(Candidate { path, kind })
         })
-        .collect();
-    if candidates.is_empty() {
-        return Ok(true);
-    }
-    let binary_by_attribute = binary_by_attribute(root, &candidates)?;
-    let oids = object_ids(root, &candidates)?;
-
-    for candidate in &candidates {
-        let Some(oid) = oids.get(candidate.path) else {
-            continue;
-        };
-        let forced_binary = binary_by_attribute.contains(candidate.path);
-        let Some(patch) = make_patch(root, candidate, oid, forced_binary, max_file_bytes) else {
-            continue;
-        };
-        if !each(patch) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+        .collect()
 }
 
-fn make_patch(
+/// An untracked file as staging sees it: its mode and the blob `git add` would make of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UntrackedEntry {
+    pub path: String,
+    pub mode: &'static str,
+    pub oid: String,
+}
+
+/// The mode and blob id of each untracked file in `paths` (relative to `root`), filters
+/// applied, nothing written. Files that vanished meanwhile are left out.
+pub(crate) fn untracked_entries(
     root: &Path,
-    candidate: &Candidate<'_>,
-    oid: &str,
-    forced_binary: bool,
-    max_file_bytes: Option<usize>,
-) -> Option<UntrackedPatch> {
-    let path = candidate.path;
-    let short_oid = &oid[..oid.len().min(7)];
-    let mode = match candidate.kind {
+    paths: &[String],
+) -> Result<Vec<UntrackedEntry>, GitError> {
+    let candidates = candidates(root, paths);
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let oids = object_ids(root, &candidates)?;
+    Ok(candidates
+        .iter()
+        .filter_map(|candidate| {
+            let oid = oids.get(candidate.path)?;
+            Some(UntrackedEntry {
+                path: candidate.path.to_owned(),
+                mode: mode_of(&candidate.kind),
+                oid: oid.clone(),
+            })
+        })
+        .collect())
+}
+
+fn mode_of(kind: &Kind) -> &'static str {
+    match kind {
         Kind::Symlink(_) => "120000",
         Kind::Regular {
             executable: true, ..
         } => "100755",
         Kind::Regular { .. } => "100644",
-    };
+    }
+}
+
+fn make_patch(
+    root: &Path,
+    candidate: &Candidate<'_>,
+    short_oid: &str,
+    forced_binary: bool,
+    max_file_bytes: Option<usize>,
+) -> Option<UntrackedPatch> {
+    let path = candidate.path;
+    let mode = mode_of(&candidate.kind);
     let new_side = quoted("b/", path);
+    // The missing side as long as the id shown: seven zeros, or the full id's length.
+    let zeros = "0".repeat(short_oid.len());
     let mut bytes = format!(
-        "diff --git {} {new_side}\nnew file mode {mode}\nindex 0000000..{short_oid}\n",
+        "diff --git {} {new_side}\nnew file mode {mode}\nindex {zeros}..{short_oid}\n",
         quoted("a/", path)
     )
     .into_bytes();
@@ -351,7 +401,7 @@ mod tests {
 
     fn collect(root: &Path, paths: &[String], limit: Option<usize>) -> Vec<UntrackedPatch> {
         let mut patches = Vec::new();
-        untracked_patches(root, paths, limit, |patch| {
+        untracked_patches(root, paths, limit, false, |patch| {
             patches.push(patch);
             true
         })
@@ -447,6 +497,31 @@ mod tests {
             sections
         };
         assert_eq!(section(&String::from_utf8(ours).unwrap()), section(&theirs));
+    }
+
+    #[test]
+    fn with_full_ids_the_sections_are_what_git_prints_with_full_index() {
+        let scratch = scratch();
+        let repo = repo_with_commit(&scratch);
+        write(&repo, "plain.txt", "a\nb\n");
+        write(&repo, "empty.txt", "");
+        write(&repo, "image.bin", b"\x89PNG\0\x01");
+        std::os::unix::fs::symlink("plain.txt", repo.join("link")).unwrap();
+        let paths = untracked_paths(&repo, None).unwrap();
+        let mut ours = Vec::new();
+        untracked_patches(&repo, &paths, None, true, |patch| {
+            ours.extend(patch.bytes);
+            true
+        })
+        .unwrap();
+        let mut add = vec!["add", "--intent-to-add", "--"];
+        add.extend(paths.iter().map(String::as_str));
+        git(&repo, &add);
+        let theirs = git(
+            &repo,
+            &["diff", "--no-color", "--no-ext-diff", "--full-index"],
+        );
+        assert_eq!(String::from_utf8(ours).unwrap(), theirs);
     }
 
     #[test]

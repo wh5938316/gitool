@@ -13,6 +13,7 @@ pub mod operations;
 mod process;
 pub mod repository;
 pub mod sessions;
+pub mod staging;
 pub mod status;
 pub mod store;
 pub mod tools;

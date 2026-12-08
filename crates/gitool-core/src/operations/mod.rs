@@ -1,6 +1,9 @@
-//! The operations that change a repository or talk to GitHub: fetch, pull, push, merge and
-//! opening a pull request. They are a small fixed set with typed parameters ([`Operation`]),
-//! so that the page and, later, an embedded agent call exactly the same thing.
+//! The operations that change a repository or talk to GitHub: fetch, pull, push, merge,
+//! opening a pull request, staging, unstaging and committing. They are a small fixed set with
+//! typed parameters ([`Operation`]), so that the page and, later, an embedded agent call
+//! exactly the same thing. Staging and unstaging are asked without a confirmation on the page,
+//! but they are previewed and run here like every other operation ([`run_now`] does both):
+//! there is no other way to change the index.
 //!
 //! Each has three steps:
 //! - [`preview`] reads the repository (never writes it, takes no lock an agent committing in
@@ -20,6 +23,7 @@
 //! repository at a time.
 
 mod execute;
+mod index;
 mod inspect;
 mod plan;
 #[cfg(test)]
@@ -34,9 +38,11 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::branch::BaseBranch;
+use crate::diff::ChangeStatus;
 use crate::git::{self, GitError};
 use crate::github::PullRequest;
 pub use crate::process::{Cancel, OutputLine, Stream};
+use crate::staging::FilePick;
 use crate::tools::{self, ToolEnvironment};
 
 pub use inspect::inspect;
@@ -66,14 +72,26 @@ pub enum Operation {
         branch: String,
         form: Option<PullRequestForm>,
     },
+    /// Put files, some of their lines, or their permission changes in the index of the
+    /// checkout the operation is asked in (see `staging`). Each file carries the fingerprint
+    /// it was read with.
+    Stage { files: Vec<FilePick> },
+    /// Take files, some of their lines, or their permission changes out of the index again:
+    /// back to HEAD's version.
+    Unstage { files: Vec<FilePick> },
+    /// Commit what is staged in the checkout the operation is asked in, on the branch checked
+    /// out there, running the repository's hooks. Without a message the preview still says
+    /// what would be committed; a run needs one.
+    Commit { message: Option<String> },
 }
 
 impl Operation {
-    /// The branch the operation is about; `None` for fetch.
+    /// The branch the operation is about; `None` for fetch and for the operations on a
+    /// checkout's index (stage, unstage, commit).
     #[must_use]
     pub fn branch(&self) -> Option<&str> {
         match self {
-            Self::Fetch => None,
+            Self::Fetch | Self::Stage { .. } | Self::Unstage { .. } | Self::Commit { .. } => None,
             Self::Pull { branch }
             | Self::Push { branch }
             | Self::Merge { branch }
@@ -180,6 +198,130 @@ pub struct Snapshot {
     pub push: Option<PushState>,
     /// The pull request the branch already has open, as last read from GitHub (pull request).
     pub open_pull_request: Option<PullRequest>,
+    /// The checkout a stage, unstage or commit works in.
+    pub checkout: Option<CheckoutState>,
+    /// Each file of a stage or unstage, in the order asked, and what its index entry becomes.
+    pub index_changes: Vec<IndexChange>,
+    /// What a commit would commit, as whom, and which hooks would run.
+    pub commit: Option<CommitState>,
+}
+
+impl Snapshot {
+    fn empty(repository: String) -> Self {
+        Self {
+            repository,
+            remotes: Vec::new(),
+            branch: None,
+            base: None,
+            receiving: None,
+            merge: None,
+            push: None,
+            open_pull_request: None,
+            checkout: None,
+            index_changes: Vec::new(),
+            commit: None,
+        }
+    }
+}
+
+/// A checkout as staging and committing see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CheckoutState {
+    /// The top of its working tree; `None` when the folder has none (a bare repository).
+    pub folder: Option<String>,
+    /// The commit checked out; `None` before the first commit.
+    pub head: Option<String>,
+    /// What changes are measured against: `head`, or the empty tree before the first commit.
+    pub base: String,
+    /// The branch checked out; `None` when HEAD is detached.
+    pub branch: Option<String>,
+    /// A merge, rebase, cherry-pick, revert or bisect under way, in words.
+    pub in_progress: Option<String>,
+    /// Paths with unresolved conflicts (the first 20) and how many there are.
+    pub conflicts: Vec<String>,
+    pub conflict_count: u32,
+}
+
+/// One file of a stage or unstage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct IndexChange {
+    pub path: String,
+    /// The file's fingerprint as read now: the operation is refused when it is not the one the
+    /// page asked with.
+    pub fingerprint: String,
+    pub action: IndexAction,
+    /// What happens to it, in words ("Stage 2 lines of a.txt").
+    pub summary: String,
+    /// Why it cannot be done.
+    pub problem: Option<String>,
+}
+
+/// What a file's index entry becomes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export)]
+pub enum IndexAction {
+    /// It stays as it is.
+    Nothing,
+    /// The file as it is in the folder, as `git add` takes it; a file gone from the folder
+    /// leaves the index.
+    FromFolder,
+    /// HEAD's version back: this mode and blob.
+    Set { mode: String, blob: String },
+    /// A new version put together from some of the lines, with this mode: written to the
+    /// object store, then set. `digest` names its content (not a git id: that is known once it
+    /// is written, and a preview writes nothing).
+    Write { mode: String, digest: String },
+    /// The path leaves the index (a file HEAD does not have, unstaged).
+    Remove,
+}
+
+/// What a commit would commit and how.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CommitState {
+    /// The staged files against HEAD, renames found (the first 1,000).
+    pub files: Vec<StagedFile>,
+    pub file_count: u32,
+    /// Lines added and removed in all of them (binary files count none).
+    pub added: u32,
+    pub removed: u32,
+    /// Changes whenever what is staged does.
+    pub index_key: String,
+    /// `Name <address>`, as git will record them.
+    pub author: Option<String>,
+    pub committer: Option<String>,
+    /// Why git has no identity to commit with, in its own words.
+    pub identity_problem: Option<String>,
+    /// How the commit will be signed (`commit.gpgSign`): `openpgp`, `ssh`, `x509`.
+    pub signing: Option<String>,
+    /// The hooks that will run, by event (`pre-commit`) and, for one set in the configuration
+    /// rather than the hooks folder, with its name (`pre-commit: lint`).
+    pub hooks: Vec<String>,
+}
+
+/// One staged file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct StagedFile {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub status: ChangeStatus,
+    /// `None` for a binary file.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+    /// The uncommitted diff does not show this change (see `staging::HiddenChange`).
+    pub hidden: bool,
 }
 
 /// A remote and its URLs, with `insteadOf` rewriting applied.
@@ -467,6 +609,8 @@ pub struct RunResult {
     /// Set when a network step failed because git or gh could not sign in without a
     /// terminal: what to run once in one before trying again.
     pub sign_in: Option<SignIn>,
+    /// The commit a commit run made.
+    pub commit: Option<String>,
 }
 
 /// A command to run once in a terminal, where git or gh can ask for a password, a passphrase
@@ -660,6 +804,67 @@ pub fn is_running(repository: &Path) -> bool {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .is_some_and(|running| running.contains(&key))
+}
+
+/// Previews `operation` and runs it with that preview's snapshot at once, for the operations
+/// the page asks without a confirmation: stage and unstage (the fingerprints they carry are
+/// what the page saw). Anything else is refused: it needs a person to look at the preview.
+#[must_use]
+pub fn run_now(
+    context: &Context,
+    repository: &Path,
+    operation: &Operation,
+    on_event: &mut dyn FnMut(RunEvent),
+) -> RunResult {
+    let refused = |message: String, reasons: Vec<String>, changed: bool| RunResult {
+        operation: operation.clone(),
+        outcome: Outcome::Refused { reasons, changed },
+        message,
+        details: String::new(),
+        steps: Vec::new(),
+        pull_request: None,
+        sign_in: None,
+        commit: None,
+    };
+    if !matches!(
+        operation,
+        Operation::Stage { .. } | Operation::Unstage { .. }
+    ) {
+        let reason = "only staging and unstaging run without a preview being confirmed".to_owned();
+        return refused(format!("Nothing was run: {reason}."), vec![reason], false);
+    }
+    let preview = match preview(context, repository, operation, None) {
+        Ok(preview) => preview,
+        Err(error) => {
+            let reason = error.to_string();
+            return refused(format!("Nothing was run: {reason}."), vec![reason], false);
+        }
+    };
+    if !preview.available() {
+        let changed = preview
+            .expected
+            .index_changes
+            .iter()
+            .zip(match operation {
+                Operation::Stage { files } | Operation::Unstage { files } => files.as_slice(),
+                _ => &[],
+            })
+            .any(|(change, pick)| change.fingerprint != pick.fingerprint);
+        return refused(
+            format!("Nothing was run: {}.", preview.blockers.join("; ")),
+            preview.blockers,
+            changed,
+        );
+    }
+    run(
+        context,
+        repository,
+        operation,
+        &preview.expected,
+        None,
+        &Cancel::new(),
+        on_event,
+    )
 }
 
 /// Runs `operation` in `repository` if the repository is still what `expected` (a preview's

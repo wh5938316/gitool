@@ -1,4 +1,5 @@
-//! Reading what an operation depends on into a [`Snapshot`]. Read-only: every git call here
+//! Reading what an operation depends on into a [`Snapshot`] (for stage, unstage and commit,
+//! see `index`). Read-only: every git call here
 //! goes through `git.rs` (`--no-optional-locks`, so `git status` refreshes no index), and the
 //! merge prediction writes its objects into a throwaway object directory, never into the
 //! repository's.
@@ -6,6 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use super::index::{self, Payload};
 use super::{
     BranchState, Context, FolderState, MergePrediction, MergeState, Operation, PreviewError,
     PushState, RemoteState, Snapshot, UpstreamState,
@@ -26,6 +28,17 @@ pub fn inspect(
     operation: &Operation,
     pull_requests: Option<&[PullRequest]>,
 ) -> Result<Snapshot, PreviewError> {
+    inspect_with_payload(context, repository, operation, pull_requests)
+        .map(|(snapshot, _)| snapshot)
+}
+
+/// [`inspect`], with what a run of a stage or unstage needs beyond the snapshot.
+pub(super) fn inspect_with_payload(
+    context: &Context,
+    repository: &Path,
+    operation: &Operation,
+    pull_requests: Option<&[PullRequest]>,
+) -> Result<(Snapshot, Payload), PreviewError> {
     let reader = Reader {
         environment: context.environment(),
         repository,
@@ -39,20 +52,18 @@ pub fn inspect(
     let main = locations
         .first()
         .ok_or_else(|| GitError::Unparsed("git listed no worktrees".into()))?;
-    let mut snapshot = Snapshot {
-        repository: main.path.clone(),
-        remotes: Vec::new(),
-        branch: None,
-        base: None,
-        receiving: None,
-        merge: None,
-        push: None,
-        open_pull_request: None,
-    };
+    let mut snapshot = Snapshot::empty(main.path.clone());
+    if matches!(
+        operation,
+        Operation::Stage { .. } | Operation::Unstage { .. } | Operation::Commit { .. }
+    ) {
+        let payload = index::inspect(context, repository, operation, &mut snapshot)?;
+        return Ok((snapshot, payload));
+    }
     let config = reader.config()?;
     snapshot.remotes = reader.remotes(&config)?;
     let Some(name) = operation.branch() else {
-        return Ok(snapshot);
+        return Ok((snapshot, Payload::default()));
     };
     let name = checked_branch_name(name)?;
     let mut wanted = vec![name.to_owned()];
@@ -74,8 +85,11 @@ pub fn inspect(
     let branch = reader.branch_state(record, &locations)?;
 
     match operation {
-        Operation::Fetch => {}
-        Operation::Pull { .. } => {}
+        Operation::Fetch
+        | Operation::Pull { .. }
+        | Operation::Stage { .. }
+        | Operation::Unstage { .. }
+        | Operation::Commit { .. } => {}
         Operation::Push { .. } => {
             snapshot.push = Some(reader.push_state(&branch, &snapshot.remotes, &config)?);
         }
@@ -103,7 +117,7 @@ pub fn inspect(
         }
     }
     snapshot.branch = Some(branch);
-    Ok(snapshot)
+    Ok((snapshot, Payload::default()))
 }
 
 /// Refuses a branch name git could read as an option or that no branch can have.
@@ -565,10 +579,10 @@ impl Reader<'_> {
 }
 
 /// A folder of its own under the system's temporary folder, deleted when dropped.
-struct ScratchDir(PathBuf);
+pub(super) struct ScratchDir(pub(super) PathBuf);
 
 impl ScratchDir {
-    fn new() -> std::io::Result<Self> {
+    pub(super) fn new() -> std::io::Result<Self> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let nanos = std::time::SystemTime::now()

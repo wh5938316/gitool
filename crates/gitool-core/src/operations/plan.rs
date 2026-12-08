@@ -4,10 +4,11 @@
 use std::path::Path;
 
 use super::{
-    BranchState, FolderState, MergePrediction, Operation, Preview, Program, PullRequestForm,
-    PushState, Snapshot, Step, UpstreamState,
+    BranchState, CheckoutState, FolderState, IndexAction, MergePrediction, Operation, Preview,
+    Program, PullRequestForm, PushState, Snapshot, Step, UpstreamState,
 };
 use crate::github;
+use crate::staging::{self, FilePick};
 
 /// What `operation` would do given `snapshot`.
 #[must_use]
@@ -22,16 +23,7 @@ pub fn plan(operation: &Operation, snapshot: Snapshot) -> Preview {
         conflicts: Vec::new(),
         cancellable: false,
         form: None,
-        expected: Snapshot {
-            repository: String::new(),
-            remotes: Vec::new(),
-            branch: None,
-            base: None,
-            receiving: None,
-            merge: None,
-            push: None,
-            open_pull_request: None,
-        },
+        expected: Snapshot::empty(String::new()),
     };
     match operation {
         Operation::Fetch => fetch(&snapshot, &mut preview),
@@ -41,6 +33,9 @@ pub fn plan(operation: &Operation, snapshot: Snapshot) -> Preview {
         Operation::OpenPullRequest { form, .. } => {
             pull_request(&snapshot, form.as_ref(), &mut preview);
         }
+        Operation::Stage { files } => index_operation(&snapshot, files, true, &mut preview),
+        Operation::Unstage { files } => index_operation(&snapshot, files, false, &mut preview),
+        Operation::Commit { message } => commit(&snapshot, message.as_deref(), &mut preview),
     }
     preview.cancellable = preview.steps.iter().any(|step| step.network);
     preview.expected = snapshot;
@@ -678,4 +673,283 @@ fn pull_request(snapshot: &Snapshot, form: Option<&PullRequestForm>, preview: &m
         if form.draft { "draft " } else { "" }
     ));
     preview.form = Some(form);
+}
+
+/// What stands in the way of changing the index or committing in a checkout, whatever is asked.
+fn checkout_blockers(checkout: &CheckoutState, committing: bool) -> Vec<String> {
+    let mut blockers = Vec::new();
+    if checkout.folder.is_none() {
+        blockers.push(staging::NO_WORK_TREE.to_owned());
+        return blockers;
+    }
+    if let Some(what) = &checkout.in_progress
+        && (committing || what != "a bisect")
+    {
+        blockers.push(format!(
+            "{what} is under way in this folder; finish or abort it in a terminal first"
+        ));
+    }
+    if checkout.conflict_count > 0 {
+        let count = checkout.conflict_count as usize;
+        blockers.push(format!(
+            "{} {} unresolved conflicts; resolve them in a terminal or an editor first",
+            staging::plural(count, "file"),
+            if count == 1 { "has" } else { "have" }
+        ));
+    }
+    if committing && checkout.branch.is_none() {
+        blockers.push(
+            "HEAD is detached (no branch is checked out), and a commit there would belong to no branch; check out a branch first".to_owned(),
+        );
+    }
+    blockers
+}
+
+/// How each step of a stage or unstage gets its standard input: the new versions (one on
+/// stdin, or several as files in a temporary folder whose paths go on stdin), the entries for
+/// `--index-info` (with the ids the step before printed), or the paths taken from the folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum IndexInput {
+    Blobs,
+    IndexInfo,
+    FolderPaths,
+}
+
+/// The steps of a stage or unstage, for its snapshot: the new versions written as blobs
+/// (`git hash-object -w`, no filters: they are put together from versions git already
+/// filtered), every entry set or removed in one `git update-index --index-info`, and every file
+/// taken whole from the folder in one `git update-index --add --remove --stdin` (what `git add`
+/// does for those paths). Paths go on stdin, NUL-terminated, never as arguments: any bytes, no
+/// pathspec magic.
+pub(super) fn index_steps(snapshot: &Snapshot) -> Vec<(Step, IndexInput)> {
+    let Some(folder) = snapshot
+        .checkout
+        .as_ref()
+        .and_then(|checkout| checkout.folder.as_deref())
+    else {
+        return Vec::new();
+    };
+    let mut steps = Vec::new();
+    let mut written = Vec::new();
+    let mut entries = Vec::new();
+    let mut from_folder = Vec::new();
+    for change in &snapshot.index_changes {
+        match &change.action {
+            IndexAction::Nothing => {}
+            IndexAction::FromFolder => from_folder.push(change.path.as_str()),
+            IndexAction::Set { mode, blob } => {
+                entries.push(format!("{mode} {blob} {}", change.path))
+            }
+            IndexAction::Write { mode, .. } => {
+                written.push(change.path.as_str());
+                entries.push(format!("{mode} (its new version) {}", change.path));
+            }
+            IndexAction::Remove => entries.push(format!("remove {}", change.path)),
+        }
+    }
+    match written.as_slice() {
+        [] => {}
+        [one] => {
+            let mut step = Step::new(
+                Program::Git,
+                folder,
+                args(&["hash-object", "-w", "-t", "blob", "--no-filters", "--stdin"]),
+                false,
+            );
+            step.input = Some(format!("the new staged version of {one}"));
+            steps.push((step, IndexInput::Blobs));
+        }
+        several => {
+            let mut step = Step::new(
+                Program::Git,
+                folder,
+                args(&[
+                    "hash-object",
+                    "-w",
+                    "-t",
+                    "blob",
+                    "--no-filters",
+                    "--stdin-paths",
+                ]),
+                false,
+            );
+            step.input = Some(format!(
+                "the new staged versions of {}, from files in the temporary folder",
+                several.join(", ")
+            ));
+            steps.push((step, IndexInput::Blobs));
+        }
+    }
+    if !entries.is_empty() {
+        let mut step = Step::new(
+            Program::Git,
+            folder,
+            args(&["update-index", "--add", "-z", "--index-info"]),
+            false,
+        );
+        step.input = Some(entries.join("; "));
+        steps.push((step, IndexInput::IndexInfo));
+    }
+    if !from_folder.is_empty() {
+        let mut step = Step::new(
+            Program::Git,
+            folder,
+            args(&["update-index", "--add", "--remove", "-z", "--stdin"]),
+            false,
+        );
+        step.input = Some(from_folder.join(", "));
+        steps.push((step, IndexInput::FolderPaths));
+    }
+    steps
+}
+
+fn index_operation(snapshot: &Snapshot, files: &[FilePick], stage: bool, preview: &mut Preview) {
+    let verb = if stage { "Stage" } else { "Unstage" };
+    let Some(checkout) = &snapshot.checkout else {
+        return;
+    };
+    preview.title = match files {
+        [one] => format!("{verb} {}", folder_name(&one.path)),
+        _ => format!(
+            "{verb} {}",
+            plural(u32::try_from(files.len()).unwrap_or(u32::MAX), "file")
+        ),
+    };
+    if let Some(folder) = &checkout.folder {
+        preview
+            .title
+            .push_str(&format!(", in {}", folder_name(folder)));
+    }
+    preview.blockers = checkout_blockers(checkout, false);
+    if checkout.folder.is_none() {
+        return;
+    }
+    if files.is_empty() {
+        preview
+            .blockers
+            .push(format!("nothing to {}", verb.to_lowercase()));
+    }
+    for (pick, change) in files.iter().zip(&snapshot.index_changes) {
+        // A file that changed since the page read it is the reason, whatever else follows
+        // from that.
+        if change.fingerprint != pick.fingerprint {
+            preview.blockers.push(format!(
+                "{} changed since it was read; read it again",
+                change.path
+            ));
+        } else if let Some(problem) = &change.problem {
+            preview.blockers.push(problem.clone());
+        }
+        preview.summary.push(format!("{}.", change.summary));
+    }
+    preview.steps = index_steps(snapshot)
+        .into_iter()
+        .map(|(step, _)| step)
+        .collect();
+}
+
+/// `git commit` pinned so that no configuration changes what it records: only what is staged
+/// (never `-a`), the message from stdin (never an editor) cleaned up the way git cleans a
+/// message it did not open an editor for (`whitespace`: comment lines stay, whatever
+/// `commit.cleanup` says) and recorded as UTF-8 whatever `i18n.commitEncoding` says, no
+/// template, and no listing of untracked files, which only costs time. Hooks run; identity and
+/// signing are the repository's.
+pub(super) fn commit_step(folder: &str) -> Step {
+    let mut step = Step::new(
+        Program::Git,
+        folder,
+        args(&[
+            "-c",
+            "i18n.commitEncoding=UTF-8",
+            "commit",
+            "--cleanup=whitespace",
+            "--untracked-files=no",
+            "--file=-",
+        ]),
+        false,
+    );
+    step.input = Some("the commit message".to_owned());
+    step
+}
+
+fn commit(snapshot: &Snapshot, message: Option<&str>, preview: &mut Preview) {
+    let Some(checkout) = &snapshot.checkout else {
+        return;
+    };
+    let Some(folder) = &checkout.folder else {
+        preview.title = "Commit".to_owned();
+        preview.blockers = checkout_blockers(checkout, true);
+        return;
+    };
+    let shown = folder_name(folder);
+    preview.title = match &checkout.branch {
+        Some(branch) => format!("Commit to {branch}, in {shown}"),
+        None => format!("Commit, in {shown}"),
+    };
+    preview.blockers = checkout_blockers(checkout, true);
+    let Some(state) = &snapshot.commit else {
+        return;
+    };
+    if state.file_count == 0 {
+        preview
+            .blockers
+            .push("nothing is staged; stage the changes to commit first".to_owned());
+    }
+    if let Some(problem) = &state.identity_problem {
+        preview.blockers.push(format!(
+            "git does not know whom to record as the author: {problem}"
+        ));
+    }
+    if message.is_some_and(|message| message.trim().is_empty()) {
+        preview
+            .blockers
+            .push("the commit needs a message".to_owned());
+    }
+    let first = if checkout.head.is_none() {
+        ", the repository's first commit"
+    } else {
+        ""
+    };
+    if let Some(branch) = &checkout.branch {
+        preview.summary.push(format!(
+            "Commit {} (+{} \u{2212}{}) to {branch}{first}, in {shown}. Changes that are not staged stay as they are.",
+            plural(state.file_count, "staged file"),
+            state.added,
+            state.removed,
+        ));
+    }
+    if let Some(author) = &state.author {
+        let mut who = format!("As {author}");
+        if let Some(committer) = state
+            .committer
+            .as_ref()
+            .filter(|committer| *committer != author)
+        {
+            who.push_str(&format!(", committed by {committer}"));
+        }
+        if let Some(signing) = &state.signing {
+            who.push_str(&format!(", signed ({signing})"));
+        }
+        who.push('.');
+        preview.summary.push(who);
+    }
+    preview.summary.push(if state.hooks.is_empty() {
+        "No hooks run.".to_owned()
+    } else {
+        format!(
+            "Runs the repository's hooks: {}. They may change files or what is staged; a hook that fails stops the commit.",
+            state.hooks.join(", ")
+        )
+    });
+    let hidden = state.files.iter().filter(|file| file.hidden).count();
+    if hidden > 0 {
+        preview.warnings.push(if hidden == 1 {
+            "1 staged change is no longer in the files in the folder; the commit includes it as staged".to_owned()
+        } else {
+            format!(
+                "{hidden} staged changes are no longer in the files in the folder; the commit includes them as staged"
+            )
+        });
+    }
+    preview.steps.push(commit_step(folder));
 }

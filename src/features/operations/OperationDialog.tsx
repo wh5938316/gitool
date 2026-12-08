@@ -331,6 +331,9 @@ const LINES_EXPECTED: Record<Operation["kind"], ReadonlyArray<number>> = {
   push: [2],
   merge: [2],
   openPullRequest: [2, 1],
+  stage: [1],
+  unstage: [1],
+  commit: [2, 1, 1],
 }
 
 /**

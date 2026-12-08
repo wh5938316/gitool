@@ -1,6 +1,7 @@
-//! Changes as patches: which files changed, and their patch, for one of four targets
+//! Changes as patches: which files changed, and their patch, for one of five targets
 //! (see [`DiffTarget`]): the unstaged changes of a checkout (untracked files included),
-//! its staged changes, a branch against the base branch, or one commit.
+//! its staged changes, everything uncommitted (HEAD against the working tree, untracked files
+//! included), a branch against the base branch, or one commit.
 //!
 //! A diff can be enormous, so nothing here assumes it fits comfortably in one message:
 //! the list of changed files is a separate, cheap call, and the patch can be streamed
@@ -29,6 +30,63 @@ const PATCH_ARGS: [&str; 5] = [
     "--dst-prefix=b/",
 ];
 
+/// `-c` settings that go before `diff` for the uncommitted target: an empty context line is
+/// printed as a space and a line end whatever `diff.suppressBlankEmpty` says, so that every
+/// line of a hunk starts with its marker.
+pub(crate) const UNCOMMITTED_CONFIG: [&str; 2] = ["-c", "diff.suppressBlankEmpty=false"];
+
+/// Options of every `git diff` that the uncommitted target and staging (`staging`) read,
+/// pinned so that neither the user's nor the repository's configuration can change which
+/// lines count as changed, which files are listed, in which order, or how a patch is printed:
+/// the page draws one diff and staging works from another, and the two must agree line for
+/// line. No renames (a moved file is a deletion and an addition); git's default algorithm with
+/// the indent heuristic, whatever `diff.algorithm` and `diff.indentHeuristic` say; hunks that
+/// never merge across unchanged lines; no text conversion or external diff; a submodule as the
+/// commit it points at (`-dirty` changes inside one cannot be staged from here); paths from the
+/// top of the checkout, in git's own order.
+pub(crate) const UNCOMMITTED_PINNED: [&str; 13] = [
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--diff-algorithm=myers",
+    "--indent-heuristic",
+    "--inter-hunk-context=0",
+    "--submodule=short",
+    "--ignore-submodules=dirty",
+    "--no-relative",
+    "-O/dev/null",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+];
+
+/// The id of the commit checked out in `repo`, or of the empty tree when nothing is committed
+/// yet: what the uncommitted target and staging compare with.
+pub(crate) fn head_or_empty_tree(
+    environment: Option<&crate::tools::ToolEnvironment>,
+    repo: &Path,
+) -> Result<String, GitError> {
+    let output = git::status_in(
+        environment,
+        repo,
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+    )?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+    }
+    let format = git::output_in(environment, repo, &["rev-parse", "--show-object-format"])?;
+    Ok(empty_tree_of(String::from_utf8_lossy(&format).trim()).to_owned())
+}
+
+/// The empty tree's id for an object format (`sha1`, `sha256`).
+pub(crate) fn empty_tree_of(format: &str) -> &'static str {
+    if format == "sha256" {
+        "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+    } else {
+        "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    }
+}
+
 /// Which changes a diff shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -40,6 +98,13 @@ pub enum DiffTarget {
     Unstaged,
     /// The index against HEAD, in the checkout the diff is asked about.
     Staged,
+    /// Everything not committed: HEAD against the working tree (`git diff HEAD`), staged or
+    /// not, with untracked files that are not ignored as added files; against the empty tree
+    /// before the first commit. Which of it is staged is `staging`'s business, so this diff
+    /// stays the same when lines are staged. Its options are pinned (see
+    /// `UNCOMMITTED_PINNED`), it has three lines of context and full object ids on its
+    /// `index` lines, which name the HEAD and working-tree versions staging read.
+    Uncommitted,
     /// What `branch` changed since it left `base`: `git diff base...branch`, from their
     /// merge base. Both are revisions, best given as full ref names
     /// (`refs/remotes/origin/main`, `refs/heads/feat/x`).
@@ -57,6 +122,10 @@ impl DiffTarget {
         Ok(match self {
             Self::Unstaged => Vec::new(),
             Self::Staged => vec!["--cached".to_owned()],
+            Self::Uncommitted => vec![head_or_empty_tree(
+                crate::tools::current().as_deref(),
+                repo,
+            )?],
             Self::Branch { base, branch } => vec![format!(
                 "{}...{}",
                 git::checked_revision(base)?,
@@ -74,12 +143,38 @@ impl DiffTarget {
     }
 
     fn includes_untracked(&self) -> bool {
-        matches!(self, Self::Unstaged)
+        matches!(self, Self::Unstaged | Self::Uncommitted)
+    }
+
+    /// What comes before the revisions in a `git diff` that prints this target's patch.
+    fn patch_args(&self) -> Vec<&'static str> {
+        match self {
+            Self::Uncommitted => {
+                let mut args = UNCOMMITTED_CONFIG.to_vec();
+                args.push("diff");
+                args.extend(UNCOMMITTED_PINNED);
+                args.extend(["-U3", "--full-index"]);
+                args
+            }
+            _ => PATCH_ARGS.to_vec(),
+        }
+    }
+
+    /// What comes before the revisions in a `git diff` that lists this target's files.
+    fn list_args(&self) -> Vec<&'static str> {
+        match self {
+            Self::Uncommitted => {
+                let mut args = vec!["diff"];
+                args.extend(UNCOMMITTED_PINNED);
+                args
+            }
+            _ => vec!["diff"],
+        }
     }
 }
 
 /// How a file differs from the index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum ChangeStatus {
@@ -150,7 +245,8 @@ pub fn changed_files(repo: &Path) -> Result<Vec<ChangedFile>, GitError> {
 /// Fails when git cannot be run, reports an error, or prints a list this code cannot read.
 pub fn list_changes(repo: &Path, target: &DiffTarget) -> Result<Vec<ChangedFile>, GitError> {
     let revisions = target.revision_args(repo)?;
-    let mut args = vec!["diff", "--name-status", "-z"];
+    let mut args = target.list_args();
+    args.extend(["--name-status", "-z"]);
     args.extend(revisions.iter().map(String::as_str));
     let mut files = parse_name_status(&git::output(repo, &args)?)?;
     if target.includes_untracked() {
@@ -225,7 +321,7 @@ pub fn patch(
     previous_path: Option<&str>,
 ) -> Result<Vec<u8>, GitError> {
     let revisions = target.revision_args(repo)?;
-    let mut args: Vec<&str> = PATCH_ARGS.to_vec();
+    let mut args: Vec<&str> = target.patch_args();
     args.extend(revisions.iter().map(String::as_str));
     if let Some(path) = path {
         args.push("--");
@@ -238,7 +334,8 @@ pub fn patch(
     }
     let root = untracked::checkout_root(repo)?;
     let paths = untracked::untracked_paths(&root, path)?;
-    untracked::untracked_patches(&root, &paths, None, |file| {
+    let full_index = matches!(target, DiffTarget::Uncommitted);
+    untracked::untracked_patches(&root, &paths, None, full_index, |file| {
         bytes.extend_from_slice(&file.bytes);
         true
     })?;
@@ -255,12 +352,13 @@ pub fn patch(
 /// - Unstaged: `git diff --raw` (the index side's blobs and modes, and which files differ),
 ///   the untracked files, and for every one of those files its size, modification time,
 ///   mode and inode on disk: a file edited again keeps its status letter but not its time.
+/// - Uncommitted: the same against HEAD (or the empty tree), with HEAD's id, and without the
+///   working-tree side's id in `--raw`, which staging changes while the patch stays the same.
 ///
 /// # Errors
 /// Fails when git cannot be run or reports an error.
 pub fn fingerprint(repo: &Path, target: &DiffTarget) -> Result<String, GitError> {
     use std::hash::{Hash, Hasher};
-    use std::os::unix::fs::MetadataExt;
 
     let mut hasher = std::hash::DefaultHasher::new();
     match target {
@@ -285,30 +383,77 @@ pub fn fingerprint(repo: &Path, target: &DiffTarget) -> Result<String, GitError>
         DiffTarget::Unstaged => {
             let raw = git::output(repo, &["diff", "--raw", "-z", "--no-ext-diff"])?;
             raw.hash(&mut hasher);
-            let root = untracked::checkout_root(repo)?;
-            let untracked = untracked::untracked_paths(&root, None)?;
-            untracked.hash(&mut hasher);
-            let changed = raw_paths(&raw);
-            for path in changed
-                .iter()
-                .map(String::as_str)
-                .chain(untracked.iter().map(String::as_str))
-            {
-                match std::fs::symlink_metadata(root.join(path)) {
-                    Ok(metadata) => (
-                        metadata.len(),
-                        metadata.mtime(),
-                        metadata.mtime_nsec(),
-                        metadata.mode(),
-                        metadata.ino(),
-                    )
-                        .hash(&mut hasher),
-                    Err(_) => "gone".hash(&mut hasher),
-                }
-            }
+            hash_files_on_disk(repo, &raw_paths(&raw), &mut hasher)?;
+        }
+        DiffTarget::Uncommitted => {
+            let base = head_or_empty_tree(crate::tools::current().as_deref(), repo)?;
+            base.hash(&mut hasher);
+            let mut args = vec!["diff"];
+            args.extend(UNCOMMITTED_PINNED);
+            args.extend(["--raw", "-z", "--no-abbrev", base.as_str()]);
+            let raw = git::output(repo, &args)?;
+            // The working-tree side's id is all zeros or the index's, depending on whether the
+            // index entry still matches the file on disk: staging moves it, the patch does not.
+            masked_raw(&raw).hash(&mut hasher);
+            hash_files_on_disk(repo, &raw_paths(&raw), &mut hasher)?;
         }
     }
     Ok(format!("{:016x}", hasher.finish()))
+}
+
+/// The untracked files of the checkout `repo` is in, and the size, modification time, mode
+/// and inode of each of them and of each of `changed`, into `hasher`: a file edited again
+/// keeps its status letter but not its time.
+fn hash_files_on_disk(
+    repo: &Path,
+    changed: &[String],
+    hasher: &mut std::hash::DefaultHasher,
+) -> Result<(), GitError> {
+    use std::hash::Hash;
+    use std::os::unix::fs::MetadataExt;
+
+    let root = untracked::checkout_root(repo)?;
+    let untracked = untracked::untracked_paths(&root, None)?;
+    untracked.hash(hasher);
+    for path in changed
+        .iter()
+        .map(String::as_str)
+        .chain(untracked.iter().map(String::as_str))
+    {
+        match std::fs::symlink_metadata(root.join(path)) {
+            Ok(metadata) => (
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec(),
+                metadata.mode(),
+                metadata.ino(),
+            )
+                .hash(hasher),
+            Err(_) => "gone".hash(hasher),
+        }
+    }
+    Ok(())
+}
+
+/// `git diff --raw -z` output with each entry's second object id left out.
+fn masked_raw(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len());
+    for field in raw.split(|byte| *byte == 0) {
+        if field.starts_with(b":") {
+            // `:<mode> <mode> <id> <id> <status>`
+            let parts: Vec<&[u8]> = field.split(|byte| *byte == b' ').collect();
+            for (at, part) in parts.iter().enumerate() {
+                if at != 3 {
+                    out.extend_from_slice(part);
+                }
+                out.push(b' ');
+            }
+        } else {
+            out.extend_from_slice(field);
+        }
+        out.push(0);
+    }
+    out
 }
 
 /// The paths in `git diff --raw -z` output: after each `:<modes> <ids> <status>` field, one
@@ -432,8 +577,9 @@ pub fn stream_patch(
     } else {
         None
     };
+    let patch_args = target.patch_args();
     let mut child = git::command(repo)?
-        .args(PATCH_ARGS)
+        .args(&patch_args)
         .args(&revisions)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -478,7 +624,7 @@ pub fn stream_patch(
     let status = child.wait().map_err(GitError::Read)?;
     let stderr_text = stderr_reader.join().unwrap_or_default();
     if complete && !status.success() {
-        let mut args: Vec<&str> = PATCH_ARGS.to_vec();
+        let mut args = patch_args;
         args.extend(revisions.iter().map(String::as_str));
         return Err(git::failed(&args, &status, &stderr_text));
     }
@@ -491,9 +637,14 @@ pub fn stream_patch(
     if complete && target.includes_untracked() {
         let root = untracked::checkout_root(repo)?;
         let paths = untracked::untracked_paths(&root, None)?;
-        complete = untracked::untracked_patches(&root, &paths, options.max_file_bytes, |file| {
-            batcher.add_untracked(file, &mut on_batch)
-        })?;
+        let full_index = matches!(target, DiffTarget::Uncommitted);
+        complete = untracked::untracked_patches(
+            &root,
+            &paths,
+            options.max_file_bytes,
+            full_index,
+            |file| batcher.add_untracked(file, &mut on_batch),
+        )?;
     }
     if complete {
         complete = batcher.flush(&mut on_batch);
@@ -562,6 +713,18 @@ impl FileSplitter {
             Some(std::mem::take(&mut self.pending))
         }
     }
+}
+
+/// A whole patch cut into one piece per file (see [`SECTION_STARTS`]).
+pub(crate) fn sections(patch: &[u8]) -> Vec<&[u8]> {
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    while start < patch.len() {
+        let end = find_section_start(patch, start + 1).unwrap_or(patch.len());
+        pieces.push(&patch[start..end]);
+        start = end;
+    }
+    pieces
 }
 
 /// Index of the first section header at the start of a line, at or after `from`. `None`

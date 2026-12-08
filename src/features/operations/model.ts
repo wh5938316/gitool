@@ -34,6 +34,9 @@ const VERBS: Record<Kind, string> = {
   push: "Push",
   merge: "Merge",
   openPullRequest: "Open pull request",
+  stage: "Stage",
+  unstage: "Unstage",
+  commit: "Commit",
 }
 
 const RUNNING: Record<Kind, string> = {
@@ -42,6 +45,9 @@ const RUNNING: Record<Kind, string> = {
   push: "Pushing…",
   merge: "Merging…",
   openPullRequest: "Opening…",
+  stage: "Staging…",
+  unstage: "Unstaging…",
+  commit: "Committing…",
 }
 
 /** The word on the button that runs it. */

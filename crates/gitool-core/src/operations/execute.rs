@@ -3,10 +3,12 @@
 
 use std::path::Path;
 
-use super::plan::{fast_forward_step, folder_name};
+use super::index::Payload;
+use super::inspect::{ScratchDir, inspect_with_payload};
+use super::plan::{IndexInput, fast_forward_step, folder_name, index_steps};
 use super::{
-    BranchState, Cancel, Context, CreatedPullRequest, FolderState, Operation, Outcome, Program,
-    RunEvent, RunResult, Running, SignIn, Snapshot, Step, StepResult, inspect, plan, prompt_free,
+    BranchState, Cancel, Context, CreatedPullRequest, FolderState, IndexAction, Operation, Outcome,
+    Program, RunEvent, RunResult, Running, SignIn, Snapshot, Step, StepResult, plan, prompt_free,
     shell_quote,
 };
 use crate::git;
@@ -35,8 +37,14 @@ pub(super) fn run(
             steps: Vec::new(),
             pull_request: None,
             sign_in: None,
+            commit: None,
         },
     };
+    // Before git runs at all: a folder outside the temporary folder is not even read in
+    // offline mode.
+    if let Err(reason) = guard::check_repository(repository) {
+        return runner.refuse(vec![reason], false);
+    }
     // The main checkout, whichever checkout was named: one repository is one claim, and the
     // offline guard looks at the repository itself.
     let main = match git::output_in(
@@ -51,10 +59,8 @@ pub(super) fn run(
             .map_or_else(|| repository.to_path_buf(), |main| main.path.clone().into()),
         Err(error) => return runner.refuse(vec![error.to_string()], true),
     };
-    for path in [repository, main.as_path()] {
-        if let Err(reason) = guard::check_repository(path) {
-            return runner.refuse(vec![reason], false);
-        }
+    if let Err(reason) = guard::check_repository(&main) {
+        return runner.refuse(vec![reason], false);
     }
     let Some(_running) = Running::claim(&main) else {
         return runner.refuse(
@@ -62,7 +68,8 @@ pub(super) fn run(
             false,
         );
     };
-    let fresh = match inspect(context, repository, operation, pull_requests) {
+    let (fresh, payload) = match inspect_with_payload(context, repository, operation, pull_requests)
+    {
         Ok(fresh) => fresh,
         Err(error) => return runner.refuse(vec![error.to_string()], true),
     };
@@ -87,6 +94,15 @@ pub(super) fn run(
                 .unwrap_or_default();
             runner.pull_request(&preview.steps, body);
         }
+        Operation::Stage { .. } | Operation::Unstage { .. } => {
+            runner.index(snapshot, &payload, &preview.steps);
+        }
+        Operation::Commit { message } => match message.as_deref() {
+            Some(message) => runner.commit(snapshot, &preview.steps, message),
+            None => {
+                return runner.refuse(vec!["the commit needs a message".to_owned()], false);
+            }
+        },
     }
     runner.result
 }
@@ -582,6 +598,196 @@ impl Runner<'_> {
     }
 }
 
+impl Runner<'_> {
+    /// A stage or unstage: the planned steps, each with its input from the run's own read.
+    fn index(&mut self, snapshot: &Snapshot, payload: &Payload, steps: &[Step]) {
+        let planned = index_steps(snapshot);
+        debug_assert_eq!(
+            planned.iter().map(|(step, _)| step).collect::<Vec<_>>(),
+            steps.iter().collect::<Vec<_>>()
+        );
+        let summaries: Vec<&str> = snapshot
+            .index_changes
+            .iter()
+            .filter(|change| change.action != IndexAction::Nothing)
+            .map(|change| change.summary.as_str())
+            .collect();
+        if planned.is_empty() {
+            self.done("Nothing to change.".to_owned(), String::new());
+            return;
+        }
+        let blobs: Vec<&[u8]> = snapshot
+            .index_changes
+            .iter()
+            .zip(&payload.blobs)
+            .filter(|(change, _)| matches!(change.action, IndexAction::Write { .. }))
+            .map(|(_, blob)| blob.as_deref().unwrap_or_default())
+            .collect();
+        // The ids of the new versions, as the write printed them, in the snapshot's order.
+        let mut written: Vec<String> = Vec::new();
+        let mut last_words = String::new();
+        for (at, (step, input)) in planned.iter().enumerate() {
+            // Several new versions go to git as files of their own; the folder goes when the
+            // run ends.
+            let scratch;
+            let bytes = match input {
+                IndexInput::Blobs if blobs.len() == 1 => blobs[0].to_vec(),
+                IndexInput::Blobs => {
+                    scratch = match blob_files(&blobs) {
+                        Ok(scratch) => scratch,
+                        Err(error) => {
+                            self.failed(
+                                "The new versions could not be put in the temporary folder."
+                                    .to_owned(),
+                                error.to_string(),
+                                None,
+                            );
+                            return;
+                        }
+                    };
+                    scratch.1.clone()
+                }
+                IndexInput::IndexInfo => index_info(snapshot, payload, &written),
+                IndexInput::FolderPaths => folder_paths(snapshot, payload),
+            };
+            match self.step(at, step, Some(bytes)) {
+                StepEnd::Succeeded(finished) => {
+                    if *input == IndexInput::Blobs {
+                        written = String::from_utf8_lossy(&finished.stdout)
+                            .lines()
+                            .map(str::to_owned)
+                            .collect();
+                        if written.len() != blobs.len() {
+                            self.failed(
+                                "git hash-object did not name every new version.".to_owned(),
+                                finished.words(),
+                                None,
+                            );
+                            return;
+                        }
+                    }
+                    last_words = finished.words();
+                }
+                StepEnd::Stopped(_) => {
+                    if at > 0 {
+                        self.result.message.push_str(
+                            " The steps before it were done; read the file again to see where it stands.",
+                        );
+                    }
+                    return;
+                }
+            }
+        }
+        self.done(format!("{}.", summaries.join("; ")), last_words);
+    }
+
+    /// A commit, with the message on stdin.
+    fn commit(&mut self, snapshot: &Snapshot, steps: &[Step], message: &str) {
+        let (Some(checkout), Some(step)) = (&snapshot.checkout, steps.first()) else {
+            return;
+        };
+        let Some(folder) = &checkout.folder else {
+            return;
+        };
+        let branch = checkout.branch.clone().unwrap_or_default();
+        let reader = Reader::new(self.context, Path::new(folder));
+        let ended = self.step(0, step, Some(message.as_bytes().to_vec()));
+        let now = reader.output(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+        let moved = now.is_some() && now != checkout.head;
+        match ended {
+            StepEnd::Succeeded(finished) => {
+                let Some(id) = now.filter(|_| moved) else {
+                    self.failed(
+                        "git commit ended without making a commit.".to_owned(),
+                        finished.words(),
+                        None,
+                    );
+                    return;
+                };
+                self.done(
+                    format!("Committed {} to {branch}.", &id[..id.len().min(7)]),
+                    finished.words(),
+                );
+                self.result.commit = Some(id);
+            }
+            StepEnd::Stopped(_) if moved => {
+                // The commit was made and something after it (a post-commit hook) failed or
+                // ran past the time limit.
+                let id = now.unwrap_or_default();
+                let words = self.result.details.clone();
+                self.done(
+                    format!(
+                        "Committed {} to {branch}, but git was stopped or failed afterwards (in a post-commit hook, perhaps).",
+                        &id[..id.len().min(7)]
+                    ),
+                    words,
+                );
+                self.result.commit = Some(id);
+            }
+            StepEnd::Stopped(_) => {
+                if matches!(self.result.outcome, Outcome::Failed { .. }) {
+                    self.result.message = format!(
+                        "{} No commit was made; a hook may have changed files or what is staged.",
+                        self.result.message
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Several new versions as files in a folder of their own under the temporary folder, and
+/// their paths one per line, for `git hash-object --stdin-paths`.
+fn blob_files(blobs: &[&[u8]]) -> std::io::Result<(ScratchDir, Vec<u8>)> {
+    let scratch = ScratchDir::new()?;
+    let mut paths = Vec::new();
+    for (at, blob) in blobs.iter().enumerate() {
+        let path = scratch.0.join(format!("version-{at}"));
+        std::fs::write(&path, blob)?;
+        paths.extend_from_slice(path.as_os_str().as_encoded_bytes());
+        paths.push(b'\n');
+    }
+    Ok((scratch, paths))
+}
+
+/// The paths of the files a stage takes from the folder, NUL-terminated.
+fn folder_paths(snapshot: &Snapshot, payload: &Payload) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (at, change) in snapshot.index_changes.iter().enumerate() {
+        if change.action == IndexAction::FromFolder {
+            bytes.extend_from_slice(&payload.paths[at]);
+            bytes.push(0);
+        }
+    }
+    bytes
+}
+
+/// The `--index-info -z` entries of a stage or unstage: `<mode> <id>\t<path>`, a mode of 0 to
+/// remove; new versions with the ids `written` holds, in order.
+fn index_info(snapshot: &Snapshot, payload: &Payload, written: &[String]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    // As long as the repository's object ids: 40 for SHA-1, 64 for SHA-256.
+    let zeros = snapshot
+        .checkout
+        .as_ref()
+        .map_or(40, |checkout| checkout.base.len());
+    let mut new_ids = written.iter();
+    for (at, change) in snapshot.index_changes.iter().enumerate() {
+        let entry = match &change.action {
+            IndexAction::Set { mode, blob } => format!("{mode} {blob}\t"),
+            IndexAction::Write { mode, .. } => {
+                format!("{mode} {}\t", new_ids.next().map_or("", String::as_str))
+            }
+            IndexAction::Remove => format!("0 {}\t", "0".repeat(zeros)),
+            IndexAction::Nothing | IndexAction::FromFolder => continue,
+        };
+        bytes.extend_from_slice(entry.as_bytes());
+        bytes.extend_from_slice(&payload.paths[at]);
+        bytes.push(0);
+    }
+    bytes
+}
+
 /// A step's command in two or three words, for messages: `git push`, `gh pr create` (the
 /// whole line is in the commands and the output).
 fn command_name(step: &Step) -> String {
@@ -693,8 +899,67 @@ fn differences(before: &Snapshot, now: &Snapshot) -> Vec<String> {
     if before.open_pull_request != now.open_pull_request {
         said.push("the branch's pull request on GitHub changed".to_owned());
     }
+    said.extend(checkout_differences(before, now));
     if said.is_empty() {
         said.push("the repository changed since the preview".to_owned());
+    }
+    said
+}
+
+/// What changed in the checkout a stage, unstage or commit works in.
+fn checkout_differences(before: &Snapshot, now: &Snapshot) -> Vec<String> {
+    let mut said = Vec::new();
+    match (&before.checkout, &now.checkout) {
+        (Some(was), Some(is)) => {
+            if was.folder != is.folder {
+                said.push("the folder is another one".to_owned());
+            }
+            if was.head != is.head {
+                said.push("HEAD moved (a commit was made, or another one checked out)".to_owned());
+            }
+            if was.branch != is.branch {
+                said.push("another branch is checked out".to_owned());
+            }
+            if was.in_progress != is.in_progress {
+                said.push(match &is.in_progress {
+                    Some(what) => format!("{what} started"),
+                    None => "what was under way ended".to_owned(),
+                });
+            }
+            if was.conflict_count != is.conflict_count || was.conflicts != is.conflicts {
+                said.push("the unresolved conflicts changed".to_owned());
+            }
+        }
+        (None, None) => {}
+        _ => said.push("the checkout changed".to_owned()),
+    }
+    for (was, is) in before.index_changes.iter().zip(&now.index_changes) {
+        if was != is {
+            said.push(format!("{} changed since it was read", was.path));
+        }
+    }
+    if before.index_changes.len() != now.index_changes.len() {
+        said.push("the files asked for changed".to_owned());
+    }
+    match (&before.commit, &now.commit) {
+        (Some(was), Some(is)) => {
+            if was.index_key != is.index_key || was.files != is.files {
+                said.push("what is staged changed".to_owned());
+            }
+            if (&was.author, &was.committer, &was.identity_problem)
+                != (&is.author, &is.committer, &is.identity_problem)
+            {
+                said.push("the identity a commit is recorded with changed".to_owned());
+            }
+            if was.signing != is.signing {
+                said.push("whether commits are signed changed".to_owned());
+            }
+            if was.hooks != is.hooks {
+                said.push("the hooks that run changed".to_owned());
+            }
+        }
+        (None, None) => {}
+        _ => said.push("what a commit would do changed".to_owned()),
     }
     said
 }
