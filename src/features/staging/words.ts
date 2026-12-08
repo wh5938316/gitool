@@ -34,9 +34,9 @@ export const words = {
   commitNothing: "Tick what to commit first",
   commitBlocked: "Not possible here now; see the reason above",
   howTitle: "How ticking works",
-  how: "A tick is what the next commit takes: ticking stages it in git's index, as git add does, so what an agent or a terminal staged shows ticked here too. In the diff each changed line's number is a switch: the accent with a tick when the line is staged, grey when not. Pressing a number switches that line at once; keep the button down and drag over others to switch them the same way, and back to leave them as they were (the pressed line stays switched). It is staged when you let go. The strip at the left of a run of changed lines switches the whole run. A new, deleted or untracked file is one run: any of its numbers switches the whole file. Whole files are ticked in the list, and a file with no lines to click (binary, permissions only) in its header. Hold Shift to take everything from the last click to this one: files in the list, runs by their strips (across files), lines of one file by their numbers. A range takes what the last click did: ticked, or unticked.",
+  how: "A tick is what the next commit takes: ticking stages it in git's index, as git add does, so what an agent or a terminal staged shows ticked here too. In the diff each changed line's number is a switch: the accent with a tick when the line is staged, grey when not. Pressing a number switches that line at once; keep the button down and drag over others to switch them the same way, and back to leave them as they were (the pressed line stays switched). It is staged when you let go. The strip at the left of a run of changed lines switches the whole run. A new, deleted or untracked file is one run: any of its numbers switches the whole file. Whole files are ticked in the list. A file with no lines to click (binary, permissions only, empty) has one row under its title, whose number switches the whole file; a file whose permissions changed along with its lines has a row of its own for the permission change, above its lines. Hold Shift to take everything from the last click to this one: files in the list, runs by their strips (across files), lines of one file by their numbers. A range takes what the last click did: ticked, or unticked.",
   noLineMarks:
-    "Runs and lines cannot be ticked with this version of the diff viewer; tick whole files, in the list or in each file's header.",
+    "Runs, lines and permission changes cannot be ticked in the diff with this version of the diff viewer; tick whole files in the list (a permission change then goes with its file).",
 
   /** The list beside the diff. */
   files: (count: number) => (count === 1 ? "1 file" : `${n(count)} files`),
@@ -44,14 +44,24 @@ export const words = {
   listLabel: "Changed files",
   stageFile: (path: string) => `Stage ${path}`,
   unstageFile: (path: string) => `Unstage ${path}`,
+  /** The box at the head of the list, for screen readers: what a press on it does. */
+  stageAll: "Stage all changes",
+  unstageAll: "Unstage all changes",
   mode: (old: string, now: string) => `Permissions ${old} → ${now}`,
+
+  /** The stand-in line of a file with no lines to click, where its code would be. */
+  standInBinary: "Binary file",
+  standInEmptyAdded: "Empty file, added",
+  standInEmptyDeleted: "Empty file, deleted",
+  standInNoLines: "No lines changed",
+  /** Above the lines of a file whose staged content matches none of its lines as they are now. */
+  unreproducible:
+    "What is staged here matches none of these lines: a line number stages the whole file as it is now, and unstages it again.",
+  /** A file with unresolved conflicts, in the list, in place of its tick. */
+  conflicted: (path: string) => `${path} has unresolved conflicts`,
+  conflictedTip: "Unresolved conflicts: resolve them in the folder, then the file can be ticked.",
   stageMode: "Stage the permission change",
   unstageMode: "Unstage the permission change",
-  linesStaged: (staged: number, all: number) => `${n(staged)}/${n(all)}`,
-  linesStagedTip: (staged: number, all: number) =>
-    staged === 1
-      ? `1 changed line of ${n(all)} staged`
-      : `${n(staged)} changed lines of ${n(all)} staged`,
   hiddenHeading: "Staged, not in the files",
   unstageHidden: (path: string) => `Unstage ${path} (put back what HEAD has)`,
 

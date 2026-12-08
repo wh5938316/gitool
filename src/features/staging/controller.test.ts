@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { parsePatch } from "@/features/diff/patch"
 import type { DiffSession } from "@/features/diff/session"
 import { changedLines } from "@/features/staging/lines"
+import { HEAD_BOX } from "@/features/staging/model"
 import type { Operation } from "@/lib/bindings/Operation"
 import type { RunResult } from "@/lib/bindings/RunResult"
 import type { Uncommitted } from "@/lib/bindings/Uncommitted"
@@ -180,6 +181,7 @@ function fakeSession(header = parsed.header) {
             ? "diff:src/new.ts"
             : undefined,
     viewer: () => undefined,
+    itemOrder: () => [...shown.keys()],
     reload: () => {
       calls.reloads += 1
       return Promise.resolve()
@@ -503,6 +505,21 @@ describe("clicks on line numbers", () => {
     })
   })
 
+  it("follows the order the diff shows, not the core's, for a range of runs", async () => {
+    runs.length = 0
+    // The core lists the new file between a.ts and b.ts (it was ticked whole and is in git's
+    // list now); the diff on screen still shows it last, after b.ts.
+    const { controller } = controllerWith([
+      listOf([file(), added({ staged: "all", untracked: false }), fileB()]),
+    ])
+    clickNumber(controller, "src/a.ts", "deletions", 21, { strip: true })
+    clickNumber(controller, "src/b.ts", "additions", 2, { strip: true, shiftKey: true })
+    await idle(controller)
+    // a.ts's run again (the list read back here does not have it staged) and b.ts's first run:
+    // not the new file, which the diff shows after b.ts.
+    expect(picksOf(1).map((pick) => pick.path)).toEqual(["src/a.ts", "src/b.ts"])
+  })
+
   it("leaves out a file of a range whose diff is older, and says so", async () => {
     runs.length = 0
     const older = binary()
@@ -549,6 +566,20 @@ describe("Shift on the list's boxes", () => {
     expect(picksOf(1).map((pick) => pick.path)).toEqual(["src/art.png", "src/b.ts"])
   })
 
+  it("asks for a path once when a range takes both of its records", async () => {
+    runs.length = 0
+    // src/b.ts twice: its deletion staged while the file is still there (two records), both
+    // left as they are by the range's staging; then the untracked one.
+    const deletion = fileB({ status: "deleted", staged: "none", fingerprint: "bd" })
+    const untracked = fileB({ untracked: true, staged: "none", fingerprint: "bu" })
+    const { controller } = controllerWith([listOf([file(), deletion, untracked])])
+    controller.clickFile("src/a.ts")
+    controller.clickFile("src/b.ts#2", true)
+    await idle(controller)
+    // a.ts again (the list read back here still has it unstaged), and src/b.ts once.
+    expect(picksOf(1).map((pick) => pick.path)).toEqual(["src/a.ts", "src/b.ts"])
+  })
+
   it("is a plain click when the last click was not a file's box", async () => {
     runs.length = 0
     const { controller } = controllerWith([listOf([file(), fileB()])])
@@ -556,6 +587,90 @@ describe("Shift on the list's boxes", () => {
     controller.clickFile("src/b.ts", true)
     await idle(controller)
     expect(picksOf(1)).toEqual([{ path: "src/b.ts", fingerprint: "b0", pick: { kind: "file" } }])
+  })
+
+  it("takes the files between in the order the list shows them (a tree's)", async () => {
+    runs.length = 0
+    const { controller } = controllerWith([
+      listOf([file(), binary(), fileB()]),
+      listOf([file(), binary(), fileB({ staged: "all", fingerprint: "b1" })]),
+    ])
+    // Shown in another order than by path, art.png (between them by path) not among them.
+    const shown = ["src/b.ts", "src/a.ts", "src/art.png"]
+    controller.clickFile("src/b.ts", false, shown)
+    controller.clickFile("src/a.ts", true, shown)
+    await idle(controller)
+    expect(kinds()).toEqual(["stage", "stage"])
+    expect(picksOf(1).map((pick) => pick.path)).toEqual(["src/a.ts"])
+  })
+
+  it("is a plain click when the last box is not shown any more (its folder folded)", async () => {
+    runs.length = 0
+    const { controller } = controllerWith([listOf([file(), binary(), fileB()])])
+    controller.clickFile("src/a.ts")
+    controller.clickFile("src/b.ts", true, ["src/art.png", "src/b.ts"])
+    await idle(controller)
+    expect(picksOf(1)).toEqual([{ path: "src/b.ts", fingerprint: "b0", pick: { kind: "file" } }])
+  })
+})
+
+describe("the box at the head of the list", () => {
+  it("stages every file not staged whole in one operation, faint until it is through", async () => {
+    runs.length = 0
+    const { controller } = controllerWith([
+      listOf([file({ staged: "all" }), binary(), fileB({ staged: "partly" })]),
+    ])
+    controller.clickAll()
+    expect([...controller.pending.get().keys()]).toEqual(
+      expect.arrayContaining([HEAD_BOX, "src/a.ts", "src/art.png", "src/b.ts"])
+    )
+    await idle(controller)
+    expect(runs).toEqual([
+      {
+        kind: "stage",
+        files: [
+          { path: "src/art.png", fingerprint: "p0", pick: { kind: "file" } },
+          { path: "src/b.ts", fingerprint: "b0", pick: { kind: "file" } },
+        ],
+      },
+    ])
+  })
+
+  it("unstages everything when every file is staged, the hidden changes too", async () => {
+    runs.length = 0
+    const change = { path: "gone.ts", status: "modified" as const, words: "…", fingerprint: "h1" }
+    const { controller } = controllerWith([
+      listOf([file({ staged: "all" }), fileB({ staged: "all" })], { hidden: [change] }),
+    ])
+    controller.clickAll()
+    await idle(controller)
+    expect(runs).toEqual([
+      {
+        kind: "unstage",
+        files: [
+          { path: "src/a.ts", fingerprint: "f0", pick: { kind: "file" } },
+          { path: "src/b.ts", fingerprint: "b0", pick: { kind: "file" } },
+          { path: "gone.ts", fingerprint: "h1", pick: { kind: "file" } },
+        ],
+      },
+    ])
+  })
+
+  it("is decided on the list read after the tick before it", async () => {
+    runs.length = 0
+    const { controller } = controllerWith([
+      listOf([file(), fileB({ staged: "all" })]),
+      listOf([file({ staged: "all", fingerprint: "f1" }), fileB({ staged: "all" })]),
+    ])
+    // a.ts ticked, then the head box: by then every file is staged, so it unstages them all.
+    controller.toggleFile("src/a.ts")
+    controller.clickAll()
+    await idle(controller)
+    expect(kinds()).toEqual(["stage", "unstage"])
+    expect(picksOf(1).map((pick) => [pick.path, pick.fingerprint])).toEqual([
+      ["src/a.ts", "f1"],
+      ["src/b.ts", "b0"],
+    ])
   })
 })
 
@@ -765,5 +880,73 @@ describe("lines dragged over", () => {
         ],
       },
     ])
+  })
+})
+
+describe("the permission row", () => {
+  it("is drawn for a file whose lines and permissions both changed, at once as pressed", async () => {
+    runs.length = 0
+    const both = file({ mode: { old: "100644", new: "100755", staged: false } })
+    const { controller } = controllerWith([listOf([both])])
+    expect(controller.marksFor(fileDiff)?.above).toEqual({
+      kind: "mode",
+      staged: false,
+      pending: false,
+      text: "Permissions 100644 → 100755",
+    })
+    controller.toggleMode("src/a.ts")
+    const above = controller.marksFor(fileDiff)?.above
+    expect(above?.kind === "mode" && above.staged).toBe(true)
+    await idle(controller)
+    expect(picksOf(0).map((pick) => pick.pick)).toEqual([{ kind: "lines", spans: [], mode: true }])
+  })
+
+  it("is not drawn for a file only ticked whole (its one row is the file's)", () => {
+    const { controller } = controllerWith([
+      listOf([added({ mode: { old: "100644", new: "100755", staged: false } })]),
+    ])
+    expect(controller.marksFor(newFile.fileDiff)?.above).toBeUndefined()
+  })
+})
+
+describe("while nothing can be ticked", () => {
+  it("draws no switch and sends nothing for a press on a line number or a strip", async () => {
+    runs.length = 0
+    const both = file({ mode: { old: "100644", new: "100755", staged: false } })
+    const { controller } = controllerWith([
+      listOf([both], { blockers: ["a merge is under way in this folder"] }),
+    ])
+    const marks = controller.marksFor(fileDiff)
+    expect(marks?.plain).toBe(true)
+    expect(marks?.runs.deletions.size).toBe(0)
+    expect(marks?.runs.additions.size).toBe(0)
+    // The permission change is said, with no switch.
+    expect(marks?.above).toEqual({ kind: "says", text: "Permissions 100644 → 100755" })
+    clickNumber(controller, "src/a.ts", "deletions", 4)
+    clickNumber(controller, "src/a.ts", "deletions", 4, { strip: true })
+    await idle(controller)
+    expect(runs).toEqual([])
+  })
+})
+
+describe("a file whose staged content matches none of its lines", () => {
+  it("says so in a row above its lines", () => {
+    const { controller } = controllerWith([
+      listOf([
+        added({
+          staged: "partly",
+          untracked: false,
+          whole: { reason: "unreproducible", words: "staged, then changed again" },
+        }),
+      ]),
+    ])
+    const above = controller.marksFor(newFile.fileDiff)?.above
+    expect(above?.kind).toBe("says")
+    expect(above?.kind === "says" && above.text).toMatch(/matches none of these lines/)
+  })
+
+  it("is the only file only ticked whole that has that row", () => {
+    const { controller } = controllerWith([listOf([added()])])
+    expect(controller.marksFor(newFile.fileDiff)?.above).toBeUndefined()
   })
 })

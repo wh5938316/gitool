@@ -2,7 +2,8 @@ import { useSyncExternalStore } from "react"
 
 /**
  * How the app looks: its colour scheme and whether it moves, each following the system
- * unless chosen in Settings (Magpie's Appearance and Reduce motion). Kept in the web view's
+ * unless chosen in Settings (Magpie's Appearance and Reduce motion), and how the changed-file
+ * lists beside a diff show their files (chosen in the lists themselves). Kept in the web view's
  * local storage, which is read before the first paint; a self-test keeps them in memory
  * instead (`keepPreferencesInMemory`), since that storage is the person's own.
  */
@@ -10,14 +11,33 @@ export type ColorScheme = "system" | "light" | "dark"
 export type Motion = "system" | "reduce"
 /** The interface's language: the system's (Chinese if it prefers Chinese, else English), or one. */
 export type LanguageChoice = "system" | "en" | "zh-Hans"
-export type Preferences = { colorScheme: ColorScheme; motion: Motion; language: LanguageChoice }
+/** The changed-file lists: one row per file with its folders faint, or the files under their folders. */
+export type FileListView = "list" | "tree"
+export type Preferences = {
+  colorScheme: ColorScheme
+  motion: Motion
+  language: LanguageChoice
+  fileList: FileListView
+}
 
-const DEFAULTS: Preferences = { colorScheme: "system", motion: "system", language: "system" }
+/** The lists start flat, as they were before there was a tree (and as the self-tests expect). */
+const DEFAULTS: Preferences = {
+  colorScheme: "system",
+  motion: "system",
+  language: "system",
+  fileList: "list",
+}
 /** "theme" is the key the colour scheme was kept under before there was a setting. */
-const KEYS = { colorScheme: "theme", motion: "motion", language: "language" } as const
+const KEYS = {
+  colorScheme: "theme",
+  motion: "motion",
+  language: "language",
+  fileList: "file-list",
+} as const
 const SCHEMES: ReadonlyArray<string> = ["system", "light", "dark"] satisfies Array<ColorScheme>
 const MOTIONS: ReadonlyArray<string> = ["system", "reduce"] satisfies Array<Motion>
 const LANGUAGES: ReadonlyArray<string> = ["system", "en", "zh-Hans"] satisfies Array<LanguageChoice>
+const FILE_LISTS: ReadonlyArray<string> = ["list", "tree"] satisfies Array<FileListView>
 
 type Storage = { get: (key: string) => string | null; set: (key: string, value: string) => void }
 
@@ -36,15 +56,19 @@ const isMotion = (value: string | null): value is Motion =>
   value !== null && MOTIONS.includes(value)
 const isLanguage = (value: string | null): value is LanguageChoice =>
   value !== null && LANGUAGES.includes(value)
+const isFileList = (value: string | null): value is FileListView =>
+  value !== null && FILE_LISTS.includes(value)
 
 function read(): Preferences {
   const scheme = storage.get(KEYS.colorScheme)
   const motion = storage.get(KEYS.motion)
   const language = storage.get(KEYS.language)
+  const fileList = storage.get(KEYS.fileList)
   return {
     colorScheme: isScheme(scheme) ? scheme : "system",
     motion: isMotion(motion) ? motion : "system",
     language: isLanguage(language) ? language : "system",
+    fileList: isFileList(fileList) ? fileList : DEFAULTS.fileList,
   }
 }
 

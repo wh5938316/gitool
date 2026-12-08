@@ -1,4 +1,8 @@
-import type { CodeView as CodeViewInstance, FileDiffMetadata } from "@pierre/diffs"
+import type {
+  CodeView as CodeViewInstance,
+  CodeViewDiffItem,
+  FileDiffMetadata,
+} from "@pierre/diffs"
 import type { CodeViewHandle } from "@pierre/diffs/react"
 import { createRef } from "react"
 
@@ -23,6 +27,7 @@ import {
   streamFinished,
 } from "@/features/diff/state"
 import { createStore } from "@/features/diff/store"
+import { fileAtTop } from "@/features/diff/top-file"
 import { t } from "@/i18n"
 import type { RepositoryChange } from "@/lib/bindings/RepositoryChange"
 
@@ -102,6 +107,11 @@ export class DiffSession {
   readonly state = createStore<DiffState>(initialDiffState)
   /** The file whose part of the diff is at the top of the view. */
   readonly currentPath = createStore<string | undefined>(undefined)
+  /**
+   * The item the top edge of the view is in, exactly, for the bar of the file at the top (see
+   * `TopFileBar`): updated on every scroll event, set only when it changes.
+   */
+  readonly topItem = createStore<string | undefined>(undefined)
   readonly codeView = createRef<CodeViewHandle<undefined, undefined>>()
   readonly scroller = createRef<HTMLDivElement>()
   readonly handle: DiffViewHandle
@@ -153,10 +163,19 @@ export class DiffSession {
   /** Files over this many bytes arrive cut to their header; undefined means no limit. */
   readonly maxFileBytes: number | undefined
 
-  constructor(loader: DiffLoader, maxFileBytes: number | undefined, source?: DiffSource) {
+  /** What each file goes through before the viewer gets it (`DiffStaging.prepareFile`). */
+  private readonly prepare: (file: PatchFile) => PatchFile
+
+  constructor(
+    loader: DiffLoader,
+    maxFileBytes: number | undefined,
+    source?: DiffSource,
+    prepare: (file: PatchFile) => PatchFile = (file) => file
+  ) {
     this.loader = loader
     this.source = source
     this.maxFileBytes = maxFileBytes
+    this.prepare = prepare
     this.handle = {
       reload: () => this.reload(),
       revealFile: (path) => {
@@ -320,7 +339,8 @@ export class DiffSession {
   private showBatch(files: Array<PatchFile>): void {
     const view = this.codeView.current
     if (view === null) throw new Error("the diff received files before its viewer was mounted")
-    const items = files.map((file) => {
+    const items = files.map((arrived) => {
+      const file = this.prepare(arrived)
       const item = toDiffItem(file)
       this.shown.set(file.id, { item, path: file.path, header: file.header, loadedInFull: false })
       this.itemOfFile.set(item.fileDiff, file.id)
@@ -328,6 +348,7 @@ export class DiffSession {
       return item
     })
     view.addItems(items)
+    this.retrackTopItem()
     this.state.update((state) => patchArrived(state, files))
     if (this.pendingReveal !== undefined) {
       const itemId = entryFor(this.state.get(), this.pendingReveal)?.itemId
@@ -430,15 +451,17 @@ export class DiffSession {
       const bytes = await this.loader.filePatch(path, entry.previousPath)
       if (!stillCurrent()) return
       const sections = parsePatch(bytes)
-      const file = sections.find((section) => section.path === path) ?? sections[0]
+      const found = sections.find((section) => section.path === path) ?? sections[0]
       // Shown in red in the file's header, so in the interface's language.
-      if (file === undefined) throw new Error(t("diff.note.gone"))
+      if (found === undefined) throw new Error(t("diff.note.gone"))
+      const file = this.prepare(found)
       const shown = this.shown.get(itemId)
       if (shown === undefined) return
       const item = { ...toDiffItem(file), id: itemId, version: (shown.item.version ?? 0) + 1 }
       this.shown.set(itemId, { item, path, header: file.header, loadedInFull: true })
       this.itemOfFile.set(item.fileDiff, itemId)
       this.codeView.current?.updateItem(item)
+      this.retrackTopItem()
       this.state.update((state) => fullLoadFinished(state, path, file))
     } catch (error) {
       if (stillCurrent())
@@ -489,12 +512,14 @@ export class DiffSession {
   }
 
   private applyReload(next: DiffState, files: Array<PatchFile>): void {
-    const plan = planReload(this.shown, files)
+    // An unchanged file keeps its item (and the prepared file object in it): judged by header.
+    const plan = planReload(this.shown, files.map(this.prepare))
     this.generation += 1
     this.codeView.current?.getInstance()?.setItems(plan.items)
     this.shown = plan.shown
     for (const [id, shown] of plan.shown) this.itemOfFile.set(shown.item.fileDiff, id)
     this.order = plan.items.map((item) => item.id)
+    this.retrackTopItem()
     const before = this.state.get()
     let state = next
     for (const path of plan.keptInFull) {
@@ -505,14 +530,51 @@ export class DiffSession {
     for (const path of plan.refetch) void this.loadFull(path)
   }
 
-  /** Given to CodeView's `onScroll`. Cheap: the work happens at most every 120 ms. */
+  /**
+   * Given to CodeView's `onScroll` (a passive listener of the viewer's own). Cheap: the file at
+   * the top is a binary search over the viewer's own places for the items (no layout read), set
+   * only when it changes; the file list's mark is worked out at most every 120 ms.
+   */
   readonly onScroll = (scrollTop: number, viewer: CodeViewInstance) => {
+    this.trackTopItem(scrollTop, viewer)
     this.latestScroll = { scrollTop, viewer }
     if (this.scrollTimer !== undefined) return
     this.scrollTimer = setTimeout(() => {
       this.scrollTimer = undefined
       this.trackCurrentFile()
     }, CURRENT_FILE_INTERVAL_MS)
+  }
+
+  /** The item the top of the view is in, at `scrollTop` (see `fileAtTop`). */
+  private trackTopItem(scrollTop: number, viewer: CodeViewInstance | undefined): void {
+    const index =
+      viewer === undefined
+        ? this.order.length > 0
+          ? 0
+          : -1
+        : fileAtTop(
+            this.order.length,
+            (at) => viewer.getTopForItem(this.order[at] ?? ""),
+            scrollTop
+          )
+    const id = index === -1 ? undefined : this.order[index]
+    if (id !== this.topItem.get()) this.topItem.set(id)
+  }
+
+  /** The file at the top again, after the items changed without a scroll (a load, a reload). */
+  private retrackTopItem(): void {
+    const viewer = this.viewer()
+    this.trackTopItem(viewer?.getScrollTop() ?? 0, viewer)
+  }
+
+  /** The items' ids in the order the diff shows them. */
+  itemOrder(): ReadonlyArray<string> {
+    return this.order
+  }
+
+  /** The viewer's item for an id, while it is shown: for the bar of the file at the top. */
+  diffItem(itemId: string): CodeViewDiffItem | undefined {
+    return this.shown.get(itemId)?.item
   }
 
   /** Finds the last item that starts at or above the top of the view (binary search). */

@@ -849,7 +849,14 @@ fn untracked_file(state: &PathState) -> UncommittedFile {
             words: whole_words(WholeReason::Untracked, None),
         }),
         staged: Staged::None,
-        lines: None,
+        // Every line of it is added, as its patch in the diff says (none for a binary or an
+        // empty file, or one over the diff's size limit, whose patch is its header alone).
+        lines: entry.lines.map(|added| LineCounts {
+            removed: 0,
+            added,
+            staged_removed: None,
+            staged_added: None,
+        }),
         mode: None,
         staged_lines: None,
         staged_lines_on_request: false,

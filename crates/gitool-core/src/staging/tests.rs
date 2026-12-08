@@ -2269,3 +2269,111 @@ fn several_files_in_one_operation_each_get_their_own_version() {
         applied_by_git(&scratch, &repo, "c.txt", &[], &[8])
     );
 }
+
+// ---------------------------------------------------------------------------------------
+// Line counts of files staged and unstaged only whole
+
+/// Each file's lines added and removed as the Uncommitted diff the page loads shows them (the
+/// same size limit), by section, in the diff's order: `None` for a section with no hunk.
+fn counts_in_diff(repo: &Path) -> Vec<(String, Option<(u32, u32)>)> {
+    let mut patch = Vec::new();
+    diff::stream_patch(
+        repo,
+        &DiffTarget::Uncommitted,
+        PatchStreamOptions {
+            max_file_bytes: Some(crate::untracked::COUNTED_BYTES),
+            ..PatchStreamOptions::default()
+        },
+        |batch| {
+            patch.extend_from_slice(batch);
+            true
+        },
+    )
+    .unwrap();
+    diff::sections(&patch)
+        .into_iter()
+        .map(|section| {
+            let text = String::from_utf8_lossy(section);
+            let first = text.lines().next().unwrap_or("");
+            let path = first.rsplit(" b/").next().unwrap_or("").to_owned();
+            let mut in_hunk = false;
+            let (mut removed, mut added) = (0, 0);
+            for line in text.lines() {
+                if line.starts_with("@@ ") {
+                    in_hunk = true;
+                } else if in_hunk && line.starts_with('+') {
+                    added += 1;
+                } else if in_hunk && line.starts_with('-') {
+                    removed += 1;
+                }
+            }
+            (path, in_hunk.then_some((removed, added)))
+        })
+        .collect()
+}
+
+#[test]
+fn files_staged_only_whole_say_how_many_lines_they_have_as_the_diff_does() {
+    let scratch = scratch();
+    let repo = new_repo(&scratch, "counts");
+    write(&repo, "gone.txt", "a\nb\n");
+    write(&repo, "twin.txt", "x\ny\nz\n");
+    commit(&repo, "first");
+    // Untracked: lines, a last line without an end, empty, binary by content and by attribute,
+    // over the diff's size limit.
+    write(&repo, "new.txt", "1\n2\n3\n");
+    write(&repo, "no-end.txt", "1\n2");
+    write(&repo, "empty.txt", "");
+    write(&repo, "bin.dat", b"text\0more\n");
+    write(&repo, ".gitattributes", "marked.txt binary\n");
+    write(&repo, "marked.txt", "looks like text\n");
+    write(
+        &repo,
+        "big.txt",
+        "a\n".repeat(crate::untracked::COUNTED_BYTES / 2 + 1),
+    );
+    // Staged as added, deleted, and a deletion staged while the file is still there.
+    write(&repo, "added.txt", "p\nq\n");
+    git(&repo, &["add", "added.txt"]);
+    std::fs::remove_file(repo.join("gone.txt")).unwrap();
+    git(&repo, &["rm", "--cached", "--quiet", "twin.txt"]);
+
+    let state = read(&repo);
+    let counts = |path: &str, untracked: bool| {
+        state
+            .files
+            .iter()
+            .find(|file| file.path == path && file.untracked == untracked)
+            .unwrap_or_else(|| panic!("{path} is not in {:?}", state.files))
+            .lines
+            .map(|lines| (lines.removed, lines.added))
+    };
+    assert_eq!(counts("new.txt", true), Some((0, 3)));
+    assert_eq!(counts("no-end.txt", true), Some((0, 2)));
+    assert_eq!(counts("empty.txt", true), None);
+    assert_eq!(counts("bin.dat", true), None);
+    assert_eq!(counts("marked.txt", true), None);
+    assert_eq!(
+        counts("big.txt", true),
+        None,
+        "over the diff's limit: not counted"
+    );
+    assert_eq!(counts("added.txt", false), Some((0, 2)));
+    assert_eq!(counts("gone.txt", false), Some((2, 0)));
+    // The two records of twin.txt: its deletion staged, and the file as untracked.
+    assert_eq!(counts("twin.txt", false), Some((3, 0)));
+    assert_eq!(counts("twin.txt", true), Some((0, 3)));
+
+    // Every count is the diff's own, record by record in the diff's order.
+    let listed: Vec<(String, Option<(u32, u32)>)> = state
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.path.clone(),
+                file.lines.map(|lines| (lines.removed, lines.added)),
+            )
+        })
+        .collect();
+    assert_eq!(listed, counts_in_diff(&repo));
+}

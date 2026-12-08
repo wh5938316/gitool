@@ -45,6 +45,51 @@ export function boxOf(staged: Staged): BoxState {
   return staged === "partly" ? "mixed" : "unchecked"
 }
 
+/**
+ * The box at the head of the list, for everything at once: unticked while nothing is staged,
+ * ticked once every file is staged whole (the staged changes the files no longer show are staged
+ * by what they are), partly otherwise; none for an empty list. A file with unresolved conflicts
+ * counts as not staged, as the list and the bar count it.
+ */
+export function headBox(data: Uncommitted): BoxState | undefined {
+  if (data.files.length === 0 && data.hidden.length === 0) return undefined
+  const staged = data.files.map((file) =>
+    file.whole?.reason === "conflicted" ? "none" : file.staged
+  )
+  if (staged.every((state) => state === "all")) return "checked"
+  if (data.hidden.length === 0 && staged.every((state) => state === "none")) return "unchecked"
+  return "mixed"
+}
+
+/**
+ * What a press on the head box does to the list as it is: with every file staged whole (the box
+ * ticked), unstage everything staged, the staged changes the files no longer show with it;
+ * otherwise stage every file not staged whole. All in one operation, each path once (two records
+ * of one path are one file to git, and the core refuses a path asked for twice). Files with
+ * unresolved conflicts are left out: nothing can be ticked while there are any.
+ */
+export function headPress(data: Uncommitted): {
+  staging: boolean
+  files: Array<{ path: string; fingerprint: string }>
+} {
+  const staging = headBox(data) !== "checked"
+  const tickable = data.files.filter((file) => file.whole?.reason !== "conflicted")
+  const picked = staging
+    ? tickable.filter((file) => file.staged !== "all")
+    : [...tickable.filter((file) => file.staged !== "none"), ...data.hidden]
+  const seen = new Set<string>()
+  const files: Array<{ path: string; fingerprint: string }> = []
+  for (const { path, fingerprint } of picked) {
+    if (seen.has(path)) continue
+    seen.add(path)
+    files.push({ path, fingerprint })
+  }
+  return { staging, files }
+}
+
+/** The head box's entry among the ticks on their way (`Pending`): no record has this key. */
+export const HEAD_BOX = "\u0000head"
+
 /** Whether a file's lines can be picked one by one, as the core says. */
 export const byLines = (file: UncommittedFile) => file.whole === null && file.lines !== null
 
@@ -161,7 +206,11 @@ export type StagedSummary = {
 }
 
 export function summarize(data: Uncommitted): StagedSummary {
-  const staged = data.files.filter((file) => file.staged !== "none").length
+  // A file with unresolved conflicts is not staged, whatever its index entries say: the list
+  // shows it with the conflict's mark, not a tick, and the count follows the list.
+  const staged = data.files.filter(
+    (file) => file.staged !== "none" && file.whole?.reason !== "conflicted"
+  ).length
   return {
     stagedFiles: staged + data.hidden.length,
     files: data.files.length + data.hidden.length,

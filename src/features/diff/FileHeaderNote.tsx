@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
 import { formatBytes, formatCount } from "@/features/diff/format"
+import { isPlaceholder } from "@/features/diff/placeholder"
 import type { DiffSession } from "@/features/diff/session"
 import { type FileEntry, entryFor } from "@/features/diff/state"
 import { useStoreSelector } from "@/features/diff/store"
@@ -101,6 +102,8 @@ export function FileHeaderNote({
   )
   if (item.type !== "diff" || entry === undefined) return null
   const { fileDiff } = item
+  // A stand-in line says what the file is, under the header: said once, there.
+  if (isPlaceholder(fileDiff)) return null
 
   if (fileDiff.hunks.length > 0) {
     let added = 0

@@ -50,6 +50,12 @@ pub(crate) struct UntrackedPatch {
 /// git looks this far into a file for a NUL byte to decide that it is binary.
 const BINARY_SNIFF_BYTES: usize = 8000;
 
+/// The size above which an untracked file's lines are not counted for the staging list: its
+/// patch in the diff is then its header alone until the page asks for the rest, and shows no
+/// count either. Equal to the page's `DEFAULT_MAX_FILE_BYTES` (`src/features/diff/options.ts`),
+/// the limit the Uncommitted diff loads with: change both together.
+pub(crate) const COUNTED_BYTES: usize = 1_000_000;
+
 enum Kind {
     Regular { executable: bool, size: u64 },
     Symlink(Vec<u8>),
@@ -133,19 +139,29 @@ pub(crate) struct UntrackedEntry {
     pub path: String,
     pub mode: &'static str,
     pub oid: String,
+    /// How many lines its patch adds, as the diff shows it (see [`added_lines`]); `None` for a
+    /// binary or empty file, one over the limit, or when not counted.
+    pub lines: Option<u32>,
 }
 
 /// The mode and blob id of each untracked file in `paths` (relative to `root`), filters
-/// applied, nothing written. Files that vanished meanwhile are left out.
+/// applied, nothing written, and with `count_up_to` how many lines each one's patch adds (files
+/// larger than that are not counted). Files that vanished meanwhile are left out.
 pub(crate) fn untracked_entries(
     root: &Path,
     paths: &[String],
+    count_up_to: Option<usize>,
 ) -> Result<Vec<UntrackedEntry>, GitError> {
     let candidates = candidates(root, paths);
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
     let oids = object_ids(root, &candidates)?;
+    // Which files git shows as binary whatever their content: only asked when counting.
+    let binary_by_attribute = match count_up_to {
+        Some(_) => binary_by_attribute(root, &candidates)?,
+        None => Default::default(),
+    };
     Ok(candidates
         .iter()
         .filter_map(|candidate| {
@@ -154,9 +170,52 @@ pub(crate) fn untracked_entries(
                 path: candidate.path.to_owned(),
                 mode: mode_of(&candidate.kind),
                 oid: oid.clone(),
+                lines: count_up_to.and_then(|limit| {
+                    added_lines(
+                        root,
+                        candidate,
+                        binary_by_attribute.contains(candidate.path),
+                        limit,
+                    )
+                }),
             })
         })
         .collect())
+}
+
+/// How many lines `make_patch` adds for a file, by the same rules: none for an empty file,
+/// one larger than `limit` (its patch is its header alone), or a binary one (by content or by
+/// attribute); otherwise every line of its content (a symbolic link's target is one line). The
+/// staging list shows this, and it must equal the count in the file's header in the diff.
+fn added_lines(
+    root: &Path,
+    candidate: &Candidate<'_>,
+    forced_binary: bool,
+    limit: usize,
+) -> Option<u32> {
+    let content = match &candidate.kind {
+        Kind::Symlink(target) => target.clone(),
+        Kind::Regular { size, .. } => {
+            if *size == 0 || *size > limit as u64 {
+                return None;
+            }
+            std::fs::read(root.join(candidate.path)).ok()?
+        }
+    };
+    if content.is_empty() || forced_binary || looks_binary(&content) {
+        return None;
+    }
+    Some(u32::try_from(line_count(&content)).unwrap_or(u32::MAX))
+}
+
+/// How many lines `content` (not empty) has: a last line without a line end counts.
+fn line_count(content: &[u8]) -> usize {
+    hunk_body(content).split(|byte| *byte == b'\n').count()
+}
+
+/// `content` without its last line end, if it has one: what the hunk's lines are cut from.
+fn hunk_body(content: &[u8]) -> &[u8] {
+    content.strip_suffix(b"\n").unwrap_or(content)
 }
 
 fn mode_of(kind: &Kind) -> &'static str {
@@ -254,12 +313,8 @@ fn read_start(path: &Path) -> Option<Vec<u8>> {
 /// One hunk adding every line of `content`.
 fn push_hunk(out: &mut Vec<u8>, content: &[u8]) {
     let ends_with_newline = content.last() == Some(&b'\n');
-    let body = if ends_with_newline {
-        &content[..content.len() - 1]
-    } else {
-        content
-    };
-    let lines = body.split(|byte| *byte == b'\n').count();
+    let body = hunk_body(content);
+    let lines = line_count(content);
     if lines == 1 {
         out.extend_from_slice(b"@@ -0,0 +1 @@\n");
     } else {

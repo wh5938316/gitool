@@ -14,6 +14,7 @@ import { type ShotsArgs, runShotsCheck } from "@/bench/shots-check"
 import { runShotsInLanguage } from "@/bench/shots-language"
 import { type StagingArgs, runStagingCheck } from "@/bench/staging-check"
 import { type TasksArgs, runTasksCheck } from "@/bench/tasks-check"
+import { type TickArgs, runTickCheck } from "@/bench/tick-check"
 import { type ToolsArgs, runToolsCheck } from "@/bench/tools-check"
 import { type UiArgs, runUiCheck } from "@/bench/ui-check"
 import { type WatchArgs, runWatchCheck } from "@/bench/watch-check"
@@ -229,6 +230,12 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const args = asRecord(config.args) as StagingArgs
       await backend.selftestReport(await runStagingCheck(router, queryClient, args))
+    } else if (config.mode === "ticks") {
+      // What a tick costs with many uncommitted files (bench/tick-selftest.mjs, a measurement
+      // that is asked for before it is run), against bench/make-tick-sample.mjs's repository.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
+      const args = asRecord(config.args) as TickArgs
+      await backend.selftestReport(await runTickCheck(router, queryClient, args))
     } else {
       await backend.selftestReport({
         check: config.mode,

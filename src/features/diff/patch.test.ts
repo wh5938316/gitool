@@ -3,10 +3,14 @@ import { describe, expect, it } from "vitest"
 import {
   assignUniqueIds,
   classifySection,
+  highlightKey,
   parsePatch,
+  parseSection,
   sectionHeader,
   splitPatchSections,
+  toDiffItem,
 } from "@/features/diff/patch"
+import { isPlaceholder, withPlaceholderLine } from "@/features/diff/placeholder"
 
 // Hand-written in the shape `git diff --no-color --no-ext-diff` prints.
 const MODIFIED = `diff --git a/keep.ts b/keep.ts
@@ -211,5 +215,48 @@ describe("assignUniqueIds", () => {
       "diff:gone.ts#2",
       "diff:gone.ts#3",
     ])
+  })
+})
+
+describe("highlightKey", () => {
+  const OLD = "1".repeat(40)
+  const NEW = "2".repeat(40)
+  const full = (body: string) =>
+    parseSection(
+      `diff --git a/a.ts b/a.ts\nindex ${OLD}..${NEW} 100644\n--- a/a.ts\n+++ b/a.ts\n${body}`
+    )
+
+  it("keys a file by its full ids, its header and its counts", () => {
+    const file = full("@@ -1 +1 @@\n-old\n+new\n")
+    const key = highlightKey(file)
+    expect(key).toBeDefined()
+    // The same section again: the same key.
+    expect(highlightKey(full("@@ -1 +1 @@\n-old\n+new\n"))).toBe(key)
+    // Cut to its header (over the size limit): another key.
+    expect(highlightKey(full(""))).not.toBe(key)
+  })
+
+  it("gives no key without full ids", () => {
+    const short = parseSection(
+      "diff --git a/a.ts b/a.ts\nindex 1111111..2222222 100644\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n"
+    )
+    expect(highlightKey(short)).toBeUndefined()
+    const modeOnly = parseSection(
+      "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n"
+    )
+    expect(highlightKey(modeOnly)).toBeUndefined()
+  })
+
+  it("keys a stand-in line by its text, and sets the key on the item's file object", () => {
+    const binary = parseSection(
+      `diff --git a/logo.png b/logo.png\nindex ${OLD}..${NEW} 100644\nBinary files a/logo.png and b/logo.png differ\n`
+    )
+    const one = withPlaceholderLine(binary, "Binary file")
+    const other = withPlaceholderLine(binary, "Another text")
+    expect(highlightKey(one)).not.toBe(highlightKey(other))
+    const item = toDiffItem(one)
+    expect(item.fileDiff).toBe(one.fileDiff)
+    expect(item.fileDiff.cacheKey).toBe(highlightKey(one))
+    expect(isPlaceholder(item.fileDiff)).toBe(true)
   })
 })

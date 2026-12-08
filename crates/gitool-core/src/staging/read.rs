@@ -304,7 +304,8 @@ impl Reader<'_> {
     }
 
     /// The untracked files that are not ignored (all of them, or those among `paths`), with
-    /// what `git add` would store for each.
+    /// what `git add` would store for each and how many lines each one's patch adds (as the
+    /// diff shows it: files over the diff's size limit, binary and empty ones not counted).
     pub fn untracked(&self, paths: Option<&[Vec<u8>]>) -> Result<Vec<UntrackedEntry>, GitError> {
         let mut args = os(&["ls-files", "--others", "--exclude-standard", "-z"]);
         args.extend(path_args(paths));
@@ -313,7 +314,7 @@ impl Reader<'_> {
         let listed: Vec<String> = git::nul_fields(&raw)
             .filter(|path| !path.ends_with('/'))
             .collect();
-        untracked::untracked_entries(self.root, &listed)
+        untracked::untracked_entries(self.root, &listed, Some(untracked::COUNTED_BYTES))
     }
 
     /// The contents of the blobs `ids`, by id.

@@ -25,7 +25,7 @@ pub mod worktree;
 #[cfg(test)]
 mod testing;
 
-pub use git::GitError;
+pub use git::{GitError, processes_started as git_processes_started};
 
 /// Round-trip check used by the app's self-test to prove the shell reaches the core.
 #[must_use]

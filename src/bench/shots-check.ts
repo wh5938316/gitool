@@ -11,6 +11,7 @@ import { setPreference } from "@/features/appearance/preferences"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
 import { replaceSessionOpener } from "@/features/sessions/open-session"
+import type { StagingController } from "@/features/staging/controller"
 import { shownStaging } from "@/features/staging/UncommittedView"
 import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
@@ -390,6 +391,19 @@ async function tasksPages(router: AnyRouter, args: ShotsArgs, sample: number) {
   await waitFor("the status pill to go", () => one("[data-status-pill]") === null, 5000)
 }
 
+/**
+ * The changed-file lists as a flat list or a tree, from the switch in a list's heading (one
+ * choice for both lists, kept in memory in a self-test).
+ */
+async function showFilesAs(view: "list" | "tree") {
+  press(await element(`the ${view} switch`, `[data-file-list-view] [data-value="${view}"]`))
+  await waitFor(
+    `the files as a ${view}`,
+    () => one("[data-file-list-view]")?.dataset["fileListView"] === view
+  )
+  await sleep(300)
+}
+
 async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) {
   log(`${scheme}: a task's changes`)
   const previous = detailDiffView.get()
@@ -407,6 +421,20 @@ async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) 
   await sleep(800)
   await snap("detail", "uncommitted")
 
+  // The sample's tree: assets/ and src/ at the top, src/login/ inside src/. No folder of it
+  // holds a lone folder, so no joined row (`a/b`) is pictured.
+  log(`${scheme}: the Uncommitted list as a tree, then with a folder folded`)
+  await showFilesAs("tree")
+  await snap("detail", "uncommitted-tree")
+  const folder = '[data-staging-list] [data-folder-row="src/login"]'
+  press(await element("the src/login folder", folder))
+  await waitFor("src/login to fold", () => one(folder)?.getAttribute("aria-expanded") === "false")
+  await sleep(300)
+  await snap("detail", "uncommitted-tree-folded")
+  press(await element("the src/login folder", folder))
+  await waitFor("src/login to unfold", () => one(folder)?.getAttribute("aria-expanded") === "true")
+  await showFilesAs("list")
+
   log(`${scheme}: the committed tab (the segmented control's thumb under its middle option)`)
   const before = detailDiffView.get()
   press(await element("the committed tab", '[data-tab="committed"]'))
@@ -421,6 +449,10 @@ async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) 
   )
   await sleep(800)
   await snap("detail", "committed")
+  log(`${scheme}: the committed files as a tree`)
+  await showFilesAs("tree")
+  await snap("detail", "committed-tree")
+  await showFilesAs("list")
 
   log(`${scheme}: the drawer on a task's page`)
   press(await element("the details button", '[data-action="task-details"]'))
@@ -1204,6 +1236,41 @@ function typeInto(input: HTMLTextAreaElement, value: string) {
   }
 }
 
+/**
+ * How a file's row that is not a line stands (its strip: "all" or "none"): the stand-in row of
+ * a file with no lines to click, or the permission row of one whose lines are ticked apart.
+ * Undefined while it is not drawn.
+ */
+function noteRun(file: string, which: "stand-in" | "mode") {
+  const rows = detailDiffView
+    .get()
+    ?.probe.renderedItems()
+    .find((item) => item.id === `diff:${file}`)?.element.shadowRoot
+  const kind =
+    which === "mode" ? "[data-gitool-mode]" : ":not([data-gitool-mode]):not([data-gitool-says])"
+  return rows
+    ?.querySelector(`[data-column-number][data-gitool-note]${kind}`)
+    ?.getAttribute("data-gitool-run")
+}
+
+/**
+ * Scrolls the diff to logo.png (a binary file), with mode.sh (permissions only) under it: the
+ * two files with no lines to click, each with its stand-in row under the title. Waits for both
+ * rows to stand at `run`, but pictures them as they are if they do not (said in the log).
+ */
+async function noLinesInView(staging: StagingController, run: string) {
+  staging.revealKey("logo.png")
+  const shown = await pollUntil(
+    () => noteRun("logo.png", "stand-in") === run && noteRun("mode.sh", "stand-in") === run,
+    3000
+  )
+  if (!shown)
+    log(
+      `${scheme}: the stand-in rows are ${String(noteRun("logo.png", "stand-in"))} and ${String(noteRun("mode.sh", "stand-in"))}, not ${run}; pictured as they are`
+    )
+  await sleep(400)
+}
+
 /** Opens a checkout's Uncommitted tab and waits for its list and diff. */
 async function uncommittedOf(router: AnyRouter, repo: number, search: Record<string, string>) {
   const previous = detailDiffView.get()
@@ -1292,11 +1359,16 @@ async function stagingPhase(router: AnyRouter, queryClient: QueryClient, args: S
     window.dispatchEvent(new Event("blur"))
     await sleep(100)
 
-    log(`${scheme}: a permission change apart, in the file's header`)
+    log(`${scheme}: a permission change apart, in a row of its own above the lines`)
     staging.revealKey("both.sh")
-    await element("both.sh's permission change", '[data-stage-header-mode="both.sh"]')
+    if (!(await pollUntil(() => noteRun("both.sh", "mode") !== undefined, 3000)))
+      log(`${scheme}: both.sh has no permission row; pictured as it is`)
     await sleep(400)
-    await snap("staging", "header-ticks")
+    await snap("staging", "mode-row")
+
+    log(`${scheme}: the stand-in row of files with no lines to click, not ticked`)
+    await noLinesInView(staging, "none")
+    await snap("staging", "no-lines-unticked")
 
     log(`${scheme}: a range of runs across files, with Shift`)
     staging.clickRun("lines.txt", { side: "deletions", lineNumber: 30 })
@@ -1310,6 +1382,11 @@ async function stagingPhase(router: AnyRouter, queryClient: QueryClient, args: S
     staging.revealLine("trail.txt", { side: "deletions", lineNumber: 10 })
     await sleep(400)
     await snap("staging", "range-ticked")
+
+    // The range took logo.png and mode.sh whole: their stand-in rows, ticked.
+    log(`${scheme}: the stand-in row of files with no lines to click, ticked`)
+    await noLinesInView(staging, "all")
+    await snap("staging", "no-lines-ticked")
 
     log(`${scheme}: files read only whole, one run each in the diff`)
     staging.revealKey("twin.txt")

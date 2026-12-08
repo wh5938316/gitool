@@ -5,6 +5,8 @@ import {
   byLines,
   decodeFileLines,
   diffMatches,
+  headBox,
+  headPress,
   headerBlobs,
   isStaged,
   itemIdOfKey,
@@ -165,5 +167,120 @@ describe("summarize", () => {
       hidden: [{ path: "gone.ts", status: "modified", words: "changed back", fingerprint: "x" }],
     }
     expect(summarize(data)).toEqual({ stagedFiles: 3, files: 4, hidden: 1 })
+  })
+
+  it("does not count a file with unresolved conflicts as staged", () => {
+    const conflicted = file({
+      path: "both.txt",
+      status: "unmerged",
+      staged: "partly",
+      whole: { reason: "conflicted", words: "unresolved conflicts" },
+      lines: null,
+    })
+    const data: Uncommitted = {
+      folder: "/r",
+      head: HEAD,
+      branch: "main",
+      blockers: ["1 file has unresolved conflicts"],
+      files: [conflicted],
+      hidden: [],
+    }
+    expect(summarize(data)).toEqual({ stagedFiles: 0, files: 1, hidden: 0 })
+  })
+})
+
+const list = (files: Array<UncommittedFile>, hidden: Uncommitted["hidden"] = []): Uncommitted => ({
+  folder: "/r",
+  head: HEAD,
+  branch: "main",
+  blockers: [],
+  files,
+  hidden,
+})
+
+describe("the box at the head of the list", () => {
+  const gone = {
+    path: "gone.ts",
+    status: "modified" as const,
+    words: "changed back",
+    fingerprint: "h1",
+  }
+
+  it("is unticked while nothing is staged, ticked once every file is staged whole, partly else", () => {
+    expect(headBox(list([file(), file({ path: "b.ts" })]))).toBe("unchecked")
+    expect(headBox(list([file({ staged: "all" }), file({ path: "b.ts", staged: "all" })]))).toBe(
+      "checked"
+    )
+    expect(headBox(list([file({ staged: "all" }), file({ path: "b.ts" })]))).toBe("mixed")
+    // A file partly staged is not staged whole.
+    expect(headBox(list([file({ staged: "partly" })]))).toBe("mixed")
+  })
+
+  it("counts the staged changes the files no longer show as staged", () => {
+    expect(headBox(list([file()], [gone]))).toBe("mixed")
+    expect(headBox(list([file({ staged: "all" })], [gone]))).toBe("checked")
+    expect(headBox(list([], [gone]))).toBe("checked")
+  })
+
+  it("is not there for an empty list", () => {
+    expect(headBox(list([]))).toBeUndefined()
+  })
+
+  it("counts a file with unresolved conflicts as not staged, and leaves it out", () => {
+    const conflicted = file({
+      path: "both.txt",
+      status: "unmerged",
+      staged: "all",
+      whole: { reason: "conflicted", words: "unresolved conflicts" },
+      lines: null,
+    })
+    expect(headBox(list([conflicted]))).toBe("unchecked")
+    expect(headPress(list([conflicted, file({ path: "b.ts" })])).files).toEqual([
+      { path: "b.ts", fingerprint: "0123456789abcdef" },
+    ])
+  })
+
+  it("stages every file not staged whole, unless every one is", () => {
+    const press = headPress(
+      list([
+        file({ path: "a.ts", staged: "all", fingerprint: "fa" }),
+        file({ path: "b.ts", staged: "partly", fingerprint: "fb" }),
+        file({ path: "c.ts", fingerprint: "fc" }),
+      ])
+    )
+    expect(press).toEqual({
+      staging: true,
+      files: [
+        { path: "b.ts", fingerprint: "fb" },
+        { path: "c.ts", fingerprint: "fc" },
+      ],
+    })
+  })
+
+  it("unstages everything staged when every file is, the hidden changes with them", () => {
+    const press = headPress(
+      list([file({ path: "a.ts", staged: "all", fingerprint: "fa" })], [gone])
+    )
+    expect(press).toEqual({
+      staging: false,
+      files: [
+        { path: "a.ts", fingerprint: "fa" },
+        { path: "gone.ts", fingerprint: "h1" },
+      ],
+    })
+  })
+
+  it("names each path once: two records of one path are one file", () => {
+    // A deletion staged while the file is still there: the deletion, staged, and the file,
+    // untracked, with one fingerprint.
+    const deletion = file({ path: "twin.txt", status: "deleted", staged: "all", fingerprint: "t" })
+    const untracked = file({ path: "twin.txt", status: "added", untracked: true, fingerprint: "t" })
+    expect(headPress(list([deletion, untracked]))).toEqual({
+      staging: true,
+      files: [{ path: "twin.txt", fingerprint: "t" }],
+    })
+    expect(
+      headPress(list([deletion, file({ path: "twin.txt", staged: "all", fingerprint: "t" })]))
+    ).toEqual({ staging: false, files: [{ path: "twin.txt", fingerprint: "t" }] })
   })
 })

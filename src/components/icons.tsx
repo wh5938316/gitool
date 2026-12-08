@@ -1317,6 +1317,57 @@ export function LinkIcon(props: IconProps) {
   )
 }
 
+export function ListTreeIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <polyline
+        points="4 3 4 6 8 6"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+        data-color="color-2"
+      />
+      <path
+        d="m4,6v7c0,1.105.895,2,2,2h2"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+        data-color="color-2"
+      />
+      <rect
+        x="11"
+        y="3"
+        width="5"
+        height="5"
+        rx="1"
+        ry="1"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+      <rect
+        x="11"
+        y="12"
+        width="5"
+        height="5"
+        rx="1"
+        ry="1"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+    </Icon>
+  )
+}
+
 export function LoaderIcon(props: IconProps) {
   return (
     <Icon {...props}>

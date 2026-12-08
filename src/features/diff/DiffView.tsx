@@ -14,9 +14,17 @@ import {
 import { DiffStatus } from "@/features/diff/DiffStatus"
 import { FileHeaderNote } from "@/features/diff/FileHeaderNote"
 import { FileList } from "@/features/diff/FileList"
-import { DEFAULT_MAX_FILE_BYTES, DIFF_THEME } from "@/features/diff/options"
+import {
+  DEFAULT_MAX_FILE_BYTES,
+  DIFF_FILE_METRICS,
+  DIFF_LAYOUT,
+  DIFF_THEME,
+  FILE_HEADER_CSS,
+} from "@/features/diff/options"
+import type { PatchFile } from "@/features/diff/patch"
 import { DiffSession, type DiffViewHandle } from "@/features/diff/session"
 import { type DiffSource, loaderFor, sourceKey } from "@/features/diff/source"
+import { TopFileBar } from "@/features/diff/TopFileBar"
 import { cn } from "@/lib/utils"
 
 /**
@@ -34,10 +42,11 @@ export type DiffStaging = {
   onLineNumberClick?: NonNullable<CodeViewReactOptions<undefined, undefined>["onLineNumberClick"]>
   /** Told about the session once it exists; returns what to do when it goes. */
   attach: (session: DiffSession) => () => void
-  /** Before a file's name in its header: the file's own tick. */
-  renderHeaderPrefix?: (item: CodeViewItem<undefined>) => React.ReactNode
-  /** Before the line counts at the right of a file's header: its permission change's tick. */
-  renderHeaderMetadata?: (item: CodeViewItem<undefined>) => React.ReactNode
+  /**
+   * Each file as it arrives, before the viewer has it: a file with no lines to click gets a
+   * stand-in line here (see `placeholder.ts`). Applied to every load and reload of the view.
+   */
+  prepareFile?: (file: PatchFile) => PatchFile
 }
 
 export type DiffViewProps = {
@@ -93,7 +102,9 @@ function DiffViewSession({
   ref,
 }: Omit<DiffViewProps, "maxFileBytes"> & { maxFileBytes: number | undefined }) {
   // Keyed by source and limit above, so both are fixed for this component's life.
-  const [session] = useState(() => new DiffSession(loaderFor(source), maxFileBytes, source))
+  const [session] = useState(
+    () => new DiffSession(loaderFor(source), maxFileBytes, source, staging?.prepareFile)
+  )
   useImperativeHandle(ref, () => session.handle, [session])
   useEffect(() => {
     session.start()
@@ -106,7 +117,8 @@ function DiffViewSession({
   useEffect(() => fixedStaging?.attach(session), [session, fixedStaging])
 
   return (
-    <div className={cn("flex min-h-0 min-w-0 bg-card", className)}>
+    <div className={cn("flex min-h-0 min-w-0 bg-card", className)} data-diff-view>
+      <style>{TOP_BAR_CSS}</style>
       {fixedStaging === undefined ? (
         <FileList session={session} />
       ) : (
@@ -120,6 +132,13 @@ function DiffViewSession({
   )
 }
 
+/**
+ * The viewer's file headers stay where their files are: a header that sticks is drawn with its
+ * file, and it went missing or out of place whenever scrolling outran the viewer's drawing (the
+ * owner saw both). The name at the top is the bar's (`TopFileBar`).
+ */
+const NO_STICKY_HEADERS_CSS = `[data-diffs-header][data-sticky]{position:relative}`
+
 const NO_ITEMS: ReadonlyArray<CodeViewItem<undefined>> = []
 const SCROLLER_STYLE = { height: "100%", overflow: "auto" } as const
 /**
@@ -130,7 +149,29 @@ const SCROLLER_STYLE = { height: "100%", overflow: "auto" } as const
  * benchmark chose (docs/requirements.md).
  */
 const VIEWER_CSS = `[data-deletions-count],[data-additions-count]{display:none}
-:host{--diffs-light-bg:var(--mp-card);--diffs-dark-bg:var(--mp-card);--diffs-header-font-family:var(--mp-font)}`
+:host{--diffs-light-bg:var(--mp-card);--diffs-dark-bg:var(--mp-card);--diffs-header-font-family:var(--mp-font)}
+${NO_STICKY_HEADERS_CSS}
+${FILE_HEADER_CSS}`
+
+/**
+ * The bar of the file at the top (`TopFileBar`) sits in the viewer's own header slot, the first
+ * thing in its scroll container (`renderCodeViewHeader`): made to stick there with no height, so
+ * the viewer places its files as if it were not there (it measures that slot) and the bar lies
+ * over the top of the view, as wide as the files. Plain CSS, kept by the browser while scrolling:
+ * nothing is moved in script.
+ */
+const TOP_BAR_CSS = `[data-diff-view] [data-diffs-code-view-header]{position:sticky;top:0;height:0;z-index:4}`
+
+/** The options of the bar's header: the viewer's look for one file's header. */
+function barOptions(colorScheme: "light" | "dark" | undefined) {
+  return {
+    diffStyle: "unified",
+    preferredHighlighter: "highlights",
+    theme: DIFF_THEME,
+    themeType: colorScheme ?? "system",
+    unsafeCSS: VIEWER_CSS,
+  } as const
+}
 
 /**
  * The diff itself. Rendered once: items arrive through the session's handle on the
@@ -148,7 +189,12 @@ const DiffCode = memo(function DiffCode({
   const options = useMemo<CodeViewReactOptions<undefined, undefined>>(
     () => ({
       diffStyle: "unified",
+      // The headers are told to stick, so that the viewer keeps a line it scrolls to clear of
+      // the top bar (it leaves a header's height above it), but they do not: the bar is the
+      // file name at the top (`NO_STICKY_HEADERS_CSS`).
       stickyHeaders: true,
+      layout: DIFF_LAYOUT,
+      itemMetrics: DIFF_FILE_METRICS,
       preferredHighlighter: "highlights",
       theme: DIFF_THEME,
       themeType: colorScheme ?? "system",
@@ -160,16 +206,13 @@ const DiffCode = memo(function DiffCode({
     [colorScheme, staging]
   )
   const renderHeaderMetadata = useCallback(
-    (item: CodeViewItem<undefined>) =>
-      staging?.renderHeaderMetadata === undefined ? (
-        <FileHeaderNote session={session} item={item} />
-      ) : (
-        <span className="flex items-center gap-3">
-          {staging.renderHeaderMetadata(item)}
-          <FileHeaderNote session={session} item={item} />
-        </span>
-      ),
-    [session, staging]
+    (item: CodeViewItem<undefined>) => <FileHeaderNote session={session} item={item} />,
+    [session]
+  )
+  const bar = useMemo(() => barOptions(colorScheme), [colorScheme])
+  const renderTopBar = useCallback(
+    () => <TopFileBar session={session} options={bar} />,
+    [session, bar]
   )
   return (
     <CodeView
@@ -180,9 +223,7 @@ const DiffCode = memo(function DiffCode({
       style={SCROLLER_STYLE}
       onScroll={session.onScroll}
       renderHeaderMetadata={renderHeaderMetadata}
-      {...(staging?.renderHeaderPrefix === undefined
-        ? {}
-        : { renderHeaderPrefix: staging.renderHeaderPrefix })}
+      renderCodeViewHeader={renderTopBar}
     />
   )
 })

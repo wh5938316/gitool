@@ -69,7 +69,37 @@ mouse button comes up, as Magpie's do, and pressing one shrinks what is inside i
 box its popup is placed against; a fold's toggle, as wide as its line, does the same), a task's details in a card on hovering its
 name and in its drawer, an error as one line with git's own words under "Details". What a
 menu item did (a copy, say) is said in a pill at the foot of the window. Motion is short
-and eased, and off when macOS asks for reduced motion.
+and eased, and off when macOS asks for reduced motion. In a diff, the name of the file the top of the view is
+in stays in a bar fixed over the top (`src/features/diff/TopFileBar.tsx`): the viewer's own
+header of that file, drawn by the viewer's single-file component with no lines, in the viewer's
+header slot made to stick with no height. The viewer's own headers no longer stick (one that
+sticks is drawn with its file, and it went missing or out of place whenever scrolling outran the
+drawing). Which file the bar names follows the scroll position by the viewer's own places for
+the files (a binary search on each scroll event, set only when it changes): a file's own header
+reaches the top just as the bar takes its name, and lies exactly under it. The first file's
+header is at the top before any scrolling (the viewer's 8px above it is turned off,
+`DIFF_LAYOUT` in `src/features/diff/options.ts`), under the bar. A line scrolled to stays clear
+of the bar (the viewer leaves a header's height above it, as it did for its sticking headers). A file's header, and so the bar, is 36px
+high, as high as the list's header row beside it ("N files"), so that their bottom lines are one
+line across (`FILE_HEADER_HEIGHT` in `src/features/diff/options.ts`, which the viewer is told
+and its header is drawn at; it must equal that row's height).
+
+The changed-file lists beside a diff (`src/features/diff/FileList.tsx`, and
+`src/features/staging/StagingList.tsx` with its ticks) show each file's type icon, and switch
+between a flat list and a tree of folders (the switch at the right of their heading, kept on
+this machine, flat by default). In the tree, a folder holding nothing but one folder is one row
+with it (`crates/doc-extract`); folders fold, and stay folded while that diff is open. The type
+icons are Symbols' (miguelsolorio/vscode-symbols, MIT), drawn as images from
+`public/file-icons/` with the licence beside them; `scripts/file-icons/update.ts` copies them
+and writes the table of names and extensions (`src/features/diff/file-icons.json`) from one
+fixed commit of it, and with `--check` says whether what is in the repository is still what it
+would write. They are the only icons not from Nucleo besides the brand marks of the session
+sources.
+
+```sh
+node scripts/file-icons/update.ts            # download the commit, copy the icons, write the table
+node scripts/file-icons/update.ts --check    # compare with what is in the repository
+```
 
 ## Languages
 
@@ -451,7 +481,8 @@ names the commit made. Like a merge, a commit cannot be cancelled and is stopped
 
 ```sh
 # stages, unstages and commits on synthetic repositories in the temporary folder, checks each
-# result against git, and times the calls (a 50,000-line file, 500 changed files)
+# result against git, and times the calls (a 50,000-line file, 500 changed files, 500 untracked
+# files)
 cargo run --release -p gitool-core --example staging
 ```
 
@@ -467,7 +498,13 @@ or a terminal staged shows ticked too.
   (`Pick::File`), or unstages it when it is all staged. A file the core reads only whole (new,
   untracked, deleted, binary, permissions only, a link, a submodule, changed kind, staged then
   changed back, a conflict) shows no hint of it (the owner asked for none; the core's reason is
-  kept on the row as data only). The list has one row per file and does not open: runs and
+  kept on the row as data only). A file with unresolved conflicts has the conflict's mark (a
+  warning triangle, its words on hover) in place of its box, and is not counted as staged in the
+  bar. Every text file's row comes with its lines added and removed, the same as its header in
+  the diff says, an untracked file's too: the core counts its lines as its patch is made
+  (`untracked::COUNTED_BYTES`), none for a binary or empty one or one over the diff's 1 MB
+  limit, whose patch is its header alone until it is opened. The list has one row per file and
+  does not open: runs and
   lines are ticked in the diff.
 - The diff's gutter is drawn as GitHub Desktop draws it (the owner's reference). Each changed
   line's number is a switch: the accent with a tick (Nucleo micro `check`) when the line is
@@ -484,24 +521,41 @@ or a terminal staged shows ticked too.
   diff was read again while the button was down (`src/features/staging/drag.ts`). The click the
   browser adds after the press is not a second tick.
 - A strip at the left edge of each run of changed lines (a run is removed lines then added lines
-  with no unchanged line between: what the core's blocks are), along all its lines, stands for
-  the run: the accent when all or part of it is staged, with the tick (all) or the Nucleo minus
-  (part) at its first line, grey when none. A click on it ticks the rest of a run partly ticked
-  and unticks one all ticked.
+  with no unchanged line between: what the core's blocks are), 12px wide along all its lines,
+  stands for the run; each line's piece is as that line stands, the accent when staged, grey when
+  not, so a run all staged is one coloured bar and a run partly staged a broken one (no glyph on
+  it: in the dark scheme a small tick or minus was all that told them apart). A 2px line of the
+  card's colour sets it off from the number cell, so it reads as a handle. A click on it (its
+  first 16px) ticks the rest of a run partly ticked and unticks one all ticked.
 - A file the core reads only whole (a new, untracked or deleted file, one staged then changed
-  back) is one run in the diff: its numbers are the accent when it is all staged, a pale accent
-  when partly, grey when not; its strip, a click on any of its numbers or a drag over them ticks
-  or unticks the whole file (`Pick::File`).
-- A file's header in the diff has the file's box (the same as its row's) only when the file has
-  no lines to click: binary, permissions only, a link, a submodule, a changed kind, or a diff
-  with no changed line (an empty new file). A file whose content and permissions both changed
-  has the box of its permission change, with the old and new modes, at the right of its header.
-  Every other file is ticked in the list or by its runs' strips: the owner asked for no row of
-  boxes on the right.
-- The gutter is drawn through an undocumented hook of `@pierre/diffs`, which is therefore pinned
-  to an exact version (see `src/features/staging/line-marks.ts`: check the hook before
-  upgrading); a test fails when it is missing, and without it at run time the page offers whole
-  files only (in the list, and in every file's header then) and says so.
+  back) is one run in the diff: its numbers and its strip are the accent when it is all staged,
+  a pale accent when partly, grey when not; its strip, a click on any of its numbers or a drag
+  over them ticks or unticks the whole file (`Pick::File`). A file staged then changed again in a
+  way that takes back something staged (what is staged matches none of its lines as they are
+  now: the core's reason "unreproducible") has a row of words above its lines saying so, and
+  that a line number stages the whole file as it is now and unstages it again; no other file
+  read only whole has it.
+- There is no tick box on the right (the owner: “不要用checkbox，可以在文件标题下放一个占位空间，左侧和普通文本一样”).
+  A file with no lines to click (a binary file, permissions only, an empty file added or
+  removed) gets one stand-in row under its title: a changed line the diff object is given
+  before the viewer has it (`src/features/diff/placeholder.ts`, made in
+  `src/features/staging/stand-in.ts`), so its left side is a line's own (the same strip and
+  number cell, no number shown) and it is a whole file's switch like any line of such a file;
+  where the code would be it says what the file is ("Binary file", "Permissions 100644 →
+  100755", "Empty file, added"), and the header's own note for the file is left out so it is
+  said once. The file's title lines up with every other. Links and submodules have real lines,
+  so they get no stand-in. A file whose content and permissions both changed has a row of its
+  own for the permission change, right before its first row, its left side drawn like a whole
+  file's switch and its text the change: a press switches the permission change alone, drawn
+  at once. That row is injected through the renderer (`getUnifiedInjectedRowsForLine`,
+  `getSplitInjectedRowsForLine`, which the library asks a renderer for), so when the file's
+  first hunk starts below its first line, the bar of the unchanged lines above it comes first.
+- The gutter, the stand-in rows and the permission row are drawn through undocumented hooks of
+  `@pierre/diffs`, which is therefore pinned to an exact version (see
+  `src/features/staging/line-marks.ts`: check the hooks before upgrading); tests fail when they
+  are missing, and without them at run time there are no stand-in rows and no permission row:
+  the page offers whole files in the list only (a permission change then goes with its file)
+  and says so.
 - Shift ticks a range, from the last click without Shift (the anchor) to this one, and gives
   every part of it what the anchor's click did (ticked, or unticked), as Shift does in a list of
   mail or files. A file's box with Shift: every file between, in the list's order. A run's strip
@@ -524,15 +578,23 @@ or a terminal staged shows ticked too.
   (`headBlob`, `worktreeBlob`); otherwise both are read again and the bar says so. A refusal or
   a failure stays in the bar (git's own words) until the next tick, and the status pill says it.
 - A tick never reloads the diff: the uncommitted fingerprint leaves out what staging changes, so
-  the watcher's report of the index only reads the list again. The exception is a whole
-  untracked file (a known issue, accepted for now): it then moves into git's own list of
-  changes (in sorted order, from the end), and the diff is read again once; its row in the list
-  stays where it was.
+  the watcher's report of the index only reads the list again. A whole untracked file ticked
+  (or unticked again) too: its section of the patch is the same either way, and the fingerprint
+  takes an untracked file as the entry of a file added to the index (in path order), so it does
+  not move. The file's section stays where the diff had it (at the end, with the untracked
+  files) until the diff is next read; a range (Shift) follows the order on screen.
+- Every diff item whose `index` line names both sides by their full ids (the Uncommitted diff's)
+  has a highlight cache key (`highlightKey` in `src/features/diff/patch.ts`): a file scrolled
+  out of view and back is not highlighted again. The highlighter keeps up to 100 results (its
+  own least-recently-used cache).
 - The bar above the diff: how much is ticked ("3 of 11 files staged"; the lines are counted in the commit's preview),
   staged changes not in the files, a tick that did not go through, how ticking works (an (i)),
   and **Commit…**. What stands in the way of ticking (a merge, rebase, cherry-pick or revert
   under way, unresolved conflicts) is a band under it, the core's words one to a line, and every
-  box is disabled. Commit… opens the commit's dialog: its preview (read once, without the
+  box is disabled; the diff is then a plain diff (no switch on the numbers, no strip, the plain
+  cursor, a press sends nothing; a stand-in line still reads as words and a permission change is
+  said with no switch). What stands only in the way of a commit (a detached HEAD, a bisect)
+  does not stop ticking. Commit… opens the commit's dialog: its preview (read once, without the
   message: what would be committed does not depend on it) with the branch and folder in its
   title, the identity, the hooks, the staged files a fold away (those the files no longer show
   marked), what stands in the way (a detached HEAD, a bisect, nothing staged) and the message
@@ -713,20 +775,31 @@ node bench/ui-selftest.mjs /tmp/gitool-ui
 # tick), Shift on a number the lines between, drags let go
 # outside their file or cut short by the window losing focus sending nothing, a run and a file
 # ticked one right after the other (neither refused), lines read apart (more runs than the list carries), an
-# untracked file whole (its row not moving; what the diff does across the reload is reported),
+# untracked file whole (its row not moving, the diff not read again),
 # Shift on a file's box unticking the files between and Shift on a run's strip ticking the runs
 # between across files (each range one operation), a permission change apart from the lines (its
-# box in the file's header), the hidden change put back, files read only whole as one run in the
-# diff (no line ticks of their own; a new file unticked from its number and ticked from its
-# strip), the header tick only on files with no lines to click (a binary file, a permissions-only
-# one, as their rows; unticked and ticked from the header, no reload) and none on the others, a
-# commit through its dialog (no Commit without a message, the title
+# row above them), the hidden change put back, files read only whole as one run in the diff (no
+# line ticks of their own; a new file unticked from its number and ticked from its strip), the
+# stand-in rows of files with no lines to click (a binary file, a permissions-only one, as their
+# rows; their titles in line with the others; unticked and ticked from the row, no reload) and no
+# tick box anywhere in the diff, a commit through its dialog (no Commit without a message, the title
 # naming the branch and folder); a checkout in a merge (the reasons in words, every box
 # disabled, no Commit) and one with a detached HEAD (ticking works, the commit's dialog refuses
 # in words). The clicks carry the keys held. After each step the page cues the runner
 # (`staging-cue`), which checks every index entry with git against what it works out itself
 # from the sample's contents; whether only reading wrote the index is reported (a known issue).
 node bench/staging-selftest.mjs "$TMPDIR/gitool-staging"
+
+# ASK BEFORE RUNNING IT (it opens a window and ticks in a large diff for about a minute; with
+# one display, the window comes to the front): what a tick costs on the page with many
+# uncommitted files (bench/make-tick-sample.mjs: 300 by default, a third untracked, three near
+# 1 MB). The Uncommitted diff scrolled to its middle, then a new file ticked whole and back, a
+# run, a line, every file (select-all), three rounds: per tick the time until everything it set
+# off settled, the longest gap between frames and how many were over 50 ms, how often the list
+# and the whole diff were read again, how many files were highlighted again. Numbers only,
+# nothing judged. `GITOOL_TICKS_APP=<path>` measures another build (one kept from before a
+# change). The core's side is timed by the staging example below (300 and 1000 files).
+node bench/tick-selftest.mjs "$TMPDIR/gitool-ticks"
 
 # the operations on screen, offline, on a sample made afresh every run (under the temporary
 # folder, or the runner stops: gitool refuses to change a repository anywhere else in a
@@ -828,7 +901,8 @@ earlier history, a merge's diff, a message unfolded, the first commit, the base'
 without commits, and the list and a commit while they are read. One more pictures ticking on
 bench/make-staging-sample.mjs (two copies, one per scheme): the Uncommitted list, a run ticked
 by its strip and one line of another by its number, lines dragged over before the button comes
-up, a permission change's tick in its file's header, a range of runs across files ticked with
+up, a permission change's row above its file's lines, the stand-in rows of a binary file and a
+permissions-only one (not ticked, then ticked), a range of runs across files ticked with
 Shift, files read only whole (one run each), a staged change the files no
 longer show, the commit's dialog while it is read and ready, the pill after the commit, a
 checkout in a merge, a detached HEAD's commit refused. Neither `:hover`

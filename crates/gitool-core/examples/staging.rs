@@ -574,6 +574,247 @@ fn many_files(root: &Path, runs: usize, checks: &mut Checks) {
     );
 }
 
+/// 500 untracked files of 120 lines each, beside the 500 changed ones: reading the list counts
+/// every one's lines (as the diff shows them), which the list then shows.
+fn many_untracked(root: &Path, runs: usize, checks: &mut Checks) {
+    println!("500 untracked files:");
+    let repo = new_repo(root, "untracked");
+    write(&repo, "README.md", "a sample\n");
+    commit_all(&repo, "first");
+    let body = |n: usize| -> String {
+        (0..120)
+            .map(|line| format!("// new file {n}, line {line}\n"))
+            .collect()
+    };
+    for n in 0..500 {
+        write(&repo, &format!("new/file_{n:03}.rs"), body(n));
+    }
+    let (read_ms, state) = time(runs, || staging::uncommitted(&repo).expect("state"));
+    checks.check(
+        state.files.len() == 500
+            && state
+                .files
+                .iter()
+                .all(|file| file.untracked && file.lines.is_some_and(|lines| lines.added == 120)),
+        "500 untracked files, each with its 120 lines counted",
+    );
+    println!(
+        "  read the list {read_ms:.0} ms ({} files)",
+        state.files.len()
+    );
+}
+
+/// What a tick costs in the core with many uncommitted files (`count`, a third of them new and
+/// untracked, two tracked files and one new one near the diff's 1 MB limit): reading the list,
+/// the Uncommitted fingerprint and the whole patch as the page loads it, ticking and unticking
+/// a new file whole and one line of a tracked file. Each with the git processes it started.
+fn many_ticks(root: &Path, runs: usize, count: usize, checks: &mut Checks) {
+    println!("{count} uncommitted files, a third untracked, three near 1 MB:");
+    let repo = new_repo(root, &format!("ticks-{count}"));
+    let tracked = count * 2 / 3;
+    let lines_of = |n: usize, version: &str| -> String {
+        (0..20 + (n * 37) % 300)
+            .map(|line| {
+                if line % 25 == 7 {
+                    format!("let item_{n}_{line} = \"{version}\";\n")
+                } else {
+                    format!("// file {n}, line {line}\n")
+                }
+            })
+            .collect()
+    };
+    let big = |version: &str| -> String {
+        // About 900 KB: under the diff's 1 MB limit, so loaded with everything else.
+        (0..15_000)
+            .map(|line| format!("// big file, line {line:06}, {version} ....................\n"))
+            .collect()
+    };
+    for n in 0..tracked {
+        write(&repo, &format!("src/m_{n:04}.rs"), lines_of(n, "old"));
+    }
+    write(&repo, "big/one.txt", big("old"));
+    write(&repo, "big/two.txt", big("old"));
+    commit_all(&repo, "first");
+    for n in 0..tracked {
+        write(&repo, &format!("src/m_{n:04}.rs"), lines_of(n, "new"));
+    }
+    write(&repo, "big/one.txt", big("new"));
+    write(&repo, "big/two.txt", big("new"));
+    for n in tracked..count {
+        write(&repo, &format!("new/n_{n:04}.rs"), lines_of(n, "fresh"));
+    }
+    write(&repo, "new/big.txt", big("fresh"));
+    let target = DiffTarget::Uncommitted;
+    let counted = |work: &mut dyn FnMut()| {
+        let before = gitool_core::git_processes_started();
+        work();
+        gitool_core::git_processes_started() - before
+    };
+    let mut list_processes = 0;
+    let (read_ms, state) = time(runs, || {
+        let before = gitool_core::git_processes_started();
+        let state = staging::uncommitted(&repo).expect("state");
+        list_processes = gitool_core::git_processes_started() - before;
+        state
+    });
+    checks.check(
+        state.files.len() == count + 3,
+        &format!("{count} uncommitted files listed"),
+    );
+    let fingerprint_processes = counted(&mut || {
+        diff::fingerprint(&repo, &target).expect("fingerprint");
+    });
+    let (fingerprint_ms, fingerprint) = time(runs, || {
+        diff::fingerprint(&repo, &target).expect("fingerprint")
+    });
+    let options = || PatchStreamOptions {
+        max_file_bytes: Some(1_000_000),
+        ..PatchStreamOptions::default()
+    };
+    let stream_processes = counted(&mut || {
+        diff::stream_patch(&repo, &target, options(), |_| true).expect("stream");
+    });
+    let (stream_ms, bytes) = time(runs, || {
+        let mut total = 0;
+        diff::stream_patch(&repo, &target, options(), |batch| {
+            total += batch.len();
+            true
+        })
+        .expect("stream");
+        total
+    });
+    // A new file ticked whole, then unticked; then one line of a tracked file.
+    let new_file = format!("new/n_{:04}.rs", tracked + (count - tracked) / 2);
+    let tracked_file = format!("src/m_{:04}.rs", tracked / 2);
+    let mut fingerprint_moved = false;
+    let (stage_new_ms, stage_new_processes, unstage_new_ms, unstage_new_processes) = {
+        let mut stage = Vec::new();
+        let mut unstage = Vec::new();
+        let (mut stage_processes, mut unstage_processes) = (0, 0);
+        for _ in 0..runs {
+            let state = staging::uncommitted(&repo).expect("state");
+            let before = gitool_core::git_processes_started();
+            let started = Instant::now();
+            let result = operations::run_now(
+                &context(),
+                &repo,
+                &Operation::Stage {
+                    files: vec![pick(&state, &new_file, Pick::File)],
+                },
+                &mut |_| {},
+            );
+            stage.push(started.elapsed().as_secs_f64() * 1000.0);
+            stage_processes = gitool_core::git_processes_started() - before;
+            checks.check(result.outcome == Outcome::Done, "stage a new file whole");
+            fingerprint_moved |=
+                diff::fingerprint(&repo, &target).expect("fingerprint") != fingerprint;
+            let state = staging::uncommitted(&repo).expect("state");
+            let before = gitool_core::git_processes_started();
+            let started = Instant::now();
+            let result = operations::run_now(
+                &context(),
+                &repo,
+                &Operation::Unstage {
+                    files: vec![pick(&state, &new_file, Pick::File)],
+                },
+                &mut |_| {},
+            );
+            unstage.push(started.elapsed().as_secs_f64() * 1000.0);
+            unstage_processes = gitool_core::git_processes_started() - before;
+            checks.check(result.outcome == Outcome::Done, "unstage a new file whole");
+        }
+        (
+            median(stage),
+            stage_processes,
+            median(unstage),
+            unstage_processes,
+        )
+    };
+    let mut times = |name: &str, operation: &dyn Fn(&Uncommitted) -> Operation| {
+        let mut taken = Vec::new();
+        let mut processes = 0;
+        for _ in 0..runs {
+            let state = staging::uncommitted(&repo).expect("state");
+            let operation = operation(&state);
+            let before = gitool_core::git_processes_started();
+            let started = Instant::now();
+            let result = operations::run_now(&context(), &repo, &operation, &mut |_| {});
+            taken.push(started.elapsed().as_secs_f64() * 1000.0);
+            processes = gitool_core::git_processes_started() - before;
+            checks.check(result.outcome == Outcome::Done, name);
+        }
+        (median(taken), processes)
+    };
+    let (line_ms, line_processes) = times("stage and unstage one line", &|state: &Uncommitted| {
+        let staged = file(state, &tracked_file).staged != Staged::None;
+        let picked = pick(state, &tracked_file, spans(&[(Side::Old, 8, 8)]));
+        if staged {
+            Operation::Unstage {
+                files: vec![picked],
+            }
+        } else {
+            Operation::Stage {
+                files: vec![picked],
+            }
+        }
+    });
+    // Select-all: every file whole (a path once), then every one back.
+    let whole_picks = |state: &Uncommitted| -> Vec<FilePick> {
+        let mut seen = std::collections::HashSet::new();
+        state
+            .files
+            .iter()
+            .filter(|listed| seen.insert(listed.path.clone()))
+            .map(|listed| pick(state, &listed.path, Pick::File))
+            .collect()
+    };
+    let state = staging::uncommitted(&repo).expect("state");
+    let before = gitool_core::git_processes_started();
+    let started = Instant::now();
+    let result = operations::run_now(
+        &context(),
+        &repo,
+        &Operation::Stage {
+            files: whole_picks(&state),
+        },
+        &mut |_| {},
+    );
+    let all_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let all_processes = gitool_core::git_processes_started() - before;
+    checks.check(result.outcome == Outcome::Done, "tick every file");
+    let state = staging::uncommitted(&repo).expect("state");
+    checks.check(
+        state
+            .files
+            .iter()
+            .all(|listed| listed.staged == Staged::All),
+        "every file ticked",
+    );
+    let before = gitool_core::git_processes_started();
+    let started = Instant::now();
+    let result = operations::run_now(
+        &context(),
+        &repo,
+        &Operation::Unstage {
+            files: whole_picks(&state),
+        },
+        &mut |_| {},
+    );
+    let none_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let none_processes = gitool_core::git_processes_started() - before;
+    checks.check(result.outcome == Outcome::Done, "untick every file");
+    println!(
+        "  tick every file (select-all) {all_ms:.0} ms ({all_processes} git), untick every file {none_ms:.0} ms ({none_processes} git)"
+    );
+    println!(
+        "  read the list {read_ms:.0} ms ({list_processes} git); uncommitted fingerprint {fingerprint_ms:.0} ms ({fingerprint_processes} git); whole patch as the page loads it {stream_ms:.0} ms ({} KB, {stream_processes} git)",
+        bytes / 1024
+    );
+    println!(
+        "  tick a new file whole {stage_new_ms:.0} ms ({stage_new_processes} git), untick it {unstage_new_ms:.0} ms ({unstage_new_processes} git); tick or untick one line {line_ms:.0} ms ({line_processes} git); the fingerprint moved when a new file was ticked: {fingerprint_moved}"
+    );
+}
+
 fn main() {
     let runs: usize = std::env::args()
         .nth(1)
@@ -591,6 +832,9 @@ fn main() {
     walkthrough(&root, &mut checks);
     big_files(&root, runs, &mut checks);
     many_files(&root, runs, &mut checks);
+    many_untracked(&root, runs, &mut checks);
+    many_ticks(&root, runs, 300, &mut checks);
+    many_ticks(&root, runs, 1000, &mut checks);
     std::fs::remove_dir_all(&root).expect("the sample folder goes");
     println!(
         "checks: {} passed, {} failed",

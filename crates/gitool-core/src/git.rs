@@ -97,6 +97,7 @@ const LOCATING_VARIABLES: &[&str] = &[
 /// `--no-optional-locks`, which keeps a read from writing the index (and so from tripping an
 /// agent's commit or the watcher).
 fn base_command(environment: Option<&tools::ToolEnvironment>) -> Result<Command, GitError> {
+    STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut command = match environment {
         Some(environment) => {
             let mut command =
@@ -115,6 +116,16 @@ fn base_command(environment: Option<&tools::ToolEnvironment>) -> Result<Command,
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null());
     Ok(command)
+}
+
+/// git processes made so far in this process, every kind (see [`base_command`]): for the
+/// examples that time a tick, which also say how many git processes it started.
+static STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many git commands this process has made so far (each is run once).
+#[must_use]
+pub fn processes_started() -> usize {
+    STARTED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A git command for one step of an operation (see `operations`), run in `folder`. Unlike

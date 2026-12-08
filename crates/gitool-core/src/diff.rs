@@ -354,6 +354,10 @@ pub fn patch(
 ///   mode and inode on disk: a file edited again keeps its status letter but not its time.
 /// - Uncommitted: the same against HEAD (or the empty tree), with HEAD's id, and without the
 ///   working-tree side's id in `--raw`, which staging changes while the patch stays the same.
+///   An untracked file counts as the entry git gives a file added to the index with its mode,
+///   and every entry is taken in path order: a new file ticked whole (or unticked again) reads
+///   the same, as its section of the patch does (HEAD against the files, whatever the index
+///   holds); only the place of that section in the patch moves.
 ///
 /// # Errors
 /// Fails when git cannot be run or reports an error.
@@ -394,8 +398,7 @@ pub fn fingerprint(repo: &Path, target: &DiffTarget) -> Result<String, GitError>
             let raw = git::output(repo, &args)?;
             // The working-tree side's id is all zeros or the index's, depending on whether the
             // index entry still matches the file on disk: staging moves it, the patch does not.
-            masked_raw(&raw).hash(&mut hasher);
-            hash_files_on_disk(repo, &raw_paths(&raw), &mut hasher)?;
+            hash_uncommitted(repo, &raw, base.len(), &mut hasher)?;
         }
     }
     Ok(format!("{:016x}", hasher.finish()))
@@ -433,6 +436,91 @@ fn hash_files_on_disk(
         }
     }
     Ok(())
+}
+
+/// The Uncommitted fingerprint's part from `raw` (`git diff --raw -z` against HEAD) and the
+/// untracked files: one entry per path, in path order, each `raw` entry with its second id left
+/// out, each untracked file as the entry of a file added to the index with its mode (`id_len`
+/// zeros for its ids, as HEAD's id is long), then every one's size, modification time, mode and
+/// inode on disk.
+fn hash_uncommitted(
+    repo: &Path,
+    raw: &[u8],
+    id_len: usize,
+    hasher: &mut std::hash::DefaultHasher,
+) -> Result<(), GitError> {
+    use std::hash::Hash;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let root = untracked::checkout_root(repo)?;
+    let mut entries: Vec<(String, Vec<u8>)> = raw_entries(raw)
+        .into_iter()
+        .map(|(paths, entry)| (paths[0].clone(), masked_raw(&entry)))
+        .collect();
+    let zeros = "0".repeat(id_len);
+    for path in untracked::untracked_paths(&root, None)? {
+        let mode = match std::fs::symlink_metadata(root.join(&path)) {
+            Ok(metadata) if metadata.file_type().is_symlink() => "120000",
+            Ok(metadata) if metadata.permissions().mode() & 0o100 != 0 => "100755",
+            Ok(_) => "100644",
+            Err(_) => "gone",
+        };
+        let entry = format!(":000000 {mode} {zeros} {zeros} A\0{path}\0");
+        entries.push((path, masked_raw(entry.as_bytes())));
+    }
+    entries.sort();
+    for (_, entry) in &entries {
+        entry.hash(hasher);
+    }
+    for (path, _) in &entries {
+        match std::fs::symlink_metadata(root.join(path)) {
+            Ok(metadata) => (
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec(),
+                metadata.mode(),
+                metadata.ino(),
+            )
+                .hash(hasher),
+            Err(_) => "gone".hash(hasher),
+        }
+    }
+    Ok(())
+}
+
+/// The entries of `git diff --raw -z` output, each with its path (two for a rename or copy) and
+/// its bytes as git printed them (the `:<modes> <ids> <status>` field and its paths, each
+/// ended by a NUL).
+fn raw_entries(raw: &[u8]) -> Vec<(Vec<String>, Vec<u8>)> {
+    let mut fields = raw
+        .split(|byte| *byte == 0)
+        .filter(|field| !field.is_empty());
+    let mut entries = Vec::new();
+    while let Some(field) = fields.next() {
+        if !field.starts_with(b":") {
+            continue;
+        }
+        let letter = field
+            .rsplit(|byte| *byte == b' ')
+            .next()
+            .and_then(|status| status.first().copied());
+        let count = match letter.map(ChangeStatus::from_letter) {
+            Some(status) if status.has_previous_path() => 2,
+            _ => 1,
+        };
+        let mut bytes = field.to_vec();
+        bytes.push(0);
+        let mut paths = Vec::new();
+        for path in fields.by_ref().take(count) {
+            bytes.extend_from_slice(path);
+            bytes.push(0);
+            paths.push(String::from_utf8_lossy(path).into_owned());
+        }
+        if !paths.is_empty() {
+            entries.push((paths, bytes));
+        }
+    }
+    entries
 }
 
 /// `git diff --raw -z` output with each entry's second object id left out.
@@ -922,6 +1010,44 @@ diff --git a/two b/two\n--- a/two\n+++ b/two\n@@ -1 +1 @@\n-diff --git is only a
                 }
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_new_file_ticked_whole_leaves_the_uncommitted_fingerprint_as_it_was() {
+        use crate::testing::{git, repo_with_commit, scratch, write};
+        let scratch = scratch();
+        let repo = repo_with_commit(&scratch);
+        let uncommitted = |repo: &Path| fingerprint(repo, &DiffTarget::Uncommitted).unwrap();
+        write(&repo, "a.txt", "one\nchanged\n");
+        write(&repo, "m/new.txt", "fresh\nlines\n");
+        write(&repo, "z.txt", "last\n");
+        let untracked = uncommitted(&repo);
+        // Added to the index whole, and back: the patch is the same (HEAD against the files),
+        // only the new file's place in it moves.
+        git(&repo, &["add", "m/new.txt"]);
+        assert_eq!(uncommitted(&repo), untracked, "staged whole");
+        git(&repo, &["rm", "--cached", "--quiet", "m/new.txt"]);
+        assert_eq!(uncommitted(&repo), untracked, "unstaged again");
+        // Staged, then changed in the folder: the patch changes, and so does the fingerprint.
+        git(&repo, &["add", "m/new.txt"]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        write(&repo, "m/new.txt", "fresh\nlines\nmore\n");
+        let edited = uncommitted(&repo);
+        assert_ne!(edited, untracked);
+        // Made executable: a new mode in the patch.
+        let file = repo.join("m/new.txt");
+        let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        std::fs::set_permissions(&file, permissions).unwrap();
+        assert_ne!(uncommitted(&repo), edited);
+        // An untracked file ignored: it leaves the patch.
+        let with_z = uncommitted(&repo);
+        write(&repo, ".git/info/exclude", "z.txt\n");
+        assert_ne!(
+            uncommitted(&repo),
+            with_z,
+            "an ignored file leaves the diff"
         );
     }
 

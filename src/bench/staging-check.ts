@@ -9,6 +9,9 @@ import type { DiffViewHandle } from "@/features/diff/session"
 import {
   DRAG_ATTRIBUTE,
   FIRST_ATTRIBUTE,
+  MODE_ATTRIBUTE,
+  NOTE_ATTRIBUTE,
+  SAYS_ATTRIBUTE,
   PENDING_ATTRIBUTE,
   RUN_ATTRIBUTE,
   STAGE_ATTRIBUTE,
@@ -20,7 +23,9 @@ import { backend } from "@/lib/backend"
 /**
  * The `staging` self-test: ticking on bench/make-staging-sample.mjs, from the page. The list
  * as the core read it (every record with its own key, the whole-only files with their reason,
- * the staged change the files no longer show); in the diff's gutter a run by its strip, lines
+ * the staged change the files no longer show), its rows (type icons, the kind of change last, no
+ * fraction of lines staged, edge to edge) and heading, and the tree view from the switch in the
+ * heading and back; in the diff's gutter a run by its strip, lines
  * dragged over (drawn as they will be while the button is down; the click after a drag not a
  * second tick), lines between by Shift on a number, drags let go elsewhere or cut short by the
  * window losing focus (nothing sent), runs between across files by Shift on a strip; two ticks
@@ -28,7 +33,7 @@ import { backend } from "@/lib/backend"
  * permission change from its file's header; the hidden change put back; files read only whole
  * as one run in the diff (a new file ticked whole from its number and its strip); the header
  * tick of the files with no lines to click, and none on the others; a commit through its
- * dialog; then a checkout in a merge (nothing can be ticked, said in words) and one with a
+ * dialog; the box at the head of the list (every file, then nothing); then a checkout in a merge (nothing can be ticked, said in words) and one with a
  * detached HEAD (ticking allowed, the commit refused, said in words).
  *
  * What the index holds after each step is not judged here: the page asks the runner
@@ -99,6 +104,11 @@ async function frames(count = 2) {
 const row = (key: string) => one(`[data-stage-row="${attr(key)}"]`)
 const stagedOf = (selector: string) => one(selector)?.dataset["staged"]
 const boxIn = (selector: string) => one(`${selector} input[type="checkbox"]`)
+/** The box at the head of the list, its state, and where a file's type icon starts. */
+const headInput = () => one("[data-stage-all] input")
+const headState = () => one("[data-stage-all]")?.dataset["stageAll"]
+const typeIconLeft = (key: string) =>
+  one(`[data-stage-row="${attr(key)}"] img[data-file-icon]`)?.getBoundingClientRect().left ?? 0
 
 function staging() {
   const controller = shownStaging.current
@@ -203,6 +213,113 @@ async function openTask(router: AnyRouter, id: number, search: Record<string, st
   await required("the staging list", () => all("[data-stage-row]").length > 0)
 }
 
+/**
+ * The list's rows and heading as the owner asked for them (2026-12-08): each file's type icon
+ * before its name, the kind of change as the row's last thing with the line counts before it, no
+ * "n/m" of the lines staged, the ground of a row across the whole column with no corners; the
+ * heading 36px high with the box that ticks everything in the column of the rows' boxes.
+ */
+function listRows(checks: Checks, report: Report) {
+  const rows = all("[data-stage-row]")
+  const list = one("[data-staging-list]")
+  const heading = list?.firstElementChild
+  const headBox = headInput()
+  const firstBox = one('[data-stage-row] input[type="checkbox"]')
+  const icons = Object.fromEntries(
+    rows.map((shown) => [
+      shown.dataset["stageRow"] ?? "",
+      shown.querySelector<HTMLElement>("img[data-file-icon]")?.dataset["fileIcon"] ?? null,
+    ])
+  )
+  const lastIsLetter = rows.every(
+    (shown) => shown.lastElementChild?.matches("[data-status-letter]") === true
+  )
+  const countsBeforeLetter = rows.every((shown) => {
+    const counts = shown.querySelector("[data-line-counts]")
+    return counts === null || counts.nextElementSibling?.matches("[data-status-letter]") === true
+  })
+  const edges = rows.map((shown) => ({
+    left: shown.offsetLeft,
+    width: shown.offsetWidth,
+    room: shown.parentElement?.clientWidth ?? -1,
+    radius: getComputedStyle(shown).borderTopLeftRadius,
+  }))
+  const boxLeft = headBox?.getBoundingClientRect().left
+  const rowBoxLeft = firstBox?.getBoundingClientRect().left
+  report["listRows"] = {
+    icons,
+    lastIsLetter,
+    countsBeforeLetter,
+    edges: edges.slice(0, 2),
+    heading: heading instanceof HTMLElement ? heading.offsetHeight : null,
+    headBox: one("[data-stage-all]")?.dataset["stageAll"],
+    headBoxLabel: headBox?.getAttribute("aria-label"),
+    boxLeft: [boxLeft, rowBoxLeft],
+    view: list?.dataset["stagingList"],
+  }
+  checks["eachFileHasItsTypeIcon"] =
+    icons["lines.txt"] === "text" &&
+    icons["both.sh"] === "shell" &&
+    icons["logo.png"] === "image" &&
+    Object.values(icons).every((icon) => icon !== null)
+  checks["theKindOfChangeEndsTheRowAfterItsCounts"] = lastIsLetter && countsBeforeLetter
+  checks["noFractionOfTheLinesStaged"] = one("[data-lines-staged]") === null
+  checks["rowsRunEdgeToEdgeWithNoCorners"] = edges.every(
+    (edge) => edge.left === 0 && edge.width === edge.room && edge.radius === "0px"
+  )
+  checks["theHeadingIs36pxHigh"] = heading instanceof HTMLElement && heading.offsetHeight === 36
+  checks["theHeadBoxIsInTheColumnOfTheRowsBoxes"] =
+    boxLeft !== undefined && rowBoxLeft !== undefined && Math.abs(boxLeft - rowBoxLeft) < 0.5
+  // partly.txt and big-run.txt are partly staged, the hidden change staged: partly.
+  checks["theHeadBoxSaysPartly"] =
+    one("[data-stage-all]")?.dataset["stageAll"] === "mixed" &&
+    headBox?.getAttribute("aria-label") === "Stage all changes"
+  checks["theListStartsFlat"] = list?.dataset["stagingList"] === "list"
+}
+
+/**
+ * The tree view, from the switch in the heading, and back: the sample's files are all at its
+ * top, so the tree has no folders and the same files in the same order, each with the room of a
+ * folder's arrow before its icon. The choice is kept (in memory, in a self-test), and the flat
+ * list comes back as it was.
+ */
+async function treeView(checks: Checks, report: Report) {
+  log("the list as a tree, and back")
+  const keysOf = () => all("[data-stage-row]").map((shown) => shown.dataset["stageRow"] ?? "")
+  const before = keysOf()
+  const ticksBefore = ticks()
+  press(await element("the tree's switch", '[data-file-list-view] [data-value="tree"]'))
+  const tree = await eventually(
+    "the list to show a tree",
+    () => one("[data-staging-list]")?.dataset["stagingList"] === "tree"
+  )
+  await frames()
+  const inTree = keysOf()
+  const folders = all("[data-staging-list] [data-folder-row]").length
+  const treeIconLeft = typeIconLeft("lines.txt")
+  press(await element("the list's switch", '[data-file-list-view] [data-value="list"]'))
+  const flat = await eventually(
+    "the list to be flat again",
+    () => one("[data-staging-list]")?.dataset["stagingList"] === "list"
+  )
+  await frames()
+  const listIconLeft = typeIconLeft("lines.txt")
+  report["treeView"] = {
+    tree,
+    flat,
+    before,
+    inTree,
+    folders,
+    iconLeft: [listIconLeft, treeIconLeft],
+    ticks: ticks() - ticksBefore,
+  }
+  checks["theSwitchShowsATreeAndBack"] = tree && flat
+  checks["aTreeOfTopFilesHasTheSameFilesInOrder"] =
+    folders === 0 && JSON.stringify(inTree) === JSON.stringify(before)
+  checks["treeFilesKeepRoomForAnArrow"] = treeIconLeft - listIconLeft >= 12
+  checks["switchingTheViewTicksNothing"] = ticks() === ticksBefore
+}
+
 /** A record's entries in key order, as text: two records compare equal whatever their order. */
 const sorted = (record: Record<string, string>) =>
   JSON.stringify(Object.entries(record).toSorted(([a], [b]) => (a < b ? -1 : 1)))
@@ -263,9 +380,103 @@ async function theList(checks: Checks, report: Report) {
     (one("[data-hidden-count]")?.textContent.includes("1 staged change") ?? false)
   checks["partlyStagedFilesShowPartly"] =
     stagedOf('[data-stage-row="partly.txt"]') === "partly" &&
-    stagedOf('[data-stage-row="big-run.txt"]') === "partly" &&
-    one('[data-stage-row="partly.txt"] [data-lines-staged]')?.textContent === "2/4"
+    stagedOf('[data-stage-row="big-run.txt"]') === "partly"
+  listRows(checks, report)
   checks["lineMarksHookIsThere"] = staging().lineMarks && one("[data-no-line-marks]") === null
+  // Every text file's line counts come with the list, before its diff is drawn: an untracked
+  // file's too (it used to have none until it was ticked), as its header in the diff says them.
+  const countsOf = (key: string) => {
+    const lines = staging().data.get()?.byKey.get(key)?.lines
+    return lines === null || lines === undefined ? "none" : `-${lines.removed} +${lines.added}`
+  }
+  const counts = Object.fromEntries(
+    ["new.txt", "twin.txt", "twin.txt#2", "added.txt", "logo.png"].map((key) => [
+      key,
+      countsOf(key),
+    ])
+  )
+  report["listCounts"] = counts
+  checks["everyTextFileComesWithItsLineCounts"] =
+    sorted(counts) ===
+    sorted({
+      "new.txt": "-0 +1",
+      "twin.txt": "-1 +0",
+      "twin.txt#2": "-0 +1",
+      "added.txt": "-0 +1",
+      "logo.png": "none",
+    })
+  // Unscrolled, the first file's title is where it sticks when scrolling: at the very top.
+  const scroller = view().probe.scroller()
+  const firstId = view().probe.items()[0]?.id
+  const firstTitle = view()
+    .probe.renderedItems()
+    .find((item) => item.id === firstId)
+    ?.element.shadowRoot?.querySelector("[data-diffs-header]")
+  const titleTop = {
+    scrollTop: scroller?.scrollTop,
+    scroller: scroller?.getBoundingClientRect().top,
+    title: firstTitle?.getBoundingClientRect().top,
+  }
+  report["firstTitle"] = titleTop
+  // The bar of the file at the top is as high as the list's header row: their bottoms meet.
+  const barBottom = one("[data-diff-top-bar]")?.getBoundingClientRect().bottom
+  const listHeaderBottom = one("[data-staging-list] > div:first-child")?.getBoundingClientRect()
+    .bottom
+  report["barAndListHeader"] = { barBottom, listHeaderBottom }
+  checks["theTopBarLinesUpWithTheListsHeaderRow"] =
+    barBottom !== undefined &&
+    listHeaderBottom !== undefined &&
+    Math.abs(barBottom - listHeaderBottom) <= 0.5
+  checks["firstFileTitleIsAtTheTopUnscrolled"] =
+    titleTop.scrollTop === 0 &&
+    titleTop.scroller !== undefined &&
+    titleTop.title !== undefined &&
+    Math.abs(titleTop.title - titleTop.scroller) <= 1
+}
+
+/**
+ * Across a file boundary (lines.txt's end, logo.png's header), at every scroll position from
+ * 60px before it to just past it: the bar of the file at the top is there and names the file the
+ * scroller's top edge is in, and that file's own header is not to be seen below the bar (no
+ * second header of the same name at once). Read once per position, after the view has drawn it
+ * (a test, not the scrolling path).
+ */
+async function topBarFollowsTheTop(checks: Checks, report: Report) {
+  log("the bar of the file at the top across a file boundary")
+  await showItem("logo.png")
+  const scroller = view().probe.scroller()
+  const logo = rowsOf("logo.png")?.host
+  if (scroller === null || logo === undefined) throw new Error("no scroller or logo.png")
+  const boundary =
+    logo.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
+  const wrong: Array<{ before: number; bar: string | undefined; top: string | undefined }> = []
+  for (let before = 60; before >= -8; before -= 4) {
+    scroller.scrollTop = boundary - before
+    await frames(2)
+    const edge = scroller.getBoundingClientRect().top + 1
+    const bar = one("[data-diff-top-bar]")
+    const barBottom = bar?.getBoundingClientRect().bottom ?? edge
+    // The file the top edge is in: the last drawn file that starts at or above it (in the space
+    // after a file, still that file).
+    let top: string | undefined
+    let topStart = Number.NEGATIVE_INFINITY
+    let topHeader: DOMRect | undefined
+    for (const item of view().probe.renderedItems()) {
+      const start = item.element.getBoundingClientRect().top
+      if (start <= edge && start > topStart) {
+        top = item.id
+        topStart = start
+        topHeader = item.element.shadowRoot
+          ?.querySelector("[data-diffs-header]")
+          ?.getBoundingClientRect()
+      }
+    }
+    const shownTwice = topHeader !== undefined && topHeader.bottom > barBottom + 1
+    if (bar === null || bar.dataset["diffTopBar"] !== top || shownTwice)
+      wrong.push({ before, bar: bar?.dataset["diffTopBar"], top })
+  }
+  report["topBar"] = { boundary, wrong }
+  checks["theTopBarNamesTheFileAtTheTopAcrossABoundary"] = wrong.length === 0
 }
 
 /**
@@ -475,9 +686,16 @@ async function aLineAndARange(args: StagingArgs, checks: Checks, report: Report)
   // The run now partly staged: its strip has the bar at its first line, a staged line's number
   // its tick, an unstaged one none.
   const runCell = gutter("diff:lines.txt", "deletions", old)
+  // Each line's piece of the strip as that line stands: a staged and an unstaged line differ.
+  const stripOf = (number: number) => {
+    const cell = gutter("diff:lines.txt", "additions", number)
+    return cell === null ? null : getComputedStyle(cell, "::before").backgroundColor
+  }
   const partly = {
     strip: runCell?.getAttribute(RUN_ATTRIBUTE),
     glyph: runCell === null ? null : getComputedStyle(runCell, "::after").content,
+    stagedStrip: stripOf(newFirst),
+    unstagedStrip: stripOf(newSecond),
     stagedTick: ownBox("diff:lines.txt", "additions", newFirst),
     unstagedTick: ownBox("diff:lines.txt", "additions", newSecond),
     afterDrag: dragged("lines.txt"),
@@ -506,9 +724,12 @@ async function aLineAndARange(args: StagingArgs, checks: Checks, report: Report)
     whileDown.ticks === 0
   checks["aDragTicksTheLinesBetweenInOneOperation"] =
     lineTicked && all3(others, "unstaged") && ticks() - ticksBefore === 1
-  checks["aPartlyTickedRunShowsItsBarAndItsTickedLines"] =
+  checks["aPartlyTickedRunsStripFollowsEachLine"] =
     partly.strip === "some" &&
-    partly.glyph !== "none" &&
+    // No glyph on the strip any more: its pieces say it.
+    partly.glyph === "none" &&
+    partly.stagedStrip !== null &&
+    partly.stagedStrip !== partly.unstagedStrip &&
     partly.stagedTick !== "none" &&
     partly.stagedTick !== null &&
     partly.unstagedTick === "none" &&
@@ -647,7 +868,7 @@ async function readApart(checks: Checks, report: Report) {
     shown: bigRuns(),
     standing: standing?.kind,
     removedRuns: standing?.kind === "some" ? standing.lines.removed.length : null,
-    listSays: one('[data-stage-row="big-run.txt"] [data-lines-staged]')?.textContent,
+    listSays: stagedOf('[data-stage-row="big-run.txt"]'),
   }
   checks["linesReadApartShowTheirTicks"] =
     counted &&
@@ -658,9 +879,9 @@ async function readApart(checks: Checks, report: Report) {
 
 async function untrackedFile(checks: Checks, report: Report) {
   log("a whole untracked file")
-  // The diff at partly.txt, which comes after where new.txt goes once it is tracked, with
-  // trail.txt below it so the view is not held at its end: the reload the tick brings puts
-  // new.txt above what is in view.
+  // The diff at partly.txt, which comes after where new.txt would go once it is tracked, with
+  // trail.txt below it so the view is not held at its end: a reload would put new.txt above
+  // what is in view (none is wanted: the Uncommitted fingerprint stays as it was).
   staging().revealKey("partly.txt")
   await frames(6)
   const scroller = view().probe.scroller()
@@ -695,23 +916,20 @@ async function untrackedFile(checks: Checks, report: Report) {
     "new.txt to be staged",
     () => stagedOf('[data-stage-row="new.txt"]') === "all"
   )
-  // The diff is read again once: new.txt leaves the untracked files for git's own list.
-  const reloaded = await eventually(
-    "the diff to be read again",
-    () => loads().reloads > before.reloads && view().probe.autoSettled(),
-    10_000
-  )
+  // The diff is not read again: new.txt's section is the same, staged or not (the Uncommitted
+  // fingerprint does not move; it stays where the diff had it, with the untracked files).
+  const reload = await notReloadedSince(before)
   await frames(10)
   watching.on = false
   await within("the frame watch to stop", watched, 5000)
   report["untrackedFile"] = {
     ticked,
-    reloaded,
+    reload,
     before,
     after: loads(),
     listRow: [rowBefore, listRowTop()],
-    // Reported, not judged (a known issue, accepted for now): what the diff did across the
-    // reload that moved new.txt in front of the file in view.
+    // What the diff did meanwhile (it used to be read again, new.txt moving in front of the
+    // file in view): reported.
     diff: {
       top: [topBefore, atTop()],
       scrollTop: [scrollBefore, scroller?.scrollTop],
@@ -720,6 +938,7 @@ async function untrackedFile(checks: Checks, report: Report) {
     },
   }
   checks["untrackedFileTicksWhole"] = ticked
+  checks["tickingAnUntrackedFileReloadsNoDiff"] = reload.kept
   checks["itsRowKeepsItsKey"] = row("new.txt") !== null
   checks["itsRowStaysWhereItWas"] = Math.abs(listRowTop() - rowBefore) <= 1
   await cue("snapshot file")
@@ -783,44 +1002,77 @@ async function blockRange(args: StagingArgs, checks: Checks, report: Report) {
   await cue("snapshot block-range")
 }
 
-/** A file's tick in its header in the diff, once its header is drawn: its box's state. */
-const headerBox = (key: string) =>
-  one(`[data-stage-header="${attr(key)}"] [data-stage-box]`)?.dataset["stageBox"]
-
-/** The list's word for a file's state, as its header's box says it. */
-const BOX_OF_ROW: Record<string, string> = { none: "unchecked", partly: "mixed", all: "checked" }
-
-/** Whether a file's header tick says what its row in the list says. */
-const agree = (key: string) => {
-  const inList = stagedOf(`[data-stage-row="${attr(key)}"]`)
-  return inList !== undefined && BOX_OF_ROW[inList] === headerBox(key)
+/** Scrolls the diff to a file and waits until its item is drawn (its header with it). */
+async function showItem(key: string) {
+  staging().revealKey(key)
+  await frames(4)
+  await required(`${key} drawn in the diff`, () =>
+    view()
+      .probe.renderedItems()
+      .some((item) => item.id === `diff:${key}`)
+  )
+  await frames(2)
 }
 
+/** A file's rows in the diff (its shadow root), once its item is drawn. */
+const rowsOf = (key: string) =>
+  view()
+    .probe.renderedItems()
+    .find((item) => item.id === `diff:${key}`)?.element.shadowRoot ?? null
+
+/** A stand-in or permission row's number cell in a file, and its text. */
+function noteRow(key: string, which: "stand-in" | "mode" | "says") {
+  const rows = rowsOf(key)
+  const kind =
+    which === "mode"
+      ? `[${MODE_ATTRIBUTE}]`
+      : which === "says"
+        ? `[${SAYS_ATTRIBUTE}]`
+        : `:not([${MODE_ATTRIBUTE}]):not([${SAYS_ATTRIBUTE}])`
+  const cell = rows?.querySelector<HTMLElement>(`[data-column-number][${NOTE_ATTRIBUTE}]${kind}`)
+  const text = rows?.querySelector<HTMLElement>(`[data-line][${NOTE_ATTRIBUTE}]${kind}`)
+  return cell === null || cell === undefined
+    ? undefined
+    : { cell, run: cell.getAttribute(RUN_ATTRIBUTE), text: text?.textContent }
+}
+
+/** The list's word for a file's state, as a whole file's row (its strip) says it. */
+const RUN_OF_ROW: Record<string, string> = { none: "none", partly: "some", all: "all" }
+
+/** Whether a file's stand-in row says what its row in the list says. */
+const agree = (key: string) => {
+  const inList = stagedOf(`[data-stage-row="${attr(key)}"]`)
+  return inList !== undefined && RUN_OF_ROW[inList] === noteRow(key, "stand-in")?.run
+}
+
+/** Where a file's header puts its icon, from the left of the window: equal for every file. */
+const iconLeft = (key: string) =>
+  rowsOf(key)?.querySelector("[data-change-icon]")?.getBoundingClientRect().left
+
 async function modeAndHidden(checks: Checks, report: Report) {
-  log("a permission change, apart from the lines, in the file's header")
-  staging().revealKey("both.sh")
-  await frames(4)
-  const mode = '[data-stage-header-mode="both.sh"]'
-  await element("both.sh's permission change", mode)
-  const modeBefore = stagedOf(mode)
-  await tickWith("the permission change", mode, {})
+  log("a permission change, apart from the lines, in a row of its own")
+  await showItem("both.sh")
+  await required("both.sh's permission row", () => noteRow("both.sh", "mode") !== undefined)
+  const before = noteRow("both.sh", "mode")
+  if (before === undefined) throw new Error("both.sh's permission row went away")
+  pressWith(before.cell, {})
   const modeTicked = await eventually(
     "the permission change to be staged",
-    () => stagedOf(mode) === "checked" && staging().pending.get().size === 0
+    () => noteRow("both.sh", "mode")?.run === "all" && staging().pending.get().size === 0
   )
+  const after = noteRow("both.sh", "mode")
   report["mode"] = {
-    before: modeBefore,
-    after: stagedOf(mode),
+    before: { run: before.run, text: before.text },
+    after: { run: after?.run, text: after?.text },
     file: stagedOf('[data-stage-row="both.sh"]'),
-    header: headerBox("both.sh"),
-    words: one(mode)?.textContent,
+    boxes: view().probe.scroller()?.querySelectorAll('input[type="checkbox"]').length,
   }
-  // both.sh has lines to click: its header has the permission's tick, no file tick.
-  checks["permissionChangeTicksApartInTheHeader"] =
-    modeBefore === "unchecked" &&
+  // both.sh has lines to click: a row above them for its permission change, no tick box.
+  checks["permissionChangeTicksApartInItsRow"] =
+    before.run === "none" &&
+    before.text === "Permissions 100644 → 100755" &&
     modeTicked &&
-    stagedOf('[data-stage-row="both.sh"]') === "partly" &&
-    headerBox("both.sh") === undefined
+    stagedOf('[data-stage-row="both.sh"]') === "partly"
   await cue("snapshot mode")
 
   log("the hidden change put back")
@@ -865,7 +1117,14 @@ async function wholeFiles(checks: Checks, report: Report) {
     first: gutter("diff:twin.txt", "deletions", 1)?.hasAttribute(FIRST_ATTRIBUTE) ?? null,
     tick: ownBox("diff:twin.txt", "deletions", 1),
   }
-  report["wholeFile"] = { atRest, deleted }
+  // Its staged content matches none of its lines: a row above them says so (no switch).
+  const says = noteRow("unreproducible.txt", "says")
+  report["wholeFile"] = { atRest, deleted, says: says?.text }
+  checks["aFileWhoseStagedContentMatchesNoLinesSaysSo"] =
+    says !== undefined &&
+    says.run === null &&
+    (says.text?.startsWith("What is staged here matches none of these lines") ?? false) &&
+    noteRow("twin.txt", "says") === undefined
   checks["aWholeFileIsOneRun"] =
     JSON.stringify(atRest) ===
     JSON.stringify({
@@ -883,7 +1142,7 @@ async function wholeFiles(checks: Checks, report: Report) {
 
   log("a new file's number and strip: the whole file")
   // new.txt, ticked whole earlier (all staged): a click on its number unticks it whole (it goes
-  // back to the untracked files, and the diff is read again), and one on its strip ticks it.
+  // back to the untracked files; the diff is not read again), and one on its strip ticks it.
   const before = loads()
   const ticksBefore = ticks()
   pressWith(await showLine("new.txt", "additions", 1), {})
@@ -894,11 +1153,7 @@ async function wholeFiles(checks: Checks, report: Report) {
       staging().data.get()?.byKey.get("new.txt")?.whole?.reason === "untracked" &&
       staging().pending.get().size === 0
   )
-  await eventually(
-    "the diff to be read again",
-    () => loads().reloads > before.reloads && view().probe.autoSettled(),
-    10_000
-  )
+  await frames(6)
   pressWith(await showLine("new.txt", "additions", 1), { strip: true })
   const ticked = await eventually(
     "new.txt to be staged again",
@@ -907,86 +1162,94 @@ async function wholeFiles(checks: Checks, report: Report) {
       staging().data.get()?.byKey.get("new.txt")?.whole?.reason === "added" &&
       staging().pending.get().size === 0
   )
-  await eventually(
-    "the diff to be read again",
-    () => loads().reloads > before.reloads + 1 && view().probe.autoSettled(),
-    10_000
-  )
+  const newFileReload = await notReloadedSince(before)
   report["newFile"] = {
     unticked,
     ticked,
     ticks: ticks() - ticksBefore,
     refused: staging().counts.refused,
+    reload: newFileReload,
   }
   checks["aNewFilesNumberAndStripTickTheWholeFile"] = unticked && ticked
+  checks["unstagingAndStagingANewFileReloadsNoDiff"] = newFileReload.kept
   checks["aWholeFileClickIsOneOperation"] = ticks() - ticksBefore === 2
 }
 
-/** Scrolls the diff to a file and waits until its item is drawn (its header with it). */
-async function showItem(key: string) {
-  staging().revealKey(key)
-  await frames(4)
-  await required(`${key} drawn in the diff`, () =>
-    view()
-      .probe.renderedItems()
-      .some((item) => item.id === `diff:${key}`)
-  )
-  await frames(2)
+/** A press on logo.png's stand-in row (its number cell). */
+async function pressLogo() {
+  const standIn = noteRow("logo.png", "stand-in")
+  if (standIn === undefined) throw new Error("logo.png's stand-in row went away")
+  pressWith(standIn.cell, {})
+  await frames()
 }
 
 /**
- * The header tick: only on files with no lines to click (a binary file, one whose permissions
- * alone changed), the same as their rows; none on files with lines (a file read by lines, a new
- * file). logo.png is unticked and ticked again from its header, so the index is as before.
+ * Files with no lines to click: one stand-in row each under the title, its number cell the
+ * file's switch (as their rows in the list say), its text what the file is; their titles in
+ * line with every other file's; no tick box anywhere in the diff. logo.png is unticked and
+ * ticked again from its row, so the index is as before.
  */
-async function headerTicks(checks: Checks, report: Report) {
-  log("the header tick of files with no lines to click")
-  const shown: Record<string, { header: string | undefined; agrees: boolean; mode: boolean }> = {}
-  for (const key of ["logo.png", "mode.sh", "trail.txt", "big-run.txt", "new.txt"]) {
+async function standInRows(checks: Checks, report: Report) {
+  log("the stand-in row of files with no lines to click")
+  const shown: Record<
+    string,
+    {
+      run: string | null | undefined
+      text: string | undefined
+      agrees: boolean
+      icon: number | undefined
+    }
+  > = {}
+  for (const key of ["logo.png", "mode.sh", "partly.txt"]) {
     await showItem(key)
-    // The two with no lines to click: their tick comes with the header (a portal, a frame on).
-    if (key === "logo.png" || key === "mode.sh")
-      await required(`${key}'s header tick`, () => headerBox(key) !== undefined)
+    if (key !== "partly.txt")
+      await required(`${key}'s stand-in row`, () => noteRow(key, "stand-in") !== undefined)
+    const standIn = noteRow(key, "stand-in")
     shown[key] = {
-      header: headerBox(key),
+      run: standIn?.run,
+      text: standIn?.text,
       agrees: agree(key),
-      // A permission change's own tick only beside lines: mode.sh has its file tick alone.
-      mode: one(`[data-stage-header-mode="${attr(key)}"]`) !== null,
+      icon: iconLeft(key),
     }
   }
-  checks["binaryAndPermissionOnlyFilesHaveAHeaderTick"] =
-    shown["logo.png"]?.header === "checked" &&
-    shown["mode.sh"]?.header === "checked" &&
-    !shown["mode.sh"].mode &&
+  const boxes = view().probe.scroller()?.querySelectorAll('input[type="checkbox"]').length ?? -1
+  checks["filesWithNoLinesHaveAStandInRow"] =
+    shown["logo.png"]?.run === "all" &&
+    shown["logo.png"].text === "Binary file" &&
     shown["logo.png"].agrees &&
-    shown["mode.sh"].agrees
-  checks["filesWithLinesHaveNoHeaderTick"] = ["trail.txt", "big-run.txt", "new.txt"].every(
-    (key) => shown[key] !== undefined && shown[key].header === undefined
+    shown["mode.sh"]?.run === "all" &&
+    shown["mode.sh"].text === "Permissions 100644 → 100755" &&
+    shown["mode.sh"].agrees &&
+    shown["partly.txt"]?.run === undefined
+  checks["noTickBoxInTheDiff"] = boxes === 0
+  const icons = Object.values(shown).map((file) => file.icon ?? Number.NaN)
+  checks["titlesLineUpWithAStandInRow"] = icons.every(
+    (left) => Math.abs(left - (icons[0] ?? Number.NaN)) <= 1
   )
 
   await showItem("logo.png")
   const before = loads()
   const ticksBefore = ticks()
-  await tickWith("logo.png's header", '[data-stage-header="logo.png"]', {})
+  await pressLogo()
   const unticked = await eventually(
-    "logo.png to be unstaged from its header",
+    "logo.png to be unstaged from its row",
     () =>
       stagedOf('[data-stage-row="logo.png"]') === "none" &&
-      headerBox("logo.png") === "unchecked" &&
+      noteRow("logo.png", "stand-in")?.run === "none" &&
       staging().pending.get().size === 0
   )
-  await tickWith("logo.png's header", '[data-stage-header="logo.png"]', {})
+  await pressLogo()
   const ticked = await eventually(
-    "logo.png to be staged again from its header",
+    "logo.png to be staged again from its row",
     () =>
       stagedOf('[data-stage-row="logo.png"]') === "all" &&
-      headerBox("logo.png") === "checked" &&
+      noteRow("logo.png", "stand-in")?.run === "all" &&
       staging().pending.get().size === 0
   )
   const reload = await notReloadedSince(before)
-  report["headerTicks"] = { shown, unticked, ticked, ticks: ticks() - ticksBefore, reload }
-  checks["aHeaderTickUnticksAndTicksTheFile"] = ticked && unticked && ticks() - ticksBefore === 2
-  checks["aHeaderTickReloadsNoDiff"] = reload.kept
+  report["standInRows"] = { shown, boxes, unticked, ticked, ticks: ticks() - ticksBefore, reload }
+  checks["aStandInRowUnticksAndTicksTheFile"] = ticked && unticked && ticks() - ticksBefore === 2
+  checks["aStandInRowReloadsNoDiff"] = reload.kept
 }
 
 function type(input: HTMLTextAreaElement, value: string) {
@@ -1054,28 +1317,105 @@ async function commit(checks: Checks, report: Report) {
   })
 }
 
+/**
+ * The box at the head of the list, after the commit (the runner looks at the main checkout's
+ * index no more): one file ticked makes it partly; a press stages every file in one operation
+ * and ticks it, a second unstages everything in one operation and unticks it. Each drawn from the
+ * list read back, faint meanwhile.
+ */
+async function headBoxTicksEverything(checks: Checks, report: Report) {
+  log("the box at the head of the list")
+  const settled = () => staging().pending.get().size === 0
+  await required("the list after the commit", () => headState() !== undefined && settled())
+  const start = headState()
+  const firstKey = staging().data.get()?.records[0]?.key
+  if (start === "unchecked" && firstKey !== undefined) {
+    await tickWith(firstKey, `[data-stage-row="${attr(firstKey)}"]`, {})
+    await required("one file ticked", () => headState() === "mixed" && settled())
+  }
+  const partly = headState()
+  let ticksBefore = ticks()
+  const box = headInput()
+  if (box === null) throw new Error("the head box went away")
+  box.click()
+  const faint = await eventually(
+    "the head box to go faint",
+    () => one("[data-stage-all] [data-pending]") !== null,
+    2000
+  )
+  const ticked = await eventually(
+    "every file to be staged",
+    () => headState() === "checked" && settled()
+  )
+  const stagedAll =
+    staging()
+      .data.get()
+      ?.records.every(({ file }) => file.staged === "all") === true
+  const oneToStage = ticks() - ticksBefore
+  const labelThen = headInput()?.getAttribute("aria-label")
+  ticksBefore = ticks()
+  headInput()?.click()
+  const unticked = await eventually(
+    "everything to be unstaged",
+    () => headState() === "unchecked" && settled()
+  )
+  const data = staging().data.get()
+  const nothingStaged =
+    data !== undefined &&
+    data.records.every(({ file }) => file.staged === "none") &&
+    data.uncommitted.hidden.length === 0
+  const oneToUnstage = ticks() - ticksBefore
+  report["headBox"] = {
+    start,
+    partly,
+    faint,
+    ticked,
+    stagedAll,
+    labelThen,
+    unticked,
+    nothingStaged,
+    operations: [oneToStage, oneToUnstage],
+    labelNow: headInput()?.getAttribute("aria-label"),
+  }
+  checks["oneFileTickedMakesTheHeadBoxPartly"] = partly === "mixed"
+  checks["theHeadBoxIsFaintWhileItsTickIsOnItsWay"] = faint
+  checks["theHeadBoxStagesEveryFileInOneOperation"] = ticked && stagedAll && oneToStage === 1
+  checks["theHeadBoxUnstagesEverythingInOneOperation"] =
+    unticked && nothingStaged && oneToUnstage === 1
+  checks["theHeadBoxSaysWhatItWillDo"] =
+    labelThen === "Unstage all changes" &&
+    headInput()?.getAttribute("aria-label") === "Stage all changes"
+}
+
 async function blocked(router: AnyRouter, id: number, checks: Checks, report: Report) {
   log("a checkout in a merge")
   await openTask(router, id, { branch: "fix/merge" })
   await element("what stands in the way", "[data-stage-blockers]")
   const said = all("[data-stage-blocker]").map((line) => line.textContent)
   const boxes = all('[data-staging-list] input[type="checkbox"]')
-  // Only files with no lines to click have a header tick; the merge's conflicted file has lines.
-  const headerBoxes = () => all('[data-stage-header] input[type="checkbox"]')
+  // The conflicted file: its conflict's mark in the list, not a tick, not counted as staged; the
+  // diff a plain diff, no switch on any line.
+  await showItem("conflict.txt")
+  const marked = rowsOf("conflict.txt")?.querySelectorAll(`[${STAGE_ATTRIBUTE}]`).length ?? -1
   report["blocked"] = {
     said,
     boxes: boxes.length,
     disabled: boxes.filter((box) => box.hasAttribute("disabled")).length,
-    headerBoxes: headerBoxes().length,
-    headerBoxesDisabled: headerBoxes().filter((box) => box.hasAttribute("disabled")).length,
+    conflict: one('[data-stage-conflict="conflict.txt"]') !== null,
+    summary: one("[data-staged-summary]")?.textContent,
+    marked,
   }
   checks["mergeUnderWayIsSaidInWords"] =
     said.some((line) => line.includes("a merge is under way in this folder")) &&
     said.some((line) => line.includes("1 file has unresolved conflicts"))
   checks["nothingCanBeTickedInAMerge"] =
-    boxes.length > 0 &&
-    boxes.every((box) => box.hasAttribute("disabled")) &&
-    headerBoxes().every((box) => box.hasAttribute("disabled"))
+    boxes.every((box) => box.hasAttribute("disabled")) && marked === 0
+  checks["theHeadBoxCannotTickInAMerge"] =
+    one("[data-stage-all] input")?.hasAttribute("disabled") === true
+  checks["aConflictedFileHasItsMarkNotATick"] =
+    one('[data-stage-conflict="conflict.txt"]') !== null &&
+    one('[data-stage-row="conflict.txt"] input[type="checkbox"]') === null &&
+    one("[data-staged-summary]")?.textContent === "Nothing staged"
   checks["noCommitInAMerge"] = one('[data-action="commit"]')?.hasAttribute("disabled") === true
 }
 
@@ -1124,6 +1464,8 @@ export async function runStagingCheck(
     checks["opensOnUncommitted"] =
       one('[data-tab="uncommitted"]')?.getAttribute("aria-selected") === "true"
     await theList(checks, report)
+    await treeView(checks, report)
+    await topBarFollowsTheTop(checks, report)
     // Everything so far only read: the runner checks that the index was not written.
     await cue("read-only")
     await aRun(args, checks, report)
@@ -1136,8 +1478,9 @@ export async function runStagingCheck(
     await blockRange(args, checks, report)
     await modeAndHidden(checks, report)
     await wholeFiles(checks, report)
-    await headerTicks(checks, report)
+    await standInRows(checks, report)
     await commit(checks, report)
+    await headBoxTicksEverything(checks, report)
     await blocked(router, id, checks, report)
     await detached(router, id, args, checks, report)
     report["counts"] = { ...staging().counts }

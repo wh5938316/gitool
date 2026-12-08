@@ -151,6 +151,37 @@ export function assignUniqueIds(files: Array<PatchFile>, seen: Map<string, numbe
   }
 }
 
+/** An `index` line naming both sides by their full object ids (SHA-1 or SHA-256). */
+const FULL_INDEX_LINE = /^index (?:[0-9a-f]{40}|[0-9a-f]{64})\.\.(?:[0-9a-f]{40}|[0-9a-f]{64})\b/m
+
+/**
+ * The key the highlighter keeps a file's highlighted rows under (the viewer's `cacheKey`), so
+ * that a file scrolled out of view and back, or kept across a reload, is not highlighted again.
+ * Only for a section whose `index` line names both sides by their full ids (the Uncommitted
+ * diff asks git for them): those ids fix both contents, the header fixes the path (and so the
+ * language) and the modes; the counts tell a file cut to its header from the same file loaded
+ * whole; a stand-in line (see `placeholder.ts`) is part of what is drawn, so its text is in the
+ * key too. Anything else (short ids, no `index` line) has no key: never a wrong hit, at the
+ * price of highlighting again. The highlighter checks its own options (the theme) itself.
+ */
+export function highlightKey(file: PatchFile): string | undefined {
+  if (!FULL_INDEX_LINE.test(file.header)) return undefined
+  const { fileDiff } = file
+  return [
+    "gitool",
+    file.header,
+    fileDiff.hunks.length,
+    fileDiff.unifiedLineCount,
+    fileDiff.splitLineCount,
+    fileDiff.additionLines.length,
+    fileDiff.deletionLines.length,
+    fileDiff.hunks.length > 0 && file.kind !== "text" ? (fileDiff.additionLines[0] ?? "") : "",
+  ].join("\u0000")
+}
+
 export function toDiffItem(file: PatchFile, version = 0): CodeViewDiffItem {
+  // Set on the file object itself (ours, parsed here): others know it by identity (the
+  // session's item for it, a stand-in's mark).
+  file.fileDiff.cacheKey ??= highlightKey(file)
   return { type: "diff", id: file.id, fileDiff: file.fileDiff, version }
 }

@@ -13,11 +13,11 @@ import type { DiffSource } from "@/features/diff/source"
 import { useStore } from "@/features/diff/store"
 import { openOperation } from "@/features/operations/runner"
 import { StagingController } from "@/features/staging/controller"
-import { HeaderModeTick, HeaderTick } from "@/features/staging/HeaderTicks"
 import { MARK_CSS, installLineMarks } from "@/features/staging/line-marks"
 import { summarize } from "@/features/staging/model"
 import { readUncommitted, useUncommitted } from "@/features/staging/queries"
 import { StagingList } from "@/features/staging/StagingList"
+import { prepareFile } from "@/features/staging/stand-in"
 import { words } from "@/features/staging/words"
 import type { Uncommitted } from "@/lib/bindings/Uncommitted"
 
@@ -178,9 +178,9 @@ export function UncommittedView({
   const staging = useMemo<DiffStaging>(
     () => ({
       renderFileList: (session) => <StagingList controller={controller} session={session} />,
-      renderHeaderPrefix: (item) => <HeaderTick controller={controller} item={item} />,
-      renderHeaderMetadata: (item) => <HeaderModeTick controller={controller} item={item} />,
       css: controller.lineMarks ? MARK_CSS : "",
+      // The stand-in rows need the marks to be switches; without them, the list only.
+      ...(controller.lineMarks ? { prepareFile } : {}),
       onLineNumberClick: controller.lineMarks ? controller.onLineNumberClick : undefined,
       attach: (session) => controller.attach(session),
     }),

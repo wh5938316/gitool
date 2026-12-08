@@ -2,6 +2,7 @@ import type { CodeViewDiffItemContext, FileDiffMetadata, OnDiffLineClickProps } 
 
 import { announce } from "@/components/status-pill"
 import { messageOf } from "@/features/diff/load"
+import { isPlaceholder } from "@/features/diff/placeholder"
 import type { DiffSession } from "@/features/diff/session"
 import { createStore } from "@/features/diff/store"
 import {
@@ -15,8 +16,10 @@ import {
 import {
   type FileMarks,
   type LineSets,
+  type RowAbove,
   type RowInRun,
   DRAG_ATTRIBUTE,
+  MODE_ATTRIBUTE,
   STAGE_ATTRIBUTE,
   addMarksResolver,
   onStrip,
@@ -34,10 +37,12 @@ import {
 import {
   type LineStanding,
   type StagedLines,
+  HEAD_BOX,
   byLines,
   coreSide,
   decodeFileLines,
   diffMatches,
+  headPress,
   isStaged,
   itemIdOfKey,
   lineStanding,
@@ -89,7 +94,10 @@ type Anchor = {
 /** A tick asked for, carried out in turn: what it does is decided when its turn comes. */
 type Intent =
   | { kind: "file"; key: string; anchor: Anchor }
-  | { kind: "files"; to: string; anchor: Anchor }
+  /** `order`: the file rows the list shows, in its order (its tree's); the records' when flat. */
+  | { kind: "files"; to: string; anchor: Anchor; order: ReadonlyArray<string> | undefined }
+  /** The box at the head of the list: every file, or everything staged (see `headPress`). */
+  | { kind: "all" }
   | { kind: "mode"; key: string }
   | { kind: "run"; key: string; line: SideLine; anchor: Anchor }
   | { kind: "runs"; to: UnitRef; anchor: Anchor }
@@ -124,6 +132,8 @@ type Touched = {
   lines: ReadonlyArray<SideLine>
   toward: ReadonlyMap<string, boolean>
   towardWhole: boolean | undefined
+  /** The permission change, pressed on its row: what the press made it. */
+  towardMode: boolean | undefined
 }
 
 const NOTHING_TOWARD: ReadonlyMap<string, boolean> = new Map()
@@ -322,11 +332,21 @@ export class StagingController {
     return anchor
   }
 
-  /** A file's box: the whole file; with Shift every file from the anchor's to this one. */
-  clickFile(key: string, shift = false) {
+  /**
+   * A file's box: the whole file; with Shift every file from the anchor's to this one, in the
+   * order of `order` (the file rows the list shows: a tree's, folded folders' files left out) or
+   * of the records. An anchor not among those (in a folder folded since) makes it a plain click.
+   */
+  clickFile(key: string, shift = false, order?: ReadonlyArray<string>) {
     const anchor = this.anchor
-    if (shift && anchor?.kind === "file") this.ask({ kind: "files", to: key, anchor })
+    if (shift && anchor?.kind === "file" && (order === undefined || order.includes(anchor.key)))
+      this.ask({ kind: "files", to: key, anchor, order })
     else this.ask({ kind: "file", key, anchor: this.anchorAt("file", key, undefined) })
+  }
+
+  /** The box at the head of the list (see `headPress`); not an anchor for Shift. */
+  clickAll() {
+    this.ask({ kind: "all" })
   }
 
   /**
@@ -380,7 +400,8 @@ export class StagingController {
     const [props, context] = args
     if (!isDiffLineClick(props) || !isDiffItem(context)) return
     if (props.lineType !== "change-addition" && props.lineType !== "change-deletion") return
-    if (this.afterDrag) return
+    // Nothing can be ticked here now: a press sends nothing (the band above says why).
+    if (this.afterDrag || this.blocked()) return
     const key = this.keyOfItem(context.item.id)
     const file = key === undefined ? undefined : this.data.get()?.byKey.get(key)
     if (key === undefined || file === undefined) return
@@ -430,13 +451,18 @@ export class StagingController {
   readonly pointerDown = (event: PointerEvent) => {
     // A drag whose button came up where the page did not hear it (outside the window) ends here.
     if (this.dragging !== undefined) this.dragStep({ kind: "cancel" })
-    if (!this.lineMarks || event.button !== 0) return
+    if (!this.lineMarks || event.button !== 0 || this.blocked()) return
     if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
     const cell = changedCell(event.composedPath())
     const root = cell?.getRootNode()
     if (cell === undefined || !(root instanceof ShadowRoot)) return
-    const line = lineOfCell(cell)
     const key = this.keyOfHost(root.host)
+    // The permission row: switched at once, as a number's press is (no drag from it).
+    if (cell.hasAttribute(MODE_ATTRIBUTE)) {
+      if (key !== undefined) this.toggleMode(key)
+      return
+    }
+    const line = lineOfCell(cell)
     const file = key === undefined ? undefined : this.data.get()?.byKey.get(key)
     const shown = key === undefined ? undefined : this.session?.shownItem(itemIdOfKey(key))
     if (line === undefined || key === undefined || file === undefined || shown === undefined) return
@@ -575,7 +601,10 @@ export class StagingController {
   /** The changed-line runs the diff shows for a record, once its patch is there. */
   runsOf(key: string): Array<ChangeRun> | undefined {
     const shown = this.session?.shownItem(itemIdOfKey(key))
-    return shown === undefined ? undefined : changeRuns(shown.fileDiff)
+    // A stand-in line has no runs: nothing of it is ever sent as lines.
+    return shown === undefined || isPlaceholder(shown.fileDiff)
+      ? undefined
+      : changeRuns(shown.fileDiff)
   }
 
   /** Whether the diff on screen shows the version of the record's file the core read. */
@@ -620,7 +649,10 @@ export class StagingController {
     const key = itemId === undefined ? undefined : this.keyOfItem(itemId)
     const file = key === undefined ? undefined : this.data.get()?.byKey.get(key)
     if (key === undefined || file === undefined) return undefined
+    if (this.blocked()) return this.plainMarks(file, fileDiff)
     if (!byLines(file)) return this.wholeMarks(key, file, fileDiff)
+    // A stand-in line is no line of the file: a file the core reads by lines gets no marks on it.
+    if (isPlaceholder(fileDiff)) return undefined
     if (this.diffIsCurrent(key) !== true) return undefined
     const standing = this.standing(key)
     if (standing === undefined || standing.kind === "unknown") return undefined
@@ -649,7 +681,9 @@ export class StagingController {
         for (const line of lines)
           runs[side].set(line.lineIndex, { first: line === first, run: state })
     }
-    if (waiting === undefined) return { staged, pending: NO_LINES, runs, whole: false }
+    const above = this.modeRow(file, waiting)
+    if (waiting === undefined)
+      return { staged, pending: NO_LINES, runs, whole: false, note: false, plain: false, above }
     const indexes = new Map(
       changedLines(fileDiff).map((line) => [`${line.side}:${line.lineNumber}`, line] as const)
     )
@@ -664,7 +698,47 @@ export class StagingController {
       if (found !== undefined)
         (found.side === "deletions" ? pending.deletions : pending.additions).add(found.lineIndex)
     }
-    return { staged, pending, runs, whole: false }
+    return { staged, pending, runs, whole: false, note: false, plain: false, above }
+  }
+
+  /**
+   * The permission row of a file whose lines and permissions both changed (staged apart): as
+   * the core read it, or as a press on it made it while that is on its way.
+   */
+  private modeRow(file: UncommittedFile, waiting: Touched | undefined): RowAbove | undefined {
+    if (file.mode === null || file.whole !== null) return undefined
+    const toward = waiting?.towardMode
+    return {
+      kind: "mode",
+      staged: toward ?? file.mode.staged,
+      pending: false,
+      text: words.mode(file.mode.old, file.mode.new),
+    }
+  }
+
+  /** Whether nothing can be ticked here now (a merge under way, unresolved conflicts, …). */
+  private blocked(): boolean {
+    return (this.data.get()?.uncommitted.blockers.length ?? 0) > 0
+  }
+
+  /**
+   * The marks while nothing can be ticked: none on the lines (a plain diff, nothing to press);
+   * a stand-in line still reads as words, and a permission change is said, with no switch.
+   */
+  private plainMarks(file: UncommittedFile, fileDiff: FileDiffMetadata): FileMarks {
+    const empty = { deletions: new Map<number, RowInRun>(), additions: new Map<number, RowInRun>() }
+    return {
+      staged: NO_LINES,
+      pending: NO_LINES,
+      runs: empty,
+      whole: !byLines(file),
+      note: isPlaceholder(fileDiff),
+      plain: true,
+      above:
+        file.mode !== null && file.whole === null
+          ? { kind: "says", text: words.mode(file.mode.old, file.mode.new) }
+          : undefined,
+    }
   }
 
   /**
@@ -691,7 +765,21 @@ export class StagingController {
     const pending = { deletions: new Set<number>(), additions: new Set<number>() }
     if (this.pending.get().has(key) && toward === undefined)
       for (const line of lines) pending[line.side].add(line.lineIndex)
-    return { staged: NO_LINES, pending, runs, whole: true }
+    // A file with no lines to click has one stand-in line (its row under the header). A file
+    // whose staged content matches none of its lines says so in a row above them: its lines then
+    // show no ticks of their own, and a press stages the whole file as it is now.
+    return {
+      staged: NO_LINES,
+      pending,
+      runs,
+      whole: true,
+      note: isPlaceholder(fileDiff),
+      plain: false,
+      above:
+        file.whole?.reason === "unreproducible" && !isPlaceholder(fileDiff)
+          ? { kind: "says", text: words.unreproducible }
+          : undefined,
+    }
   }
 
   /** What a file object's marks depend on, in a word: compared to redraw only what moved. */
@@ -704,6 +792,7 @@ export class StagingController {
     const waiting = this.pending.get().get(key)
     return [
       file?.fingerprint ?? "",
+      this.blocked() ? "blocked" : "",
       file === undefined ? "" : this.diffIsCurrent(key) === true ? "current" : "old",
       apart?.fingerprint ?? "",
       waiting === undefined
@@ -711,6 +800,7 @@ export class StagingController {
         : [
             waiting.whole,
             waiting.towardWhole,
+            waiting.towardMode,
             waiting.lines.map(lineKey).join(","),
             [...waiting.toward].map(([line, staging]) => `${line}=${staging}`).join(","),
           ].join(":"),
@@ -780,6 +870,7 @@ export class StagingController {
           lines: [...(before?.lines ?? []), ...touched.lines],
           toward: new Map([...(before?.toward ?? []), ...touched.toward]),
           towardWhole: touched.towardWhole ?? before?.towardWhole,
+          towardMode: touched.towardMode ?? before?.towardMode,
         })
       }
     this.pending.set(next)
@@ -793,18 +884,38 @@ export class StagingController {
       lines: [],
       toward: NOTHING_TOWARD,
       towardWhole: undefined,
+      towardMode: undefined,
     }
     const some = (lines: ReadonlyArray<SideLine>): Touched => ({
       whole: false,
       lines,
       toward: NOTHING_TOWARD,
       towardWhole: undefined,
+      towardMode: undefined,
     })
     if (intent.kind === "hidden") return [[hiddenKey(intent.change), whole]]
+    if (intent.kind === "all") {
+      const data = this.data.get()
+      return [
+        [HEAD_BOX, whole],
+        ...(data?.records ?? []).map(({ key }): [string, Touched] => [key, whole]),
+        ...(data?.uncommitted.hidden ?? []).map((change): [string, Touched] => [
+          hiddenKey(change),
+          whole,
+        ]),
+      ]
+    }
     if (intent.kind === "file") return [[intent.key, whole]]
-    if (intent.kind === "mode") return [[intent.key, some([])]]
+    if (intent.kind === "mode") {
+      // Pressed on its row: drawn at once as the press makes it, as a line number's press is.
+      const staged = this.data.get()?.byKey.get(intent.key)?.mode?.staged ?? false
+      return [[intent.key, { ...some([]), towardMode: !staged }]]
+    }
     if (intent.kind === "files")
-      return (this.filesBetween(intent.anchor.key, intent.to) ?? []).map((key) => [key, whole])
+      return (this.filesBetween(intent.anchor.key, intent.to, intent.order) ?? []).map((key) => [
+        key,
+        whole,
+      ])
     if (intent.kind === "lines") return [[intent.key, some(this.linesFromAnchor(intent) ?? [])]]
     if (intent.kind === "drag") {
       const { key, staging } = intent.range
@@ -820,6 +931,7 @@ export class StagingController {
             lines,
             toward: new Map(lines.map((line) => [lineKey(line), staging])),
             towardWhole: undefined,
+            towardMode: undefined,
           },
         ],
       ]
@@ -835,14 +947,18 @@ export class StagingController {
     return [[intent.key, some(found === undefined ? [] : runLines(found.run))]]
   }
 
-  /** The record keys from one file's to another's, in the list's order. */
-  private filesBetween(from: string, to: string): Array<string> | undefined {
-    const records = this.data.get()?.records ?? []
+  /** The record keys from one file's to another's, in the list's order (`order`, or the records'). */
+  private filesBetween(
+    from: string,
+    to: string,
+    order: ReadonlyArray<string> | undefined
+  ): Array<string> | undefined {
+    const keys = order ?? (this.data.get()?.records ?? []).map((record) => record.key)
     return between(
-      records,
-      (record) => record.key === from,
-      (record) => record.key === to
-    )?.map((record) => record.key)
+      keys,
+      (key) => key === from,
+      (key) => key === to
+    )
   }
 
   /**
@@ -851,12 +967,31 @@ export class StagingController {
    */
   private units(): Array<Unit> {
     const units: Array<Unit> = []
-    for (const { key, file } of this.data.get()?.inDiffOrder ?? []) {
+    for (const { key, file } of this.recordsInDiffOrder()) {
       const runs = byLines(file) ? this.runsOf(key) : undefined
       if (runs === undefined || runs.length === 0) units.push({ kind: "whole", key })
       else for (const run of runs) units.push({ kind: "run", key, run })
     }
     return units
+  }
+
+  /**
+   * The records in the order the diff on screen shows them. A new file ticked whole stays where
+   * the diff had it (at the end, with the untracked files: the diff is not read again for it,
+   * see `diff::fingerprint`), while the core lists it among git's files: the screen's order is
+   * the one a range follows. The core's order while the diff does not show every record.
+   */
+  private recordsInDiffOrder(): ReadonlyArray<Keyed> {
+    const data = this.data.get()
+    if (data === undefined) return []
+    const shown = this.session?.itemOrder() ?? []
+    const records: Array<Keyed> = []
+    for (const itemId of shown) {
+      const key = data.keyByItem.get(itemId)
+      const file = key === undefined ? undefined : data.byKey.get(key)
+      if (key !== undefined && file !== undefined) records.push({ key, file })
+    }
+    return records.length === data.inDiffOrder.length ? records : data.inDiffOrder
   }
 
   private unitsFromAnchor(intent: Extract<Intent, { kind: "runs" }>) {
@@ -869,7 +1004,8 @@ export class StagingController {
 
   private linesFromAnchor(intent: Extract<Intent, { kind: "lines" }>) {
     const shown = this.session?.shownItem(itemIdOfKey(intent.key))
-    if (shown === undefined || intent.anchor.line === undefined) return undefined
+    if (shown === undefined || intent.anchor.line === undefined || isPlaceholder(shown.fileDiff))
+      return undefined
     const lines = changedLines(shown.fileDiff).map((line) => ({
       side: line.side,
       lineNumber: line.lineNumber,
@@ -880,7 +1016,7 @@ export class StagingController {
   /** The changed lines a drag covered, on the diff it was dragged over (not one read since). */
   private draggedLines(intent: Extract<Intent, { kind: "drag" }>) {
     const shown = this.session?.shownItem(itemIdOfKey(intent.range.key))
-    if (shown?.fileDiff !== intent.shown) return undefined
+    if (shown?.fileDiff !== intent.shown || isPlaceholder(shown.fileDiff)) return undefined
     const lines = changedLines(shown.fileDiff).map((line) => ({
       side: line.side,
       lineNumber: line.lineNumber,
@@ -1004,6 +1140,10 @@ export class StagingController {
       const change = data.uncommitted.hidden.find((hidden) => hidden.path === intent.change.path)
       return change === undefined ? undefined : stage([wholePick(change)], false)
     }
+    if (intent.kind === "all") {
+      const { staging, files } = headPress(data.uncommitted)
+      return files.length === 0 ? undefined : stage(files.map(wholePick), staging)
+    }
     if (intent.kind === "files") return this.planFiles(intent)
     if (intent.kind === "runs") return this.planRuns(intent)
     if (intent.kind === "lines") return this.planLines(intent)
@@ -1055,10 +1195,20 @@ export class StagingController {
     const staging = intent.anchor.staging
     if (staging === undefined) return { problem: words.rangeWithoutStart, stale: false }
     const byKey = this.data.get()?.byKey
-    const picks = (this.filesBetween(intent.anchor.key, intent.to) ?? [])
+    // A path once: its two records (a deletion staged while the file is still there) would
+    // otherwise ask the core for the same path twice, which it refuses. A file with unresolved
+    // conflicts is left out, as select-all leaves it (it has no box).
+    const seen = new Set<string>()
+    const picks = (this.filesBetween(intent.anchor.key, intent.to, intent.order) ?? [])
       .map((key) => byKey?.get(key))
       .filter((file): file is UncommittedFile => file !== undefined)
+      .filter((file) => file.whole?.reason !== "conflicted")
       .filter((file) => (staging ? file.staged !== "all" : file.staged !== "none"))
+      .filter((file) => {
+        if (seen.has(file.path)) return false
+        seen.add(file.path)
+        return true
+      })
       .map(wholePick)
     return picks.length === 0 ? undefined : stage(picks, staging)
   }

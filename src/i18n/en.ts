@@ -532,6 +532,12 @@ export const en = {
   "diff.list.notLoaded": "not loaded",
   /** Narrow: in that place: the file has merge conflicts. Lower case. */
   "diff.list.conflict": "conflict",
+  /** For screen readers: the switch at the right of the list's heading, between its two ways of showing the files (the two entries below). Also used by the list beside the Uncommitted diff. */
+  "diff.list.view": "Show files as",
+  /** Its first choice: one option of that two-icon segmented control, named for screen readers and in its icon's tooltip. A short noun (the group's name above already says "show files as"): one row per file, its folders faint before its name. */
+  "diff.list.viewList": "List",
+  /** Its second choice, the other option of that segmented control, likewise a short noun: the files under their folders, which fold (a folder tree, not a chart). */
+  "diff.list.viewTree": "Tree",
 
   // @where A diff: what its area says when there is no diff to look at (loading, nothing to show), and the error boxes over it
   "diff.status.loading": "Loading diff…",

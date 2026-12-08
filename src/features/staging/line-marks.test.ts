@@ -1,11 +1,15 @@
 import { DiffHunksRenderer, type HunksRenderResult, type RowSpec } from "@pierre/diffs"
 import { describe, expect, it } from "vitest"
 
-import { parsePatch } from "@/features/diff/patch"
+import { parsePatch, parseSection } from "@/features/diff/patch"
+import { isPlaceholder, withPlaceholderLine } from "@/features/diff/placeholder"
 import {
   FIRST_ATTRIBUTE,
+  MODE_ATTRIBUTE,
+  NOTE_ATTRIBUTE,
   PENDING_ATTRIBUTE,
   RUN_ATTRIBUTE,
+  SAYS_ATTRIBUTE,
   STAGE_ATTRIBUTE,
   addMarksResolver,
   hookAvailable,
@@ -45,6 +49,17 @@ const describeRow = (spec: RowSpec) => [
   spec.gutter.properties[FIRST_ATTRIBUTE] === "" ? "first" : "",
   spec.gutter.properties[PENDING_ATTRIBUTE] === "" ? "pending" : "",
 ]
+
+/** Marks with nothing on the lines and the permission row staged or not. */
+const modeMarks = (staged: boolean) => ({
+  staged: { deletions: new Set<number>(), additions: new Set<number>() },
+  pending: { deletions: new Set<number>(), additions: new Set<number>() },
+  runs: { deletions: new Map(), additions: new Map() },
+  whole: false,
+  note: false,
+  plain: false,
+  above: { kind: "mode" as const, staged, pending: false, text: "Permissions 100644 → 100755" },
+})
 
 describe("the undocumented decoration hook of @pierre/diffs", () => {
   // The library is pinned to the version this hook was measured on; an upgrade that drops or
@@ -122,6 +137,9 @@ describe("the undocumented decoration hook of @pierre/diffs", () => {
               ]),
             },
             whole: false,
+            note: false,
+            plain: false,
+            above: undefined,
           }
         : undefined
     )
@@ -174,6 +192,9 @@ describe("the undocumented decoration hook of @pierre/diffs", () => {
             pending: { deletions: new Set(), additions: new Set() },
             runs,
             whole: true,
+            note: false,
+            plain: false,
+            above: undefined,
           }
         : undefined
     )
@@ -184,6 +205,141 @@ describe("the undocumented decoration hook of @pierre/diffs", () => {
         ["change-addition", 4, "whole", "some", "", ""],
         ["change-addition", 6, "whole", "some", "", ""],
       ])
+    } finally {
+      stop()
+    }
+  })
+
+  it("draws a file with no lines as one stand-in row, its number a switch and its text a note", async () => {
+    expect(installLineMarks()).toBe(true)
+    const binary = parseSection(
+      "diff --git a/logo.png b/logo.png\nindex 1111111..2222222 100644\nBinary files a/logo.png and b/logo.png differ\n"
+    )
+    expect(binary.fileDiff.hunks).toEqual([])
+    const prepared = withPlaceholderLine(binary, "Binary file")
+    const { fileDiff } = prepared
+    expect(isPlaceholder(fileDiff)).toBe(true)
+    // The header stays the file's own: its name, type and object ids.
+    expect([fileDiff.name, fileDiff.type, fileDiff.newObjectId]).toEqual([
+      binary.fileDiff.name,
+      binary.fileDiff.type,
+      binary.fileDiff.newObjectId,
+    ])
+    expect(fileDiff.additionLines).toEqual(["Binary file\n"])
+    // A file that has lines is left as it is.
+    const [withLines] = parsePatch(PATCH)
+    if (withLines === undefined) throw new Error("the sample patch did not parse")
+    expect(withPlaceholderLine(withLines, "Binary file")).toBe(withLines)
+    const renderer = new DiffHunksRenderer({ diffStyle: "unified", theme: "pierre-light" })
+    await renderer.asyncRender(fileDiff)
+    const line = changedLines(fileDiff)[0]
+    const stop = addMarksResolver((asked) =>
+      asked === fileDiff && line !== undefined
+        ? {
+            staged: { deletions: new Set(), additions: new Set() },
+            pending: { deletions: new Set(), additions: new Set() },
+            runs: {
+              deletions: new Map(),
+              additions: new Map([[line.lineIndex, { first: true, run: "none" as const }]]),
+            },
+            whole: true,
+            note: true,
+            plain: false,
+            above: undefined,
+          }
+        : undefined
+    )
+    try {
+      const rows = rowsOf(renderer.renderDiff(fileDiff))
+      // One row and nothing else: no separator, no filler.
+      expect(rows.map((spec) => spec.key)).toHaveLength(1)
+      expect(rows.map(describeRow)).toEqual([["change-addition", 1, "whole", "none", "first", ""]])
+      expect(rows[0]?.gutter.properties[NOTE_ATTRIBUTE]).toBe("")
+      expect(rows[0]?.content.properties[NOTE_ATTRIBUTE]).toBe("")
+    } finally {
+      stop()
+    }
+  })
+
+  // The permission row goes through renderer methods the library asks a host for (optional, not
+  // on the base class): an upgrade that stops asking for them fails here.
+  it("puts the permission row before a file's first row, the same object while it stands", async () => {
+    expect(installLineMarks()).toBe(true)
+    const fileDiff = fileDiffOf(PATCH)
+    let staged = false
+    const stop = addMarksResolver((asked) => (asked === fileDiff ? modeMarks(staged) : undefined))
+    try {
+      for (const diffStyle of ["unified", "split"] as const) {
+        const renderer = new DiffHunksRenderer({ diffStyle, theme: "pierre-light" })
+        await renderer.asyncRender(fileDiff)
+        const columnOf = (result: HunksRenderResult | undefined) =>
+          diffStyle === "unified"
+            ? (result?.columns.unified ?? [])
+            : (result?.columns.additions ?? [])
+        staged = false
+        const first = columnOf(renderer.renderDiff(fileDiff))
+        const row = first.find((spec) => spec.key === "inj:gitool-row")
+        // Right before the file's first line; after the bar of the unchanged lines above the first
+        // hunk when there are any (this sample's hunk starts at line 3): rows cannot go before it.
+        const keys = first.map((spec) => spec.key)
+        expect(keys.indexOf("inj:gitool-row")).toBe(
+          keys.findIndex((key) => key.startsWith("a") || key.startsWith("d")) - 1
+        )
+        expect(keys[0]?.startsWith("sep:")).toBe(true)
+        expect(row?.gutter.properties[MODE_ATTRIBUTE]).toBe("")
+        expect(row?.gutter.properties[RUN_ATTRIBUTE]).toBe("none")
+        expect(
+          row?.gutter.properties["dataColumnNumber"] ?? row?.gutter.properties["data-column-number"]
+        ).toBe("")
+        // Only once, before the first row of the first hunk.
+        expect(first.filter((spec) => spec.key === "inj:gitool-row")).toHaveLength(1)
+        expect(
+          columnOf(renderer.renderDiff(fileDiff)).find((spec) => spec.key === "inj:gitool-row")
+            ?.gutter
+        ).toBe(row?.gutter)
+        staged = true
+        const again = columnOf(renderer.renderDiff(fileDiff)).find(
+          (spec) => spec.key === "inj:gitool-row"
+        )
+        expect(again?.gutter.properties[RUN_ATTRIBUTE]).toBe("all")
+      }
+    } finally {
+      stop()
+    }
+    // Without marks for the file, no row.
+    const renderer = new DiffHunksRenderer({ diffStyle: "unified", theme: "pierre-light" })
+    await renderer.asyncRender(fileDiff)
+    expect(rowsOf(renderer.renderDiff(fileDiff)).some((spec) => spec.key.startsWith("inj:"))).toBe(
+      false
+    )
+  })
+
+  it("draws no switch while nothing can be ticked, and a row of words with no switch", async () => {
+    expect(installLineMarks()).toBe(true)
+    const fileDiff = fileDiffOf(PATCH)
+    const renderer = new DiffHunksRenderer({ diffStyle: "unified", theme: "pierre-light" })
+    await renderer.asyncRender(fileDiff)
+    const stop = addMarksResolver((asked) =>
+      asked === fileDiff
+        ? {
+            staged: { deletions: new Set<number>(), additions: new Set<number>() },
+            pending: { deletions: new Set<number>(), additions: new Set<number>() },
+            runs: { deletions: new Map(), additions: new Map() },
+            whole: false,
+            note: false,
+            plain: true,
+            above: { kind: "says" as const, text: "Permissions 100644 → 100755" },
+          }
+        : undefined
+    )
+    try {
+      const rows = rowsOf(renderer.renderDiff(fileDiff))
+      // No line has a mark: a plain diff.
+      expect(rows.some((spec) => spec.gutter.properties[STAGE_ATTRIBUTE] !== undefined)).toBe(false)
+      const says = rows.find((spec) => spec.key === "inj:gitool-row")
+      expect(says?.gutter.properties[SAYS_ATTRIBUTE]).toBe("")
+      expect(says?.gutter.properties[MODE_ATTRIBUTE]).toBeUndefined()
+      expect(says?.gutter.properties[STAGE_ATTRIBUTE]).toBeUndefined()
     } finally {
       stop()
     }
