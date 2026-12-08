@@ -36,16 +36,31 @@ export function leave(element: HTMLElement) {
   element.dispatchEvent(new MouseEvent("mouseleave", { ...options, bubbles: false }))
 }
 
-/** Presses `element` with the main mouse button: the events a real click sends, in order. */
-export function press(element: HTMLElement) {
+const mainButton = (element: HTMLElement) => {
   const at = { bubbles: true, cancelable: true, composed: true, button: 0, ...middleOf(element) }
-  const pointer = { ...at, pointerId: 1, pointerType: "mouse", isPrimary: true }
+  return { at, pointer: { ...at, pointerId: 1, pointerType: "mouse", isPrimary: true } }
+}
+
+/** The main mouse button goes down on `element` and stays down: the first half of `press`. */
+export function pressDown(element: HTMLElement) {
+  const { at, pointer } = mainButton(element)
   element.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, buttons: 1 }))
   element.dispatchEvent(new MouseEvent("mousedown", { ...at, buttons: 1 }))
-  element.focus()
+}
+
+/** The main mouse button comes up over `element`, which makes a click: the second half. */
+export function release(element: HTMLElement) {
+  const { at, pointer } = mainButton(element)
   element.dispatchEvent(new PointerEvent("pointerup", pointer))
   element.dispatchEvent(new MouseEvent("mouseup", at))
   element.dispatchEvent(new MouseEvent("click", { ...at, detail: 1 }))
+}
+
+/** Presses `element` with the main mouse button: the events a real click sends, in order. */
+export function press(element: HTMLElement) {
+  pressDown(element)
+  element.focus()
+  release(element)
 }
 
 /** A right-click on `element` (what opens a context menu). */

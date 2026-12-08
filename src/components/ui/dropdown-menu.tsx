@@ -3,6 +3,7 @@ import { cn } from "cn"
 import type * as React from "react"
 
 import { CheckIcon, ChevronRightIcon } from "@/components/icons"
+import { OPEN_ON_RELEASE } from "@/components/ui/press"
 
 /**
  * Magpie's row menu: a translucent, blurred popover with 11px corners, 28px items at
@@ -19,8 +20,41 @@ function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
   return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />
 }
 
-function DropdownMenuTrigger({ ...props }: MenuPrimitive.Trigger.Props) {
-  return <MenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
+/**
+ * The button that opens a menu: on the click, not the press (`OPEN_ON_RELEASE`), and placed
+ * against a box that holds still while pressed (`data-press-anchor`): its content is wrapped in
+ * a face that gives instead (index.css). `faceClassName` styles that face, for a button whose
+ * background should give with it (row-menu.tsx).
+ */
+function DropdownMenuTrigger({
+  children,
+  faceClassName,
+  onPointerDown,
+  onMouseDown,
+  ...props
+}: MenuPrimitive.Trigger.Props & { faceClassName?: string }) {
+  return (
+    <MenuPrimitive.Trigger
+      data-slot="dropdown-menu-trigger"
+      data-press-anchor=""
+      onPointerDown={(event) => {
+        onPointerDown?.(event)
+        OPEN_ON_RELEASE.onPointerDown(event)
+      }}
+      onMouseDown={(event) => {
+        onMouseDown?.(event)
+        OPEN_ON_RELEASE.onMouseDown(event)
+      }}
+      {...props}
+    >
+      <span
+        data-press-face
+        className={cn("inline-flex items-center justify-center gap-[inherit]", faceClassName)}
+      >
+        {children}
+      </span>
+    </MenuPrimitive.Trigger>
+  )
 }
 
 function DropdownMenuContent({

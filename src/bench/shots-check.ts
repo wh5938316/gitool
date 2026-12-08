@@ -4,6 +4,7 @@ import type { AnyRouter } from "@tanstack/react-router"
 import { judgeRun, trackedChecks } from "@/bench/frames"
 import { holdPreviews } from "@/bench/hold-still"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
+import { playPress, pressRules } from "@/bench/press-check"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
 import { replaceClipboard } from "@/features/paths/clipboard"
@@ -429,9 +430,34 @@ async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) 
   await waitFor("the drawer to close", () => one("[data-drawer]") === null, 5000)
 
   log(`${scheme}: the page's menu`)
-  press(await element("the page's menu button", "[data-top-bar] [data-row-menu]"))
+  const pageMenuButton = await element("the page's menu button", "[data-top-bar] [data-row-menu]")
+  press(pageMenuButton)
   await element("the page's menu", "[role=menu]")
   await snap("detail", "menu")
+  // A press drawn from the stylesheets' `:active` rules (press-check.tsx): the pill and dots
+  // give, the menu stays where it was placed.
+  log(`${scheme}: the page's menu with its button drawn pressed`)
+  await animationsEnded()
+  const unpressMenu = playPress(pageMenuButton, pressRules())
+  window.dispatchEvent(new Event("resize"))
+  try {
+    await snap("detail", "menu-pressed")
+  } finally {
+    unpressMenu()
+  }
+  await closePopups()
+
+  log(`${scheme}: the status select drawn pressed, then open`)
+  const statusSelect = await element("the task's status", '[data-note-status="feat/login"]')
+  const unpressStatus = playPress(statusSelect, pressRules())
+  try {
+    await snap("detail", "status-pressed")
+  } finally {
+    unpressStatus()
+  }
+  press(statusSelect)
+  await element("the status options", '[data-slot="select-content"] [role=option]')
+  await snap("detail", "status-open")
   await closePopups()
 
   log(`${scheme}: a task with conflicts`)

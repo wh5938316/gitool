@@ -35,6 +35,17 @@ function focusAfterClose(button: HTMLElement | null, closeType: string): boolean
   return link ?? true
 }
 
+/**
+ * The button's pill (on hover and while open) is painted on its face, not on the button: the
+ * menu is placed against the button, which holds still when pressed (index.css,
+ * `data-press-anchor`), and the face, pill and dots together, gives as a pressed icon button
+ * always has.
+ */
+const PILL_OFF_THE_BUTTON =
+  "hover:bg-transparent aria-expanded:bg-transparent data-popup-open:bg-transparent"
+const PILL_ON_THE_FACE =
+  "size-full rounded-[inherit] group-hover/button:bg-pill group-aria-expanded/button:bg-pill group-data-popup-open/button:bg-pill"
+
 /** The "…" button at the end of a row, opening the row's actions. */
 export function RowMenuButton({
   label,
@@ -53,6 +64,7 @@ export function RowMenuButton({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
+        faceClassName={PILL_ON_THE_FACE}
         render={
           <Button
             ref={button}
@@ -60,7 +72,7 @@ export function RowMenuButton({
             size="icon"
             aria-label={label}
             data-row-menu
-            className={cn(!alwaysShown && REVEAL, className)}
+            className={cn(PILL_OFF_THE_BUTTON, !alwaysShown && REVEAL, className)}
           />
         }
       >

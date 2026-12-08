@@ -62,7 +62,9 @@ The look and the rules follow Magpie (see `docs/ui-magpie-reference.md`): light 
 the system is, 13px system font, neutral selection with the accent kept for the main button,
 focus and marks. Each page shows the little that is enough, the rest on demand: a row's
 actions are in the "…" menu at its end (shown on hover, on keyboard focus and while open;
-a right-click on the row opens the same menu), a task's details in a card on hovering its
+a right-click on the row opens the same menu; a menu or a select opens and closes when the
+mouse button comes up, as Magpie's do, and pressing one shrinks what is inside it, never the
+box its popup is placed against), a task's details in a card on hovering its
 name and in its drawer, an error as one line with git's own words under "Details". What a
 menu item did (a copy, say) is said in a pill at the foot of the window. Motion is short
 and eased, and off when macOS asks for reduced motion.
@@ -431,7 +433,12 @@ node bench/watch-selftest.mjs /tmp/gitool-watch
 # away while the list is scrolled (the same row under the same point), a click on a row and
 # a pick from its menu (nothing scrolls; where the focus goes after a mouse close and after
 # Escape), to a task and back with the list cached and evicted, ⌘[ / ⌘] / Escape and the
-# mouse's side buttons, the shell inert under the drawer, Escape in a menu, the tabs' thumb
+# mouse's side buttons, the shell inert under the drawer, Escape in a menu, pressing the task
+# page's "…" and its status select (each opens and closes on the release, not the press; a
+# right-click first, an arrow key and a keyboard click still open it; the box its popup is
+# placed against does not scale while pressed and the popup holds still, the press played from
+# the stylesheets' :active rules, while a raw Base UI menu does open on a press alone and a
+# scaled box does move the popup; a plain button still gives as a whole), the tabs' thumb
 # gliding and standing still with less motion, the sidebar's spring, an inner box holding
 # the wheel only while it overflows, a row of Settings opening on a click, typing that moves
 # nothing. The runner adds and deletes a branch when the page asks (`ui-cue`).
@@ -500,7 +507,8 @@ To look at a diff by hand, run the app and open the route `/diff?repo=/absolute/
 The pages can be looked at without anyone at the window: `shots` walks every page on a
 synthetic sample (built in the system temp folder, with a fake login shell, so no real
 path shows), in both colour schemes, with the states shown on demand (row menus, a right-
-click menu, tooltips, the hover card, drawers, dialogs, empty and error states, long names,
+click menu, the task page's menu button and status select drawn pressed (from the
+stylesheets' :active rules), tooltips, the hover card, drawers, dialogs, empty and error states, long names,
 the scroll capsule, the segmented control on another tab, the Appearance settings, and the
 session pages: counts, their tooltip, the drawer, a row's menus, the move dialog, a moved
 session, a folder that is gone, the sessions page's four views, Settings' session folders,

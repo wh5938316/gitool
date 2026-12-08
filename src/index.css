@@ -456,10 +456,26 @@
   transition-duration: 0.16s;
   transition-timing-function: var(--mp-ease);
 }
-.mp-press:active:not(:disabled) {
+.mp-press:active:not(:disabled, [data-press-anchor]) {
   transform: scale(0.96);
 }
-.mp-press-icon:active:not(:disabled) {
+.mp-press-icon:active:not(:disabled, [data-press-anchor]) {
+  transform: scale(0.9);
+}
+/* A control a popup is placed against (a menu's button, a select) keeps its box when pressed:
+   the popup is placed by that box, and one measured mid-press is placed off and then moves as
+   the press springs back. Its face (what is inside, and for the row menu's button its pill)
+   gives instead, as a tab's label does over its thumb. The bench's press check reads these
+   rules: the anchor must match none that scales, its face one. */
+[data-press-face] {
+  transition-property: background-color, color, transform;
+  transition-duration: 0.16s;
+  transition-timing-function: var(--mp-ease);
+}
+[data-press-anchor]:active:not(:disabled) > [data-press-face] {
+  transform: scale(0.96);
+}
+.mp-press-icon[data-press-anchor]:active:not(:disabled) > [data-press-face] {
   transform: scale(0.9);
 }
 

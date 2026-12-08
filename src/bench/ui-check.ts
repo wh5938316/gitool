@@ -4,6 +4,7 @@ import type { AnyRouter } from "@tanstack/react-router"
 import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
 import { nextFrame, recordFrames } from "@/bench/measure"
 import { hover, key, leave, press } from "@/bench/pointer"
+import { checkPress } from "@/bench/press-check"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
 import { replaceClipboard } from "@/features/paths/clipboard"
@@ -16,7 +17,8 @@ import { backend } from "@/lib/backend"
 /**
  * The `ui` self-test: does the interface hold still, and do its motion and keys do what
  * docs/ui-magpie-reference.md says (rules 1 to 5, 11, 13, 14; the segmented control's thumb,
- * the sidebar's spring, reduced motion; where the focus goes when a row's menu closes)?
+ * the sidebar's spring, reduced motion; where the focus goes when a row's menu closes; menus
+ * and selects opening on the release, their boxes holding still when pressed)?
  * Places are measured where they are on screen. Run by bench/ui-selftest.mjs on a sample with
  * 400 more branches, which adds and deletes a branch from outside when asked (`ui-cue`).
  */
@@ -466,6 +468,19 @@ async function run(
   }
   checks["escapeInAMenuStaysOnThePage"] =
     router.state.location.href === hrefBefore && one("[data-back]") !== null
+
+  // Pressing the page's "…" and its status select: they open and close on the release, and
+  // the box each popup is placed against holds still while pressed (press-check.tsx).
+  await checkPress(
+    {
+      menu: await element("the task's menu", "[data-top-bar] [data-row-menu]"),
+      select: await element("the task's status", '[data-note-status="main"]'),
+      plain: await element("the Reload button", '[data-top-bar] [data-action="reload"]'),
+    },
+    checks,
+    report,
+    { frames, log }
+  )
 
   // Rule 11: the drawer open, the top bar and the sidebar are inert; Escape closes the drawer
   // alone and leaves the page where it is.
