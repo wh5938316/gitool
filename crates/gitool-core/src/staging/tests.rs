@@ -1640,6 +1640,7 @@ fn outside_the_temporary_folder_nothing_is_staged_or_committed_in_tests() {
             checkout: None,
             index_changes: Vec::new(),
             commit: None,
+            fast_forward: None,
         };
         let result = operations::run(
             &context(),
@@ -2376,4 +2377,49 @@ fn files_staged_only_whole_say_how_many_lines_they_have_as_the_diff_does() {
         })
         .collect();
     assert_eq!(listed, counts_in_diff(&repo));
+}
+
+/// The list carries the stamp of the index it was read from: the stamp the watcher takes of
+/// that index (`watch::IndexOnly`), right after a tick as later; and another once someone
+/// else stages something.
+#[test]
+fn the_list_carries_the_stamp_of_the_index_it_read() {
+    let scratch = scratch();
+    let repo = new_repo(&scratch, "stamped");
+    write(&repo, "a.txt", "one\ntwo\n");
+    git(&repo, &["add", "a.txt"]);
+    git(&repo, &["commit", "--quiet", "-m", "first"]);
+    write(&repo, "a.txt", "one\nTWO\n");
+    write(&repo, "new.txt", "new\n");
+    let index = repo.join(".git/index");
+    let own = || crate::index_stamp::of(&index, "sha1");
+
+    let state = read(&repo);
+    assert_eq!(state.index_stamp, own());
+    assert_done(&stage(
+        &repo,
+        vec![
+            pick(&state, "a.txt", Pick::File),
+            pick(&state, "new.txt", Pick::File),
+        ],
+    ));
+    let after = read(&repo);
+    assert!(after.index_stamp.is_some());
+    assert_ne!(after.index_stamp, state.index_stamp);
+    assert_eq!(
+        after.index_stamp,
+        own(),
+        "as the index is once the read is over"
+    );
+    assert_eq!(
+        read(&repo).index_stamp,
+        after.index_stamp,
+        "read again: the same"
+    );
+
+    write(&repo, "a.txt", "three\n");
+    git(&repo, &["add", "a.txt"]);
+    let theirs = read(&repo).index_stamp;
+    assert!(theirs.is_some());
+    assert_ne!(theirs, after.index_stamp);
 }

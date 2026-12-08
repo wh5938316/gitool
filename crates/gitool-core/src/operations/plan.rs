@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::keep;
 use super::{
     BranchState, CheckoutState, FolderState, IndexAction, MergePrediction, Operation, Preview,
     Program, PullRequestForm, PushState, Snapshot, Step, UpstreamState,
@@ -23,11 +24,12 @@ pub fn plan(operation: &Operation, snapshot: Snapshot) -> Preview {
         conflicts: Vec::new(),
         cancellable: false,
         form: None,
+        keep_changes: None,
         expected: Snapshot::empty(String::new()),
     };
     match operation {
         Operation::Fetch => fetch(&snapshot, &mut preview),
-        Operation::Pull { .. } => pull(&snapshot, &mut preview),
+        Operation::Pull { keep_changes, .. } => pull(&snapshot, *keep_changes, &mut preview),
         Operation::Push { .. } => push(&snapshot, &mut preview),
         Operation::Merge { .. } => merge(&snapshot, &mut preview),
         Operation::OpenPullRequest { form, .. } => {
@@ -38,6 +40,22 @@ pub fn plan(operation: &Operation, snapshot: Snapshot) -> Preview {
         Operation::Commit { message } => commit(&snapshot, message.as_deref(), &mut preview),
     }
     preview.cancellable = preview.steps.iter().any(|step| step.network);
+    // Uncommitted changes that stop the pull: the pull that keeps them, on the same snapshot.
+    if let Operation::Pull {
+        branch,
+        keep_changes: false,
+    } = operation
+        && snapshot
+            .fast_forward
+            .as_ref()
+            .is_some_and(super::FastForwardState::stops_pull)
+    {
+        let keeping = Operation::Pull {
+            branch: branch.clone(),
+            keep_changes: true,
+        };
+        preview.keep_changes = Some(Box::new(plan(&keeping, snapshot.clone())));
+    }
     preview.expected = snapshot;
     preview
 }
@@ -50,7 +68,7 @@ pub(super) fn folder_name(path: &str) -> String {
     )
 }
 
-fn plural(count: u32, one: &str) -> String {
+pub(super) fn plural(count: u32, one: &str) -> String {
     if count == 1 {
         format!("1 {one}")
     } else {
@@ -164,7 +182,9 @@ pub(super) fn fast_forward_step(snapshot: &Snapshot, branch: &BranchState, targe
     }
 }
 
-fn pull(snapshot: &Snapshot, preview: &mut Preview) {
+/// A pull; `keep` for the one that keeps the uncommitted changes a fast-forward would
+/// overwrite (see `keep`).
+fn pull(snapshot: &Snapshot, keep: bool, preview: &mut Preview) {
     let Some(branch) = &snapshot.branch else {
         return;
     };
@@ -173,7 +193,11 @@ fn pull(snapshot: &Snapshot, preview: &mut Preview) {
         || "not checked out".to_owned(),
         |folder| format!("in {}", folder_name(&folder.path)),
     );
-    preview.title = format!("Pull {name}, {place}");
+    preview.title = if keep {
+        format!("Pull {name} keeping uncommitted changes, {place}")
+    } else {
+        format!("Pull {name}, {place}")
+    };
     let Some(upstream) = &branch.upstream else {
         preview.blockers.push(format!(
             "{name} has no upstream, so there is nothing to pull from; push it first to give it one"
@@ -187,15 +211,25 @@ fn pull(snapshot: &Snapshot, preview: &mut Preview) {
         ));
         return;
     }
+    // Uncommitted changes git certainly refuses to fast-forward over, as last fetched; when it
+    // is not certain, git decides, as it always did.
+    let in_the_way = snapshot
+        .fast_forward
+        .as_ref()
+        .filter(|state| state.stops_pull());
     if let Some(folder) = &branch.folder {
         if let Some(blocker) = folder_blocker(name, folder) {
             preview.blockers.push(blocker);
         }
-        if folder.tracked_changes {
-            preview.warnings.push(format!(
+        match in_the_way {
+            Some(state) if !keep => preview
+                .blockers
+                .push(keep::overwrite_blocker(state, &folder_name(&folder.path))),
+            None if folder.tracked_changes && !keep => preview.warnings.push(format!(
                 "{} has uncommitted changes; git stops without changing anything if the pull would overwrite them",
                 folder_name(&folder.path)
-            ));
+            )),
+            _ => {}
         }
     }
     if upstream.ahead > 0 && upstream.behind > 0 {
@@ -227,14 +261,37 @@ fn pull(snapshot: &Snapshot, preview: &mut Preview) {
             true,
         ));
     }
-    preview
-        .steps
-        .push(fast_forward_step(snapshot, branch, &upstream.tracking_ref));
     let source = if local {
         format!("the local branch {}", upstream.name)
     } else {
         format!("{} (fetched first)", upstream.name)
     };
+    if keep {
+        match (&branch.folder, &snapshot.fast_forward) {
+            (Some(folder), Some(state)) => {
+                preview
+                    .steps
+                    .push(keep::step(name, &folder.path, &state.target));
+            }
+            (Some(folder), None) => {
+                preview
+                    .steps
+                    .push(keep::step(name, &folder.path, &upstream.tracking_ref))
+            }
+            (None, _) => {}
+        }
+        keep::plan_keeping(snapshot, branch, &source, preview);
+        if !local && preview.blockers.is_empty() {
+            preview.summary.push(format!(
+                "If {} has moved on since the last fetch, the run stops after fetching and changes nothing {place}.",
+                upstream.name
+            ));
+        }
+        return;
+    }
+    preview
+        .steps
+        .push(fast_forward_step(snapshot, branch, &upstream.tracking_ref));
     preview.summary.push(format!(
         "Move {name} forward to {source}, {place}, only if that is a fast-forward."
     ));
@@ -519,7 +576,7 @@ fn merge(snapshot: &Snapshot, preview: &mut Preview) {
 /// merge into `name`. Most can be overridden on the command line, but not `-s`: a configured
 /// `-s ours` would be tried before any strategy given there, and a merge would keep none of
 /// the task's changes.
-fn no_merge_options(name: &str) -> String {
+pub(super) fn no_merge_options(name: &str) -> String {
     format!("branch.{name}.mergeOptions=")
 }
 

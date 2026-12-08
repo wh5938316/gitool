@@ -175,7 +175,10 @@ export function highlightKey(file: PatchFile): string | undefined {
     fileDiff.splitLineCount,
     fileDiff.additionLines.length,
     fileDiff.deletionLines.length,
-    fileDiff.hunks.length > 0 && file.kind !== "text" ? (fileDiff.additionLines[0] ?? "") : "",
+    // A deleted file's stand-in is a removed line.
+    fileDiff.hunks.length > 0 && file.kind !== "text"
+      ? (fileDiff.additionLines[0] ?? fileDiff.deletionLines[0] ?? "")
+      : "",
   ].join("\u0000")
 }
 

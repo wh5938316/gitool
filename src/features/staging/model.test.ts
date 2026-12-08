@@ -5,6 +5,8 @@ import {
   byLines,
   decodeFileLines,
   diffMatches,
+  folderBoxes,
+  folderPress,
   headBox,
   headPress,
   headerBlobs,
@@ -282,5 +284,153 @@ describe("the box at the head of the list", () => {
     expect(
       headPress(list([deletion, file({ path: "twin.txt", staged: "all", fingerprint: "t" })]))
     ).toEqual({ staging: false, files: [{ path: "twin.txt", fingerprint: "t" }] })
+  })
+})
+
+/** A file with unresolved conflicts (git lists it staged, as the index has its stages). */
+const conflicted = (path: string) =>
+  file({
+    path,
+    status: "unmerged",
+    staged: "all",
+    whole: { reason: "conflicted", words: "unresolved conflicts" },
+    lines: null,
+  })
+
+describe("a folder's box in the tree", () => {
+  it("is the head box over the files in the folder, at any depth", () => {
+    const boxes = folderBoxes([
+      file({ path: "src/app.ts", staged: "all" }),
+      file({ path: "src/login/form.tsx", staged: "all" }),
+      file({ path: "src/login/style.css" }),
+      file({ path: "src/login/deep/er/x.ts", staged: "all" }),
+      file({ path: "assets/logo.png" }),
+      file({ path: "top.ts", staged: "all" }),
+    ])
+    expect(Object.fromEntries(boxes)).toEqual({
+      src: "mixed",
+      "src/login": "mixed",
+      "src/login/deep": "checked",
+      "src/login/deep/er": "checked",
+      assets: "unchecked",
+    })
+  })
+
+  it("covers everything under the deepest folder of a row that stands for several", () => {
+    // `crates/doc-extract` is one row (crates holds nothing else), by its deepest path.
+    const files = [
+      file({ path: "crates/doc-extract/src/lib.rs", staged: "all" }),
+      file({ path: "crates/doc-extract/Cargo.toml", staged: "all" }),
+    ]
+    expect(folderBoxes(files).get("crates/doc-extract")).toBe("checked")
+    expect(
+      folderBoxes([...files, file({ path: "crates/doc-extract/README.md" })]).get(
+        "crates/doc-extract"
+      )
+    ).toBe("mixed")
+  })
+
+  it("does not take a file whose name starts with the folder's", () => {
+    const files = [file({ path: "src/login.ts", staged: "all" }), file({ path: "src/login/a.ts" })]
+    expect(folderBoxes(files).get("src/login")).toBe("unchecked")
+    expect(folderPress(list(files), "src/login").files.map((picked) => picked.path)).toEqual([
+      "src/login/a.ts",
+    ])
+  })
+
+  it("counts a partly staged file, or a file only ticked whole, by what is staged of it", () => {
+    expect(folderBoxes([file({ path: "d/a.ts", staged: "partly" })]).get("d")).toBe("mixed")
+    const binary = (staged: UncommittedFile["staged"]) =>
+      file({
+        path: "d/logo.png",
+        staged,
+        whole: { reason: "binary", words: "binary" },
+        lines: null,
+      })
+    expect(folderBoxes([binary("all")]).get("d")).toBe("checked")
+    expect(folderBoxes([binary("none")]).get("d")).toBe("unchecked")
+  })
+
+  it("counts a file with unresolved conflicts as not staged, and leaves it out", () => {
+    expect(folderBoxes([conflicted("d/both.txt")]).get("d")).toBe("unchecked")
+    const files = [conflicted("d/both.txt"), file({ path: "d/a.ts", staged: "all" })]
+    expect(folderBoxes(files).get("d")).toBe("mixed")
+    expect(folderPress(list(files), "d")).toEqual({ staging: true, files: [] })
+    expect(folderPress(list([...files, file({ path: "d/b.ts", fingerprint: "fb" })]), "d")).toEqual(
+      { staging: true, files: [{ path: "d/b.ts", fingerprint: "fb" }] }
+    )
+  })
+
+  it("agrees with the head box over the same files", () => {
+    const files = [
+      file({ path: "a/x.ts", staged: "all" }),
+      file({ path: "a/b/y.ts", staged: "partly" }),
+      file({ path: "a/b/z.ts", staged: "all" }),
+      file({ path: "c/w.ts" }),
+    ]
+    for (const [folder, box] of folderBoxes(files))
+      expect(box).toBe(headBox(list(files.filter((shown) => shown.path.startsWith(`${folder}/`)))))
+  })
+
+  it("stages every file in it not staged whole, and only those", () => {
+    const press = folderPress(
+      list([
+        file({ path: "src/a.ts", staged: "all", fingerprint: "fa" }),
+        file({ path: "src/deep/b.ts", staged: "partly", fingerprint: "fb" }),
+        file({ path: "src/c.ts", fingerprint: "fc" }),
+        file({ path: "other/d.ts", fingerprint: "fd" }),
+      ]),
+      "src"
+    )
+    expect(press).toEqual({
+      staging: true,
+      files: [
+        { path: "src/deep/b.ts", fingerprint: "fb" },
+        { path: "src/c.ts", fingerprint: "fc" },
+      ],
+    })
+  })
+
+  it("unstages every file in it when every one is staged whole, and nothing outside it", () => {
+    const gone = { path: "src/gone.ts", status: "modified" as const, words: "…", fingerprint: "h" }
+    const press = folderPress(
+      list(
+        [
+          file({ path: "src/a.ts", staged: "all", fingerprint: "fa" }),
+          file({ path: "src/deep/b.ts", staged: "all", fingerprint: "fb" }),
+          file({ path: "other/d.ts", staged: "all", fingerprint: "fd" }),
+        ],
+        [gone]
+      ),
+      "src"
+    )
+    // The staged change the files no longer show is not in the tree: it stays as it is.
+    expect(press).toEqual({
+      staging: false,
+      files: [
+        { path: "src/a.ts", fingerprint: "fa" },
+        { path: "src/deep/b.ts", fingerprint: "fb" },
+      ],
+    })
+  })
+
+  it("names each path once: two records of one path are one file", () => {
+    const deletion = file({
+      path: "d/twin.txt",
+      status: "deleted",
+      staged: "all",
+      fingerprint: "t",
+    })
+    const untracked = file({
+      path: "d/twin.txt",
+      status: "added",
+      untracked: true,
+      fingerprint: "t",
+    })
+    expect(folderBoxes([deletion, untracked]).get("d")).toBe("mixed")
+    expect(folderPress(list([deletion, untracked]), "d")).toEqual({
+      staging: true,
+      files: [{ path: "d/twin.txt", fingerprint: "t" }],
+    })
   })
 })

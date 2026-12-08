@@ -110,6 +110,7 @@ fn main() {
         for operation in [
             Operation::Pull {
                 branch: branch(name),
+                keep_changes: false,
             },
             Operation::Push {
                 branch: branch(name),
@@ -126,9 +127,11 @@ fn main() {
         Operation::Fetch,
         Operation::Pull {
             branch: branch("main"),
+            keep_changes: false,
         },
         Operation::Pull {
             branch: branch("feat/behind"),
+            keep_changes: false,
         },
         Operation::Push {
             branch: branch("feat/clean"),

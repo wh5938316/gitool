@@ -5,6 +5,7 @@ import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
 import { looksBlank, nextFrame } from "@/bench/measure"
 import { press } from "@/bench/pointer"
 import { pollUntil, seconds, within } from "@/bench/wait"
+import { preferences, setPreference } from "@/features/appearance/preferences"
 import type { DiffViewHandle } from "@/features/diff/session"
 import {
   DRAG_ATTRIBUTE,
@@ -274,7 +275,7 @@ function listRows(checks: Checks, report: Report) {
   checks["theHeadBoxSaysPartly"] =
     one("[data-stage-all]")?.dataset["stageAll"] === "mixed" &&
     headBox?.getAttribute("aria-label") === "Stage all changes"
-  checks["theListStartsFlat"] = list?.dataset["stagingList"] === "list"
+  checks["theListIsFlatAsSet"] = list?.dataset["stagingList"] === "list"
 }
 
 /**
@@ -316,8 +317,77 @@ async function treeView(checks: Checks, report: Report) {
   checks["theSwitchShowsATreeAndBack"] = tree && flat
   checks["aTreeOfTopFilesHasTheSameFilesInOrder"] =
     folders === 0 && JSON.stringify(inTree) === JSON.stringify(before)
-  checks["treeFilesKeepRoomForAnArrow"] = treeIconLeft - listIconLeft >= 12
+  // The room of a folder's arrow (14px) and the step from it to the icon (4px).
+  checks["treeFilesKeepRoomForAnArrow"] = Math.abs(treeIconLeft - listIconLeft - 18) < 0.5
   checks["switchingTheViewTicksNothing"] = ticks() === ticksBefore
+}
+
+/**
+ * The tree (the default view) does what the flat list does: a file's box ticks the file and
+ * unticks it again (put back as it was before the runner's next look at the index), and a press
+ * on a file's name brings its diff to the top and marks its row. The sample's files are all at
+ * its top, so its tree has no folders: folding and a folder's box are pictured on the tasks
+ * sample's (shots-check.ts) and tested in the controller's tests.
+ */
+async function inTheTree(checks: Checks, report: Report) {
+  log("a file ticked, unticked and shown from the tree")
+  press(await element("the tree's switch", '[data-file-list-view] [data-value="tree"]'))
+  const tree = await eventually(
+    "the list to show a tree",
+    () => one("[data-staging-list]")?.dataset["stagingList"] === "tree"
+  )
+  await frames()
+  const ticks0 = ticks()
+  const loadsBefore = loads()
+  const newRow = '[data-stage-row="new.txt"]'
+  const before = stagedOf(newRow)
+  await tick("new.txt in the tree", newRow)
+  const ticked = await eventually(
+    "new.txt to be staged from the tree",
+    () => stagedOf(newRow) === "all" && staging().pending.get().size === 0
+  )
+  await tick("new.txt in the tree, again", newRow)
+  const unticked = await eventually(
+    "new.txt to be unstaged from the tree",
+    () => stagedOf(newRow) === "none" && staging().pending.get().size === 0
+  )
+  // The watcher's report of the index written here is waited for, so that it is not taken for
+  // the report of the next section's tick.
+  const reload = await notReloadedSince(loadsBefore)
+  // big-run.txt: neither the file at the top now (the bar's check left the view at lines.txt's
+  // end) nor one too near the end of the diff to be scrolled to the top.
+  const target = "big-run.txt"
+  const name = row(target)?.querySelector<HTMLElement>("button")
+  if (name === null || name === undefined) throw new Error(`${target}'s row has no name to press`)
+  const currentBefore = one("[data-stage-row][aria-current]")?.dataset["stageRow"]
+  name.click()
+  const shown = await eventually(
+    `${target}'s diff to come to the top`,
+    () =>
+      row(target)?.getAttribute("aria-current") === "true" &&
+      view()
+        .probe.renderedItems()
+        .some((item) => item.id === `diff:${target}`)
+  )
+  report["inTheTree"] = {
+    tree,
+    before,
+    ticked,
+    unticked,
+    ticks: ticks() - ticks0,
+    reload,
+    current: [currentBefore, one("[data-stage-row][aria-current]")?.dataset["stageRow"]],
+    shown,
+  }
+  checks["aFileIsTickedAndUntickedInTheTree"] =
+    tree && before === "none" && ticked && unticked && ticks() - ticks0 === 2
+  checks["aFileNameInTheTreeBringsItsDiffToTheTop"] = currentBefore !== target && shown
+  press(await element("the list's switch", '[data-file-list-view] [data-value="list"]'))
+  await required(
+    "the list to be flat again",
+    () => one("[data-staging-list]")?.dataset["stagingList"] === "list"
+  )
+  await frames()
 }
 
 /** A record's entries in key order, as text: two records compare equal whatever their order. */
@@ -1498,6 +1568,11 @@ export async function runStagingCheck(
   step = "starting"
   timeouts = []
   const run = async () => {
+    // The lists' view the self-test starts with (the default, kept in memory): reported, not
+    // judged. The checks read the rows in the flat list's order, so it is set first; the tree
+    // is set where it is looked at (`treeView`, `inTheTree`).
+    report["startedAs"] = preferences().fileList
+    setPreference("fileList", "list")
     const id = (await within("adding the sample", backend.repoAdd(args.app), WAIT_MS)).repository.id
     await openTask(router, id, { branch: "main" })
     checks["opensOnUncommitted"] =
@@ -1507,6 +1582,7 @@ export async function runStagingCheck(
     await topBarFollowsTheTop(checks, report)
     // Everything so far only read: the runner checks that the index was not written.
     await cue("read-only")
+    await inTheTree(checks, report)
     await aRun(args, checks, report)
     await aLineAndARange(args, checks, report)
     await dragsDropped(checks, report)

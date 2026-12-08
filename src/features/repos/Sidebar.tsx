@@ -22,7 +22,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { messageOf } from "@/features/diff/load"
-import { PathTooltip, TextWithPaths } from "@/features/paths/PathLabel"
+import { TextWithPaths } from "@/features/paths/PathLabel"
 import { pickRepositoryFolder } from "@/features/repos/folder-picker"
 import { NAV_HIGHLIGHT, useNavHighlight } from "@/features/repos/nav-highlight"
 import {
@@ -322,18 +322,13 @@ function RepositoryItem({
         />
       }
     >
-      {/* The link opens the repository, so its path is shown on hover but not copied:
-          "Copy path" is in the row's menu. */}
-      <PathTooltip
-        path={repository.path}
-        render={
-          <Link
-            to="/repos/$repoId"
-            params={{ repoId: String(repository.id) }}
-            className={SIDE_LINK}
-            activeOptions={{ includeSearch: false }}
-          />
-        }
+      {/* No tooltip with the path (the owner, 2026-12-08: "左侧仓库列表不需要tooltip"): the
+          row's menu has "Copy path". */}
+      <Link
+        to="/repos/$repoId"
+        params={{ repoId: String(repository.id) }}
+        className={SIDE_LINK}
+        activeOptions={{ includeSearch: false }}
       >
         <BookBookmarkIcon />
         <span className={cn("min-w-0 truncate", repository.missing && "text-muted-foreground")}>
@@ -344,7 +339,7 @@ function RepositoryItem({
             {t("repos.row.missing")}
           </Badge>
         )}
-      </PathTooltip>
+      </Link>
     </MenuRow>
   )
 }

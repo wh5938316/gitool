@@ -4,7 +4,10 @@ import {
   type StepOutput,
   LINES_KEPT,
   addEvent,
+  forLookingAgain,
   isOpen,
+  keepOffered,
+  keepsChanges,
   lastLine,
   menuKinds,
   menuLabel,
@@ -19,6 +22,7 @@ import {
 import { i18n } from "@/i18n"
 import zhHans from "@/i18n/zh-Hans.json"
 import type { Operation } from "@/lib/bindings/Operation"
+import type { Preview } from "@/lib/bindings/Preview"
 import type { PullRequest } from "@/lib/bindings/PullRequest"
 import type { RunEvent } from "@/lib/bindings/RunEvent"
 
@@ -31,6 +35,38 @@ const out = (index: number, text: string, transient = false): RunEvent => ({
 const run = (events: Array<RunEvent>) =>
   events.reduce<Array<StepOutput>>((steps, event) => addEvent(steps, event), [])
 
+/** A preview of `operation` with `blockers`, offering `keep`; the rest empty. */
+const previewOf = (
+  operation: Operation,
+  blockers: Array<string>,
+  keep: Preview | null
+): Preview => ({
+  operation,
+  title: "",
+  summary: [],
+  steps: [],
+  blockers,
+  warnings: [],
+  conflicts: [],
+  cancellable: false,
+  form: null,
+  keepChanges: keep,
+  expected: {
+    repository: "",
+    remotes: [],
+    branch: null,
+    base: null,
+    receiving: null,
+    merge: null,
+    push: null,
+    openPullRequest: null,
+    checkout: null,
+    indexChanges: [],
+    commit: null,
+    fastForward: null,
+  },
+})
+
 describe("operations", () => {
   it("offers Open pull request… only where one can be opened", () => {
     expect(menuKinds(true, false)).toEqual(["pull", "push", "merge", "openPullRequest"])
@@ -41,12 +77,35 @@ describe("operations", () => {
   })
 
   it("builds the operations of a task's menu", () => {
+    expect(operationFor("pull", "feat/x")).toEqual({
+      kind: "pull",
+      branch: "feat/x",
+      keepChanges: false,
+    })
     expect(operationFor("push", "feat/x")).toEqual({ kind: "push", branch: "feat/x" })
     expect(operationFor("openPullRequest", "feat/x")).toEqual({
       kind: "openPullRequest",
       branch: "feat/x",
       form: null,
     })
+  })
+
+  it("offers the pull that keeps the changes in a pull's way only when it can run", () => {
+    const keeping: Operation = { kind: "pull", branch: "main", keepChanges: true }
+    const plain: Operation = { kind: "pull", branch: "main", keepChanges: false }
+    const blocked = ["the pull would overwrite …"]
+    const offer = previewOf(keeping, [], null)
+    expect(keepOffered(previewOf(plain, blocked, offer))).toBe(true)
+    expect(keepOffered(previewOf(plain, blocked, previewOf(keeping, ["no"], null)))).toBe(false)
+    expect(keepOffered(previewOf(plain, [], null))).toBe(false)
+    expect(verb(keeping)).toBe("Keep changes and pull")
+    expect(runningLabel(keeping)).toBe("Pulling…")
+    expect(keepsChanges(keeping)).toBe(true)
+    expect(keepsChanges(plain)).toBe(false)
+    // After a run, looking again starts from the plain pull, which offers keeping again.
+    expect(forLookingAgain(keeping)).toEqual(plain)
+    const push: Operation = { kind: "push", branch: "main" }
+    expect(forLookingAgain(push)).toBe(push)
   })
 
   it("names the branch a merge goes into, never the base", () => {

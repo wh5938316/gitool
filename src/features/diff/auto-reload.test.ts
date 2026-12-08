@@ -14,6 +14,7 @@ const change = (over: Partial<RepositoryChange>): RepositoryChange => ({
   repositoryPath: "/r/main",
   refs: false,
   locations: [],
+  indexOnly: [],
   ...over,
 })
 

@@ -13,6 +13,7 @@ use std::process::Stdio;
 
 use crate::diff::{self, ChangeStatus, UNCOMMITTED_CONFIG, UNCOMMITTED_PINNED};
 use crate::git::{self, GitError};
+use crate::index_stamp;
 use crate::tools::ToolEnvironment;
 use crate::untracked::{self, UntrackedEntry};
 
@@ -31,6 +32,18 @@ pub(crate) struct Checkout {
     pub conflicts: Vec<String>,
     /// What changes are measured against: `head`, or the empty tree.
     pub base: String,
+    /// The checkout's index (boxed: `Located` would otherwise be too large to pass around).
+    pub index: Box<IndexAt>,
+}
+
+/// Where a checkout's index is, and what it held before anything else was read from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IndexAt {
+    pub path: PathBuf,
+    /// How objects are named (`sha1`, `sha256`): to read the index.
+    pub object_format: String,
+    /// `index_stamp::of` the index, taken before any other read of the checkout.
+    pub stamp: Option<String>,
 }
 
 /// What [`checkout`] found at a folder.
@@ -40,8 +53,10 @@ pub(crate) enum Located {
     NoWorkTree,
 }
 
-/// git's markers of a command under way, and what each means in words.
-const UNDER_WAY: [(&str, &str); 6] = [
+/// git's markers of a command under way, and what each means in words. In the checkout's own
+/// git directory (`worktrees/<name>` for a linked one). The watcher reports a change to any of
+/// them as a change of the checkout (`watch`), since what is under way stops ticking.
+pub(crate) const UNDER_WAY: [(&str, &str); 6] = [
     ("MERGE_HEAD", "a merge"),
     ("rebase-merge", "a rebase"),
     ("rebase-apply", "a rebase"),
@@ -127,6 +142,8 @@ pub(crate) fn checkout(
         "--show-object-format",
         "--show-toplevel",
         "--path-format=absolute",
+        "--git-path",
+        "index",
     ];
     for (marker, _) in UNDER_WAY {
         args.extend(["--git-path", marker]);
@@ -153,6 +170,13 @@ pub(crate) fn checkout(
             .next()
             .ok_or_else(|| GitError::Unparsed("rev-parse printed no top level".into()))?,
     );
+    let index = PathBuf::from(
+        lines
+            .next()
+            .ok_or_else(|| GitError::Unparsed("rev-parse printed no index".into()))?,
+    );
+    // Before the reads below: what they read of the index is at least as new as this.
+    let index_stamp = index_stamp::of(&index, &format);
     let in_progress = lines
         .zip(UNDER_WAY)
         .find(|(path, _)| Path::new(path).exists())
@@ -204,6 +228,11 @@ pub(crate) fn checkout(
         in_progress,
         conflicts,
         base,
+        index: Box::new(IndexAt {
+            path: index,
+            object_format: format,
+            stamp: index_stamp,
+        }),
     }))
 }
 

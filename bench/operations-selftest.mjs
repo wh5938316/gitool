@@ -73,6 +73,10 @@ const tip = (repo, ref) => {
   }
 }
 
+/** keep.txt as the sample writes it: ten lines, "1" to "10", some replaced (number → text). */
+const lines = (changes) =>
+  `${Array.from({ length: 10 }, (_, at) => changes[at + 1] ?? String(at + 1)).join("\n")}\n`
+
 // From outside: only when the page got that far.
 const outside = {}
 if (report.checks?.aMergedTaskReadsMergedOnceItsMergeIsPushed !== undefined) {
@@ -86,6 +90,22 @@ if (report.checks?.aMergedTaskReadsMergedOnceItsMergeIsPushed !== undefined) {
   outside.failedAndCancelledPushesSentNothing =
     tip(manifest.appRemote, "refs/heads/feat/creds") === "" &&
     tip(manifest.appRemote, "refs/heads/feat/slow") === ""
+}
+if (report.checks?.keepingChangesPullsAndPutsThemBack !== undefined) {
+  // Both changes in the file, nothing staged, no stash entry or autostash left behind; the
+  // folder whose changes would have conflicted untouched.
+  const keep = join(manifest.root, manifest.keepFolder)
+  const clash = join(manifest.root, "keep-clash")
+  outside.keptChangesCameBackUnstaged =
+    readFileSync(join(keep, manifest.keepFile), "utf8") ===
+      lines({ 1: "one, from peer", 9: "nine, not committed" }) &&
+    git(keep, "diff", "--cached", "--name-only") === "" &&
+    tip(keep, "refs/stash") === "" &&
+    tip(keep, "MERGE_AUTOSTASH") === ""
+  outside.changesThatWouldConflictWereLeftAlone =
+    readFileSync(join(clash, manifest.keepFile), "utf8") === lines({ 1: "one, not committed" }) &&
+    tip(clash, "HEAD") === tip(clash, "refs/heads/feat/keep-clash") &&
+    tip(clash, "refs/heads/feat/keep-clash") !== tip(clash, "refs/remotes/origin/feat/keep-clash")
 }
 const calls = fakeGhCalls(readFileSync(join(manifest.ghDir, "calls"), "utf8"))
 const lists = calls.filter((args) => args[0] === "pr" && args[1] === "list")

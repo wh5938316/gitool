@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest"
 
 const root = resolve(import.meta.dirname, "..")
 
-/** The parts held to this. The rest is translated later (docs/i18n.md, "还没翻译的地方"). */
+/** The parts held to this: every part of the page (src/bench holds the self-tests). */
 const CHECKED = [
   "src/components",
   "src/routes",
@@ -26,6 +26,7 @@ const CHECKED = [
   "src/features/scroll",
   "src/features/sessions",
   "src/features/settings",
+  "src/features/staging",
   "src/features/tasks",
 ]
 
@@ -37,18 +38,7 @@ const SKIPPED: ReadonlyArray<{ path: string; why: string }> = [
 ]
 
 /** Single findings that are meant, each with why. */
-const ALLOWED: ReadonlyArray<{ file: string; text: string; why: string }> = [
-  {
-    file: "src/components/status-pill.tsx",
-    text: "Copied",
-    why: "copyAndAnnounce builds English sentences for the pages not translated yet",
-  },
-  {
-    file: "src/components/status-pill.tsx",
-    text: "Could not copy",
-    why: "copyAndAnnounce builds English sentences for the pages not translated yet",
-  },
-]
+const ALLOWED: ReadonlyArray<{ file: string; text: string; why: string }> = []
 
 /** Words that are names in every language (docs/i18n.md, "不翻的词"), and a language's own name. */
 const NAMES = [
@@ -79,7 +69,7 @@ const COMPONENT_TEXT_PROPS = new Set(["name", "description", "message", "what", 
 /** Fields of module-level tables that hold what a page shows. */
 const TABLE_FIELDS = new Set(["label", "name", "title", "description", "why", "text", "hint"])
 /** What puts a sentence in the status pill. */
-const ANNOUNCERS = new Set(["announce", "copyAndAnnounce", "copyAndSay"])
+const ANNOUNCERS = new Set(["announce", "copyAndSay"])
 
 type Finding = { file: string; line: number; text: string; where: string }
 

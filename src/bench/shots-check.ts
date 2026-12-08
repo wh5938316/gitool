@@ -404,6 +404,49 @@ async function showFilesAs(view: "list" | "tree") {
   await sleep(300)
 }
 
+/** A folder's box in the Uncommitted tree, and its state. */
+const folderInput = (folder: string) =>
+  one(`[data-staging-list] [data-folder-box="${attr(folder)}"] input`)
+const folderBoxState = (folder: string) =>
+  one(`[data-staging-list] [data-folder-box="${attr(folder)}"] [data-stage-box]`)?.dataset[
+    "stageBox"
+  ]
+const stagedRow = (path: string) => one(`[data-stage-row="${attr(path)}"]`)?.dataset["staged"]
+/** No tick on its way. */
+const ticksSettled = () => shownStaging.current?.pending.get().size === 0
+
+/**
+ * src/login's box in the Uncommitted tree: its two untracked files staged in one press (src
+ * staying partly ticked: src/app.ts is not staged, src/login.ts is), pictured, then unstaged
+ * again, so the sample is as it was for the pictures after.
+ */
+async function folderTicked() {
+  const files = ["src/login/form.tsx", "src/login/style.css"]
+  await waitFor(
+    "src/login's box",
+    () => folderBoxState("src/login") === "unchecked" && folderInput("src/login") !== null
+  )
+  folderInput("src/login")?.click()
+  await waitFor(
+    "src/login's files to be staged",
+    () =>
+      ticksSettled() &&
+      folderBoxState("src/login") === "checked" &&
+      folderBoxState("src") === "mixed" &&
+      files.every((path) => stagedRow(path) === "all")
+  )
+  await sleep(300)
+  await snap("detail", "uncommitted-tree-folder-ticked")
+  folderInput("src/login")?.click()
+  await waitFor(
+    "src/login's files to be unstaged again",
+    () =>
+      ticksSettled() &&
+      folderBoxState("src/login") === "unchecked" &&
+      files.every((path) => stagedRow(path) === "none")
+  )
+}
+
 async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) {
   log(`${scheme}: a task's changes`)
   const previous = detailDiffView.get()
@@ -418,14 +461,17 @@ async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) 
     30_000
   )
   await waitFor("the staging list", () => one("[data-stage-row]") !== null)
+  await showFilesAs("list")
   await sleep(800)
   await snap("detail", "uncommitted")
 
-  // The sample's tree: assets/ and src/ at the top, src/login/ inside src/. No folder of it
-  // holds a lone folder, so no joined row (`a/b`) is pictured.
-  log(`${scheme}: the Uncommitted list as a tree, then with a folder folded`)
+  // The sample's tree: assets/ and src/ at the top, src/login/ inside src/ (beside src/login.ts,
+  // which is not in it). No folder of it holds a lone folder, so no joined row (`a/b`) is
+  // pictured.
+  log(`${scheme}: the Uncommitted list as a tree, a folder ticked, then folded`)
   await showFilesAs("tree")
   await snap("detail", "uncommitted-tree")
+  await folderTicked()
   const folder = '[data-staging-list] [data-folder-row="src/login"]'
   press(await element("the src/login folder", folder))
   await waitFor("src/login to fold", () => one(folder)?.getAttribute("aria-expanded") === "false")
@@ -450,9 +496,9 @@ async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) 
   await sleep(800)
   await snap("detail", "committed")
   log(`${scheme}: the committed files as a tree`)
+  // The tree from here on, as the phase started (`runShotsCheck`).
   await showFilesAs("tree")
   await snap("detail", "committed-tree")
-  await showFilesAs("list")
 
   log(`${scheme}: the drawer on a task's page`)
   press(await element("the details button", '[data-action="task-details"]'))
@@ -978,6 +1024,24 @@ async function operationsPhase(router: AnyRouter, queryClient: QueryClient, args
     await snap("operations", "pull-in-folder")
     await closeDialog()
 
+    log(`${scheme}: pulls with uncommitted changes in their way`)
+    // Only looked at, never run: the second scheme needs them as they are.
+    await closePopups()
+    press(await element("feat/keep's menu button", `${taskRow("feat/keep")} [data-row-menu]`))
+    await element("feat/keep's menu", "[role=menu][data-open]")
+    await actionsAsked()
+    await snap("operations", "menu-keep-changes")
+    press(await element("Pull", '[role=menu][data-open] [data-action="operation-pull"]'))
+    await dialogReady("pull keeping changes", true)
+    await element("the offer", dialogOf('[data-keep-changes="available"]'))
+    await snap("operations", "pull-keep-changes")
+    await closeDialog()
+    await pickFromMenu("feat/keep-clash", "operation-pull")
+    await dialogReady("pull with changes that would conflict")
+    await element("the offer", dialogOf('[data-keep-changes="unavailable"]'))
+    await snap("operations", "pull-keep-changes-conflict")
+    await closeDialog()
+
     log(`${scheme}: a run, cancelled`)
     await pickFromMenu("feat/slow", "operation-push")
     await dialogReady("slow push")
@@ -1474,6 +1538,9 @@ export async function runShotsCheck(
   counters.dark = first
   // No animation in pictures: every transition ends at once (index.css).
   document.documentElement.dataset["motion"] = "reduce"
+  // The changed-file lists as a tree (the default), set rather than left to the default, so
+  // the pictures stay the same if it changes; the pages that picture the flat list switch to it.
+  setPreference("fileList", "tree")
   const run = async () => {
     // Settings shows the folders scanned for sessions: synthetic ones, never anyone's own.
     if (args.phase !== "sessions") await backend.sessionRootsSet(args.sessionRoots)

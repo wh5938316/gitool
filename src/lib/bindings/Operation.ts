@@ -5,4 +5,4 @@ import type { PullRequestForm } from "./PullRequestForm";
 /**
  * What to do, with its parameters. The repository is passed alongside, by path.
  */
-export type Operation = { "kind": "fetch" } | { "kind": "pull", branch: string, } | { "kind": "push", branch: string, } | { "kind": "merge", branch: string, } | { "kind": "openPullRequest", branch: string, form: PullRequestForm | null, } | { "kind": "stage", files: Array<FilePick>, } | { "kind": "unstage", files: Array<FilePick>, } | { "kind": "commit", message: string | null, };
+export type Operation = { "kind": "fetch" } | { "kind": "pull", branch: string, keepChanges: boolean, } | { "kind": "push", branch: string, } | { "kind": "merge", branch: string, } | { "kind": "openPullRequest", branch: string, form: PullRequestForm | null, } | { "kind": "stage", files: Array<FilePick>, } | { "kind": "unstage", files: Array<FilePick>, } | { "kind": "commit", message: string | null, };

@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { type Ref, useEffect, useMemo, useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import { InfoTip } from "@/components/info-tip"
 import { Dot } from "@/components/status"
@@ -16,9 +17,9 @@ import { StagingController } from "@/features/staging/controller"
 import { MARK_CSS, installLineMarks } from "@/features/staging/line-marks"
 import { summarize } from "@/features/staging/model"
 import { readUncommitted, useUncommitted } from "@/features/staging/queries"
+import { stagedCount } from "@/features/staging/sentences"
 import { StagingList } from "@/features/staging/StagingList"
 import { prepareFile } from "@/features/staging/stand-in"
-import { words } from "@/features/staging/words"
 import type { Uncommitted } from "@/lib/bindings/Uncommitted"
 
 /** The staging controller of the view on screen, for the self-tests (one at a time). */
@@ -36,6 +37,7 @@ function CommitBar({
   controller: StagingController
   query: { data: Uncommitted | undefined; error: unknown; isError: boolean }
 }) {
+  const { t } = useTranslation()
   const data = useStore(controller.data)
   const problem = useStore(controller.problem)
   const summary = data === undefined ? undefined : summarize(data.uncommitted)
@@ -50,7 +52,7 @@ function CommitBar({
         openOperation(controller.repositoryId, { kind: "commit", message: null }, controller.folder)
       }}
     >
-      {words.commit}
+      {t("staging.bar.commit")}
     </Button>
   )
   return (
@@ -60,29 +62,29 @@ function CommitBar({
           {summary === undefined ? (
             query.isError ? (
               <span className="truncate text-err" title={messageOf(query.error)}>
-                {words.readFailed(messageOf(query.error))}
+                {t("staging.bar.unreadable", { reason: messageOf(query.error) })}
               </span>
             ) : (
               <>
                 <Skeleton className="h-3 w-32" />
-                <span className="sr-only">{words.reading}</span>
+                <span className="sr-only">{t("staging.bar.reading")}</span>
               </>
             )
           ) : summary.stagedFiles === 0 ? (
-            <span className="text-muted-foreground">{words.nothingStaged}</span>
+            <span className="text-muted-foreground">{t("staging.bar.nothingStaged")}</span>
           ) : (
             // Files only: the lines staged of a file read whole, or of a staged change the files
             // no longer show, are not known here (the commit's preview counts them all).
             <span className="font-medium text-fg">
-              {words.staged(summary.stagedFiles, summary.files)}
+              {stagedCount(summary.stagedFiles, summary.files)}
             </span>
           )}
         </span>
         {summary !== undefined && summary.hidden > 0 && (
           <span className="flex shrink-0 items-center gap-1 text-warn" data-hidden-count>
-            <Dot tone="warn" label={words.hiddenCount(summary.hidden)} />
-            {words.hiddenCount(summary.hidden)}
-            <InfoTip>{words.hiddenTip}</InfoTip>
+            <Dot tone="warn" label={t("staging.bar.hidden", { count: summary.hidden })} />
+            {t("staging.bar.hidden", { count: summary.hidden })}
+            <InfoTip>{t("staging.bar.hiddenHelp")}</InfoTip>
           </span>
         )}
         {problem !== undefined && (
@@ -97,10 +99,10 @@ function CommitBar({
         )}
         <span className="ml-auto flex shrink-0 items-center gap-2">
           {controller.lineMarks ? (
-            <InfoTip label={words.howTitle}>{words.how}</InfoTip>
+            <InfoTip label={t("staging.bar.howLabel")}>{t("staging.bar.how")}</InfoTip>
           ) : (
             <span className="flex items-center gap-1 text-muted-foreground" data-no-line-marks>
-              <InfoTip label={words.noLineMarks}>{words.noLineMarks}</InfoTip>
+              <InfoTip label={t("staging.bar.noLineMarks")}>{t("staging.bar.noLineMarks")}</InfoTip>
             </span>
           )}
           {canCommit ? (
@@ -109,7 +111,9 @@ function CommitBar({
             <Tooltip>
               <TooltipTrigger render={<span className="inline-flex" />}>{commit}</TooltipTrigger>
               <TooltipContent>
-                {blockers.length > 0 ? words.commitBlocked : words.commitNothing}
+                {blockers.length > 0
+                  ? t("staging.bar.commitBlocked")
+                  : t("staging.bar.commitNothing")}
               </TooltipContent>
             </Tooltip>
           )}
@@ -120,8 +124,8 @@ function CommitBar({
           className="flex min-w-0 items-baseline gap-2 border-b border-line-2 bg-err-soft px-3 py-1.5 text-xs text-err"
           data-stage-blockers
         >
-          <Dot tone="err" label={words.blocked} className="translate-y-[-1px]" />
-          <span className="shrink-0 font-medium">{words.blocked}</span>
+          <Dot tone="err" label={t("staging.bar.blocked")} className="translate-y-[-1px]" />
+          <span className="shrink-0 font-medium">{t("staging.bar.blocked")}</span>
           {/* Each reason as the core wrote it, one to a line. */}
           <ul className="flex min-w-0 flex-col gap-0.5">
             {blockers.map((blocker) => (
@@ -156,6 +160,7 @@ export function UncommittedView({
   onView: Ref<DiffViewHandle>
 }) {
   const client = useQueryClient()
+  const { i18n } = useTranslation()
   const query = useUncommitted(folder)
   const [controller] = useState(
     () =>
@@ -169,6 +174,18 @@ export function UncommittedView({
   useEffect(() => {
     if (query.data !== undefined) controller.setData(query.data)
   }, [controller, query.data])
+  // The rows of words in the diff (a permission change, why a file's lines show no ticks) are
+  // in the interface's language: worked out again when it changes. (The diff's session makes
+  // the stand-in lines of the files with no lines to click again itself.)
+  useEffect(() => {
+    const relabel = () => {
+      controller.languageChanged()
+    }
+    i18n.on("languageChanged", relabel)
+    return () => {
+      i18n.off("languageChanged", relabel)
+    }
+  }, [controller, i18n])
   useEffect(() => {
     shownStaging.current = controller
     return () => {

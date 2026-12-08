@@ -33,6 +33,7 @@ use ts_rs::TS;
 
 use crate::diff::ChangeStatus;
 use crate::git::GitError;
+use crate::index_stamp;
 use crate::tools::{self, ToolEnvironment};
 use crate::untracked::UntrackedEntry;
 use lines::{Block, Detected, LineSide, Selection};
@@ -239,6 +240,12 @@ pub struct Uncommitted {
     pub hidden: Vec<HiddenChange>,
     /// Why nothing can be staged or unstaged here now, in words; empty when it can.
     pub blockers: Vec<String>,
+    /// What the index held while this was read (`index_stamp`): the same before the first read
+    /// of it and after the last. Absent when it changed meanwhile or cannot be told. The page
+    /// compares it with the watcher's (`watch::IndexOnly`) to skip reading again what it has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub index_stamp: Option<String>,
 }
 
 /// The staged lines of one file, whole (see [`staged_lines`]).
@@ -907,6 +914,7 @@ pub(crate) fn uncommitted_in(
                 files: Vec::new(),
                 hidden: Vec::new(),
                 blockers: vec![NO_WORK_TREE.to_owned()],
+                index_stamp: None,
             });
         }
     };
@@ -926,6 +934,14 @@ pub(crate) fn uncommitted_in(
         .iter()
         .map(|&index| hidden_change(&read.states[index]))
         .collect();
+    // The same before the first read and after the last: everything read saw that index
+    // (a read that refreshed the files' times on the way changed none of what it holds).
+    let after = index_stamp::of(&checkout.index.path, &checkout.index.object_format);
+    let index_stamp = checkout
+        .index
+        .stamp
+        .clone()
+        .filter(|before| after.as_ref() == Some(before));
     Ok(Uncommitted {
         folder: checkout.root.display().to_string(),
         head: checkout.head.clone(),
@@ -933,6 +949,7 @@ pub(crate) fn uncommitted_in(
         files,
         hidden,
         blockers: stage_blockers(&checkout),
+        index_stamp,
     })
 }
 

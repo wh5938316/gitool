@@ -2,6 +2,7 @@ import { type BenchControls, type DiffBenchArgs, waitFor } from "@/bench/diff-be
 import { judgeRun, trackedChecks } from "@/bench/frames"
 import { deepQueryCount, looksBlank, nextFrame, waitUntilHighlighted } from "@/bench/measure"
 import { pollUntil, sleep, within } from "@/bench/wait"
+import { setPreference } from "@/features/appearance/preferences"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { type FileEntry, entryFor } from "@/features/diff/state"
 import { workerErrorsSoFar } from "@/features/diff/worker-pool"
@@ -105,6 +106,9 @@ const lines = () => deepQueryCount(document, "[data-line]")
 
 /** Looks at the `/diff` route once it has loaded: rows, drawn lines, a diff with height. */
 export async function probeDiffRoute(): Promise<RouteProbe> {
+  // The flat list, as the check below needs it (a row's place is its index), whatever the
+  // default view is.
+  setPreference("fileList", "list")
   const loaded = await framed(
     "the /diff route to show the diff",
     waitFor(() => document.querySelector("[data-file-row]") !== null && lines() > 0, 600)
@@ -419,6 +423,8 @@ export async function runDiffViewCheck(
 ): Promise<Record<string, unknown>> {
   const { checks, decidedAt } = trackedChecks()
   const report: Record<string, unknown> = { check: "diff-view", checks }
+  // `clickRow` finds a file's row by its index in the flat list.
+  setPreference("fileList", "list")
   const clash = sameDirectory(args)
   if (clash !== undefined) {
     report["error"] = clash

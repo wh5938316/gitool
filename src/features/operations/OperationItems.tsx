@@ -16,6 +16,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import {
   type MenuKind,
   isOpen,
+  keepOffered,
   menuKinds,
   menuLabel,
   operationFor,
@@ -40,6 +41,8 @@ function detailOf(answer: PreviewAnswer | undefined, pending: boolean, t: TFunct
   if (answer.error !== null) return { available: false, text: answer.error }
   const preview = answer.preview
   if (preview === null) return { available: false, text: "" }
+  // Uncommitted changes in a pull's way, which it can keep: its dialog offers that.
+  if (keepOffered(preview)) return { available: true, text: t("operations.menu.keepChanges") }
   const blocker = preview.blockers[0]
   if (blocker !== undefined) return { available: false, text: blocker }
   return { available: true, text: preview.summary[0] ?? "" }

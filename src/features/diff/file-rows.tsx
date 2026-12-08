@@ -37,7 +37,8 @@ export const rowHeight = () => ROW_HEIGHT
  * A row of a list: across the whole column, its ground from edge to edge with no corners (the
  * owner: the column is narrow as it is), its contents kept in from the edges as before.
  */
-export const LIST_ROW = "absolute inset-x-0 top-0 flex items-center gap-1.5 px-3 text-xs"
+const ROW_LAYOUT = "flex items-center gap-1.5 px-3 text-xs"
+export const LIST_ROW = `absolute inset-x-0 top-0 ${ROW_LAYOUT}`
 export const ROW_HOVER = "hover:bg-pill/70"
 export const CURRENT_ROW = "bg-pill text-fg hover:bg-pill"
 
@@ -110,6 +111,19 @@ function Indent({ depth }: { depth: number }) {
 }
 
 /**
+ * A folder's arrow (in a file's row, the room of one), and the step from it to the icon: 4px
+ * (`me-1`), with the arrow's own margins about as far as the icon is from the name. One part for
+ * both kinds of row, so a file's icon stays under the icons of the folders beside it.
+ */
+function ArrowRoom({ children }: { children?: React.ReactNode }) {
+  return (
+    <span aria-hidden className="me-1 grid shrink-0 place-items-center" style={{ width: ARROW }}>
+      {children}
+    </span>
+  )
+}
+
+/**
  * What starts a file's row after its tick: in the tree its indent and its folder's arrow's room,
  * then its type icon. `depth` undefined: the flat list.
  */
@@ -119,7 +133,7 @@ export function FileLead({ path, depth }: { path: string; depth: number | undefi
       {depth !== undefined && (
         <>
           <Indent depth={depth} />
-          <span aria-hidden className="shrink-0" style={{ width: ARROW }} />
+          <ArrowRoom />
         </>
       )}
       <FileTypeIcon path={path} />
@@ -140,53 +154,63 @@ export function FileName({ path, tree }: { path: string; tree: boolean }) {
 
 /**
  * A folder of the tree: its arrow, its icon and its name (the folders it stands for, when it
- * holds nothing but one of them); a press anywhere on it folds or unfolds it. With `tickRoom`
- * it keeps the room of a tick (the Uncommitted list, whose folders have none in this version),
- * so that it lines up with the files.
+ * holds nothing but one of them); a press anywhere on it but its tick folds or unfolds it. With
+ * `tickRoom` (the Uncommitted list) it starts with the room of a tick, in the column of the files'
+ * ticks, and `tick`, the folder's box, is laid over that room: beside the button that folds, not
+ * in it (no control inside another), and above it, so the button still takes a press anywhere
+ * else on the row.
  */
 export function FolderRow({
   row,
   top,
   tickRoom,
+  tick,
   onToggle,
 }: {
   row: Extract<TreeRow, { kind: "folder" }>
   top: number
   tickRoom: boolean
+  tick?: React.ReactNode
   onToggle: (path: string) => void
 }) {
   return (
-    <button
-      type="button"
-      data-folder-row={row.path}
+    <div
       data-scroll-key={`folder:${row.path}`}
-      aria-expanded={row.open}
-      title={row.path}
-      onClick={() => {
-        onToggle(row.path)
-      }}
-      className={cn(
-        LIST_ROW,
-        ROW_HOVER,
-        "text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-tint"
-      )}
+      className={cn("absolute inset-x-0 top-0", ROW_HOVER)}
       style={{ height: ROW_HEIGHT, transform: `translateY(${top}px)` }}
     >
-      {tickRoom && <span aria-hidden className="size-3.5 shrink-0" />}
-      <span className="flex h-full shrink-0 items-center">
-        <Indent depth={row.depth} />
-        <span className="grid shrink-0 place-items-center" style={{ width: ARROW }}>
-          <ChevronRightIcon
-            className={cn(
-              "size-3 text-muted-foreground transition-transform duration-150",
-              row.open && "rotate-90"
-            )}
-          />
+      {tickRoom && tick !== undefined && (
+        <span className="absolute inset-y-0 left-3 flex items-center">{tick}</span>
+      )}
+      <button
+        type="button"
+        data-folder-row={row.path}
+        aria-expanded={row.open}
+        title={row.path}
+        onClick={() => {
+          onToggle(row.path)
+        }}
+        className={cn(
+          ROW_LAYOUT,
+          "size-full text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-tint"
+        )}
+      >
+        {tickRoom && <span aria-hidden className="size-3.5 shrink-0" />}
+        <span className="flex h-full shrink-0 items-center">
+          <Indent depth={row.depth} />
+          <ArrowRoom>
+            <ChevronRightIcon
+              className={cn(
+                "size-3 text-muted-foreground transition-transform duration-150",
+                row.open && "rotate-90"
+              )}
+            />
+          </ArrowRoom>
+          <FolderTypeIcon open={row.open} />
         </span>
-        <FolderTypeIcon open={row.open} />
-      </span>
-      <span className="min-w-0 flex-1 truncate text-fg-2">{row.name}</span>
-    </button>
+        <span className="min-w-0 flex-1 truncate text-fg-2">{row.name}</span>
+      </button>
+    </div>
   )
 }
 

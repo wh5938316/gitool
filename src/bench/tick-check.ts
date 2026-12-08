@@ -5,6 +5,7 @@ import type { AnyRouter } from "@tanstack/react-router"
 
 import { nextFrame } from "@/bench/measure"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { setPreference } from "@/features/appearance/preferences"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { queryKeys } from "@/features/repos/query"
 import type { StagingController } from "@/features/staging/controller"
@@ -221,6 +222,9 @@ export async function runTickCheck(
   queryClient: QueryClient,
   args: TickArgs
 ): Promise<Report> {
+  // The flat file list, as when the earlier numbers were taken (the default is now the tree):
+  // set before anything is mounted.
+  setPreference("fileList", "list")
   const report: Report = { check: "ticks", visibility: document.visibilityState }
   countHighlighting()
   const id = (await within("adding the sample", backend.repoAdd(args.app), WAIT_MS)).repository.id

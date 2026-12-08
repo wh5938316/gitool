@@ -2,12 +2,13 @@
 //! see `index`). Read-only: every git call here
 //! goes through `git.rs` (`--no-optional-locks`, so `git status` refreshes no index), and the
 //! merge prediction writes its objects into a throwaway object directory, never into the
-//! repository's.
+//! repository's (so does the pull's, see `keep`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::index::{self, Payload};
+use super::keep;
 use super::{
     BranchState, Context, FolderState, MergePrediction, MergeState, Operation, PreviewError,
     PushState, RemoteState, Snapshot, UpstreamState,
@@ -85,8 +86,10 @@ pub(super) fn inspect_with_payload(
     let branch = reader.branch_state(record, &locations)?;
 
     match operation {
+        Operation::Pull { .. } => {
+            snapshot.fast_forward = keep::fast_forward_state(reader.environment, &branch);
+        }
         Operation::Fetch
-        | Operation::Pull { .. }
         | Operation::Stage { .. }
         | Operation::Unstage { .. }
         | Operation::Commit { .. } => {}

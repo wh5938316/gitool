@@ -38,6 +38,12 @@ cancellable: boolean,
  */
 form: PullRequestForm | null, 
 /**
+ * A pull the uncommitted changes in its folder stand in the way of: the pull that keeps
+ * them, previewed on the same snapshot (its own blockers say when it cannot run). The page
+ * offers it in the same dialog; it runs like any other preview.
+ */
+keepChanges: Preview | null, 
+/**
  * Hand this back to [`run`].
  */
 expected: Snapshot, };

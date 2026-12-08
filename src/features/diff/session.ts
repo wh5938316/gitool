@@ -10,6 +10,7 @@ import { affectedBy, autoReloadGap } from "@/features/diff/auto-reload"
 import { liveDiffs } from "@/features/diff/live"
 import { type Load, type LoadTimings, messageOf, startLoad } from "@/features/diff/load"
 import { type PatchFile, parsePatch, toDiffItem } from "@/features/diff/patch"
+import { withoutPlaceholderLine } from "@/features/diff/placeholder"
 import { type ShownItem, planReload } from "@/features/diff/reload"
 import { type DiffLoader, type DiffSource, followsDisk } from "@/features/diff/source"
 import {
@@ -28,7 +29,7 @@ import {
 } from "@/features/diff/state"
 import { createStore } from "@/features/diff/store"
 import { fileAtTop } from "@/features/diff/top-file"
-import { t } from "@/i18n"
+import { i18n, t } from "@/i18n"
 import type { RepositoryChange } from "@/lib/bindings/RepositoryChange"
 
 const noop = () => {}
@@ -216,6 +217,7 @@ export class DiffSession {
   start(): void {
     this.alive = true
     liveDiffs.add(this)
+    i18n.on("languageChanged", this.prepareAgain)
     this.load?.cancel()
     this.forgetFingerprint()
     this.loading = true
@@ -246,6 +248,7 @@ export class DiffSession {
   dispose(): void {
     this.alive = false
     liveDiffs.delete(this)
+    i18n.off("languageChanged", this.prepareAgain)
     this.generation += 1
     this.load?.cancel()
     this.loading = false
@@ -428,6 +431,23 @@ export class DiffSession {
   /** The viewer, once it is mounted. */
   viewer(): CodeViewInstance | undefined {
     return this.codeView.current?.getInstance()
+  }
+
+  /**
+   * Prepares again the files that were given a stand-in line (`DiffStaging.prepareFile`, see
+   * `placeholder.ts`), from the files as they came: its words are the interface's, so this runs
+   * when the language changes. Only those items change; nothing is read again.
+   */
+  readonly prepareAgain = (): void => {
+    for (const [id, shown] of this.shown) {
+      const arrived = withoutPlaceholderLine(shown.item.fileDiff)
+      if (arrived === undefined) continue
+      const file = this.prepare(arrived)
+      const item = { ...toDiffItem(file), id, version: (shown.item.version ?? 0) + 1 }
+      this.shown.set(id, { ...shown, item })
+      this.itemOfFile.set(item.fileDiff, id)
+      this.codeView.current?.updateItem(item)
+    }
   }
 
   /**

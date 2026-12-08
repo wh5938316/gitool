@@ -258,5 +258,13 @@ describe("highlightKey", () => {
     expect(item.fileDiff).toBe(one.fileDiff)
     expect(item.fileDiff.cacheKey).toBe(highlightKey(one))
     expect(isPlaceholder(item.fileDiff)).toBe(true)
+    // A deleted file's stand-in is a removed line: keyed by its text all the same (it is made
+    // again in another language).
+    const deleted = parseSection(
+      `diff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\nindex ${OLD}..${"0".repeat(40)}\n`
+    )
+    expect(highlightKey(withPlaceholderLine(deleted, "Empty file, deleted"))).not.toBe(
+      highlightKey(withPlaceholderLine(deleted, "Another text"))
+    )
   })
 })

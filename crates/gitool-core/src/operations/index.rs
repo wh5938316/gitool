@@ -217,7 +217,7 @@ fn commit_state(
             let author = scope.spawn(|| identity(environment, root, "GIT_AUTHOR_IDENT"));
             let committer = scope.spawn(|| identity(environment, root, "GIT_COMMITTER_IDENT"));
             let signing = scope.spawn(|| signing(environment, root));
-            let hooks = hooks(environment, root);
+            let hooks = hooks(environment, root, &COMMIT_HOOKS);
             (
                 staged.join().expect("no panic"),
                 changed.join().expect("no panic"),
@@ -319,11 +319,17 @@ fn signing(environment: Option<&ToolEnvironment>, root: &Path) -> Option<String>
         .then(|| value("gpg.format", None).unwrap_or_else(|| "openpgp".to_owned()))
 }
 
-/// The hooks `git commit` would run: `git hook list` (hooks set in the configuration too) where
-/// git has it, otherwise the executable files in the hooks folder.
-fn hooks(environment: Option<&ToolEnvironment>, root: &Path) -> Vec<String> {
+/// The hooks git would run in the checkout at `root` for `events` (`COMMIT_HOOKS` for a
+/// commit): `git hook list` (hooks set in the configuration too) where git has it, otherwise
+/// the executable files in the hooks folder (`core.hooksPath` heeded, a linked worktree's
+/// shared with the main checkout).
+pub(super) fn hooks(
+    environment: Option<&ToolEnvironment>,
+    root: &Path,
+    events: &[&str],
+) -> Vec<String> {
     let mut found = Vec::new();
-    for event in COMMIT_HOOKS {
+    for &event in events {
         let listed = git::status_in(environment, root, &["hook", "list", "-z", event]);
         match listed {
             Ok(output) if output.status.success() => {

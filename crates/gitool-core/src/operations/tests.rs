@@ -122,6 +122,7 @@ fn script(path: &Path, body: &str) -> PathBuf {
 fn pull(branch: &str) -> Operation {
     Operation::Pull {
         branch: branch.into(),
+        keep_changes: false,
     }
 }
 
@@ -2063,4 +2064,1161 @@ fn only_a_checkout_of_the_repository_is_taken() {
     std::fs::rename(&linked, sample.scratch.path.join("moved")).unwrap();
     let moved = sample.scratch.path.join("moved");
     assert!(checkout_folder(&context, &sample.app, &moved).is_err());
+}
+
+// ---------------------------------------------------------------------------------------
+// Pull, keeping the uncommitted changes in its way
+
+/// Ten lines, "1" to "10", with some replaced: `(line number, text)`.
+fn ten_lines(changes: &[(usize, &str)]) -> String {
+    (1..=10)
+        .map(|at| {
+            let line = changes
+                .iter()
+                .find(|(changed, _)| *changed == at)
+                .map_or_else(|| at.to_string(), |(_, text)| (*text).to_owned());
+            format!("{line}\n")
+        })
+        .collect()
+}
+
+/// The sample with `notes.txt` (ten lines) on main everywhere and no automatic packing (the
+/// tests compare files under `.git`); then, unless `upstream` is empty, origin's main changes
+/// those lines of `notes.txt` and app fetches it.
+fn keep_sample(upstream: &[(usize, &str)]) -> Sample {
+    let sample = sample();
+    for repo in [&sample.app, &sample.other] {
+        git(repo, &["config", "maintenance.auto", "false"]);
+        git(repo, &["config", "gc.auto", "0"]);
+    }
+    commit_file(&sample.other, "notes.txt", &ten_lines(&[]), "notes");
+    git(&sample.other, &["push", "--quiet"]);
+    git(&sample.app, &["pull", "--quiet", "--ff-only"]);
+    if !upstream.is_empty() {
+        upstream_commit(&sample, |other| {
+            write(other, "notes.txt", ten_lines(upstream));
+        });
+    }
+    sample
+}
+
+/// A commit on origin's main made by `change` in `other`, fetched into app.
+fn upstream_commit(sample: &Sample, change: impl Fn(&Path)) {
+    change(&sample.other);
+    commit_all(&sample.other, "upstream");
+    git(&sample.other, &["push", "--quiet"]);
+    git(&sample.app, &["fetch", "--quiet"]);
+}
+
+fn keep(branch: &str) -> Operation {
+    Operation::Pull {
+        branch: branch.into(),
+        keep_changes: true,
+    }
+}
+
+/// The plain pull's preview, and the pull that keeps the changes it offers.
+fn offered(repo: &Path) -> (Preview, Preview) {
+    let plain = preview(&context(), repo, &pull("main"), None).unwrap();
+    let keeping = plain
+        .keep_changes
+        .clone()
+        .unwrap_or_else(|| panic!("nothing offered: {plain:?}"));
+    (plain, *keeping)
+}
+
+/// git as a person runs it, in English, whatever its exit status.
+fn raw_git(repo: &Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("LC_ALL", "C")
+        .env("LANGUAGE", "C")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn read_text(repo: &Path, path: &str) -> String {
+    std::fs::read_to_string(repo.join(path)).unwrap()
+}
+
+/// `git hash-object --stdin --no-filters` of `text`.
+fn blob_id(repo: &Path, text: &str) -> String {
+    let mut child = std::process::Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .arg("-C")
+        .arg(repo)
+        .args(["hash-object", "--stdin", "--no-filters"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), text.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// The fast-forward with `--autostash` straight from git: what the pull that keeps changes
+/// relies on and what rules it out, pinned on the git these tests run.
+#[test]
+fn git_autostash_puts_everything_back_unstaged_and_exits_0_on_conflicts() {
+    let autostash = [
+        "merge",
+        "--ff-only",
+        "--autostash",
+        "refs/remotes/origin/main",
+    ];
+
+    // One line staged, another not: both come back, neither staged.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(8, "eight, staged")]));
+    git(&sample.app, &["add", "notes.txt"]);
+    write(
+        &sample.app,
+        "notes.txt",
+        ten_lines(&[(8, "eight, staged"), (9, "nine, not staged")]),
+    );
+    let output = raw_git(&sample.app, &autostash);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        read_text(&sample.app, "notes.txt"),
+        ten_lines(&[
+            (1, "one, upstream"),
+            (8, "eight, staged"),
+            (9, "nine, not staged")
+        ])
+    );
+    assert_eq!(
+        git(&sample.app, &["diff", "--cached", "--name-only"]),
+        "",
+        "what was staged is no longer"
+    );
+
+    // Putting them back conflicts: exit 0 all the same, the conflict left in the file and the
+    // index, the changes kept in the stash as "autostash".
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(1, "one, mine")]));
+    let old_tip = tip(&sample.app, "HEAD");
+    let output = raw_git(&sample.app, &autostash);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        tip(&sample.app, "HEAD"),
+        tip(&sample.app, "refs/remotes/origin/main")
+    );
+    assert!(read_text(&sample.app, "notes.txt").contains("<<<<<<<"));
+    assert!(!git(&sample.app, &["ls-files", "--unmerged"]).is_empty());
+    assert_eq!(
+        git(&sample.app, &["log", "-g", "--format=%gs", "refs/stash"]).trim(),
+        "autostash"
+    );
+    assert_eq!(tip(&sample.app, "refs/stash^1"), old_tip);
+    assert!(!has_ref(&sample.app, "MERGE_AUTOSTASH"));
+
+    // Staged, then undone in the folder: put back with success, the staged content is in
+    // neither the folder, the index nor the stash list; only in the autostash's index side,
+    // a commit nothing points to.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    write(&sample.app, "b.txt", "bee, staged\n");
+    git(&sample.app, &["add", "b.txt"]);
+    write(&sample.app, "b.txt", "bee\n");
+    let output = raw_git(&sample.app, &autostash);
+    assert!(output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    let created = said
+        .lines()
+        .find_map(|line| line.strip_prefix("Created autostash: "))
+        .unwrap_or_else(|| panic!("{said}"))
+        .trim()
+        .to_owned();
+    let set_aside = tip(&sample.app, &created);
+    assert_eq!(read_text(&sample.app, "b.txt"), "bee\n");
+    assert_eq!(git(&sample.app, &["diff", "--cached", "--name-only"]), "");
+    assert!(!has_ref(&sample.app, "refs/stash"));
+    assert_eq!(
+        git(&sample.app, &["show", &format!("{set_aside}^2:b.txt")]),
+        "bee, staged\n"
+    );
+    let unreachable = git(&sample.app, &["fsck", "--unreachable", "--no-reflogs"]);
+    assert!(
+        unreachable.contains(&format!("unreachable commit {set_aside}")),
+        "{unreachable}"
+    );
+
+    // A file git does not track in the way: the fast-forward fails and the changes come back
+    // on the same commit.
+    let sample = keep_sample(&[]);
+    upstream_commit(&sample, |other| {
+        write(other, "notes.txt", ten_lines(&[(1, "one, upstream")]));
+        write(other, "new.txt", "theirs\n");
+    });
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    write(&sample.app, "new.txt", "mine, untracked\n");
+    let old_tip = tip(&sample.app, "HEAD");
+    let output = raw_git(&sample.app, &autostash);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(tip(&sample.app, "HEAD"), old_tip);
+    assert_eq!(
+        read_text(&sample.app, "notes.txt"),
+        ten_lines(&[(9, "nine, mine")])
+    );
+    assert!(!has_ref(&sample.app, "refs/stash"));
+}
+
+#[test]
+fn keeping_uncommitted_changes_pulls_and_puts_them_back_unstaged() {
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    // A change the pull does not touch.
+    write(&sample.app, "b.txt", "bee, mine\n");
+    let (plain, keeping) = offered(&sample.app);
+    assert_eq!(
+        plain.blockers,
+        vec![
+            "the pull would overwrite uncommitted changes to notes.txt in app; git would stop without changing anything"
+        ]
+    );
+    assert!(plain.warnings.is_empty(), "{:?}", plain.warnings);
+    assert!(keeping.available(), "{:?}", keeping.blockers);
+    assert_eq!(keeping.operation, keep("main"));
+    assert_eq!(keeping.expected, plain.expected, "the same snapshot");
+    assert!(keeping.keep_changes.is_none());
+    let target = tip(&sample.app, "refs/remotes/origin/main");
+    assert_eq!(
+        displays(&keeping),
+        vec![
+            "git fetch --no-prune --no-prune-tags --no-recurse-submodules origin refs/heads/main"
+                .to_owned(),
+            format!(
+                "git -c branch.main.mergeOptions= merge --ff-only --no-squash --autostash --no-overwrite-ignore {target}"
+            ),
+        ]
+    );
+    assert_eq!(
+        keeping.title,
+        "Pull main keeping uncommitted changes, in app"
+    );
+    assert_eq!(
+        keeping.summary,
+        vec![
+            "Set the uncommitted changes in app aside, move main forward to origin/main (fetched first), then put the changes back.",
+            "notes.txt changed both here and on origin/main: your changes are merged into the new version without conflicts, as far as the last fetch tells.",
+            "Your changes come back as they are now, not staged; files git does not track stay where they are.",
+            "If origin/main has moved on since the last fetch, the run stops after fetching and changes nothing in app.",
+        ]
+    );
+    let state = keeping.expected.fast_forward.as_ref().unwrap();
+    assert_eq!(state.overwritten, vec!["notes.txt"]);
+    assert_eq!(state.prediction, KeepPrediction::Clean);
+    assert_eq!(
+        state.merged,
+        vec![MergedFile {
+            path: "notes.txt".into(),
+            version: blob_id(&sample.app, &ten_lines(&[(9, "nine, mine")])),
+        }]
+    );
+
+    let (result, _) = run_with(&context(), &sample.app, &keeping, None, &Cancel::new());
+    assert_eq!(result.outcome, Outcome::Done, "{result:?}");
+    assert_eq!(
+        result.message,
+        "main moved forward to origin/main in app; your uncommitted changes were put back."
+    );
+    assert_eq!(tip(&sample.app, "HEAD"), target);
+    assert_eq!(
+        read_text(&sample.app, "notes.txt"),
+        ten_lines(&[(1, "one, upstream"), (9, "nine, mine")])
+    );
+    assert_eq!(read_text(&sample.app, "b.txt"), "bee, mine\n");
+    assert_eq!(git(&sample.app, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(
+        git(&sample.app, &["diff", "--name-only"]),
+        "b.txt\nnotes.txt\n"
+    );
+    assert!(!has_ref(&sample.app, "refs/stash"), "no stash entry left");
+    assert!(!has_ref(&sample.app, "MERGE_AUTOSTASH"));
+}
+
+#[test]
+fn changes_that_would_conflict_when_put_back_are_not_kept() {
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(1, "one, mine")]));
+    let (plain, keeping) = offered(&sample.app);
+    assert!(!plain.available());
+    assert_eq!(
+        keeping.blockers,
+        vec![
+            "putting your changes back after the pull would conflict with origin/main in notes.txt; commit them and merge instead"
+        ]
+    );
+    assert_eq!(keeping.conflicts, vec!["notes.txt"]);
+    // Staged, the same: what goes back is the folder's version.
+    git(&sample.app, &["add", "notes.txt"]);
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(
+        keeping.conflicts,
+        vec!["notes.txt"],
+        "{:?}",
+        keeping.blockers
+    );
+    assert!(!keeping.available());
+
+    // A binary file changed on both sides never merges.
+    let sample = keep_sample(&[]);
+    commit_file(&sample.other, "image.bin", "\0one\0", "image");
+    git(&sample.other, &["push", "--quiet"]);
+    git(&sample.app, &["pull", "--quiet", "--ff-only"]);
+    upstream_commit(&sample, |other| write(other, "image.bin", "\0upstream\0"));
+    write(&sample.app, "image.bin", "\0mine\0");
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(
+        keeping.conflicts,
+        vec!["image.bin"],
+        "{:?}",
+        keeping.blockers
+    );
+    assert!(!keeping.available());
+}
+
+/// The pull keeping the changes, offered with the warning about what is staged, run: it
+/// succeeds, nothing is staged afterwards but `still_added`, and every file is `expected`.
+fn keep_with_staged(sample: &Sample, warned: &str, still_added: &str, expected: &[(&str, String)]) {
+    let (plain, keeping) = offered(&sample.app);
+    assert!(!plain.available(), "the plain pull is stopped");
+    assert!(keeping.available(), "{:?}", keeping.blockers);
+    assert_eq!(
+        keeping.warnings,
+        vec![format!(
+            "{warned} {} staged changes; they come back as the folder has them, but no longer staged, so stage them again after the pull",
+            if warned.contains(" and ") {
+                "have"
+            } else {
+                "has"
+            }
+        )]
+    );
+    let (result, _) = run_with(&context(), &sample.app, &keeping, None, &Cancel::new());
+    assert_eq!(result.outcome, Outcome::Done, "{result:?}");
+    assert_eq!(
+        result.message,
+        format!(
+            "main moved forward to origin/main in app; your uncommitted changes were put back. What was staged in {warned} is no longer staged; stage it again."
+        )
+    );
+    for (path, text) in expected {
+        assert_eq!(&read_text(&sample.app, path), text, "{path}");
+    }
+    assert_eq!(
+        git(&sample.app, &["diff", "--cached", "--name-only"]),
+        still_added
+    );
+    assert!(!has_ref(&sample.app, "refs/stash"));
+}
+
+#[test]
+fn staged_changes_whose_content_is_in_the_folder_are_kept_but_come_back_not_staged() {
+    // A whole file staged.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, staged")]));
+    git(&sample.app, &["add", "notes.txt"]);
+    keep_with_staged(
+        &sample,
+        "notes.txt",
+        "",
+        &[(
+            "notes.txt",
+            ten_lines(&[(1, "one, upstream"), (9, "nine, staged")]),
+        )],
+    );
+
+    // Some of a file's lines staged, others not (as the uncommitted list stages lines).
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(7, "seven, staged")]));
+    git(&sample.app, &["add", "notes.txt"]);
+    write(
+        &sample.app,
+        "notes.txt",
+        ten_lines(&[(7, "seven, staged"), (9, "nine, not staged")]),
+    );
+    keep_with_staged(
+        &sample,
+        "notes.txt",
+        "",
+        &[(
+            "notes.txt",
+            ten_lines(&[
+                (1, "one, upstream"),
+                (7, "seven, staged"),
+                (9, "nine, not staged"),
+            ]),
+        )],
+    );
+
+    // Staged in a file the pull does not touch, a new file staged (it stays added), and a
+    // file staged as deleted (it stays deleted, not staged).
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(
+        &sample.app,
+        "notes.txt",
+        ten_lines(&[(9, "nine, not staged")]),
+    );
+    write(&sample.app, "b.txt", "bee, staged\n");
+    write(&sample.app, "new.txt", "new\n");
+    git(&sample.app, &["add", "b.txt", "new.txt"]);
+    git(&sample.app, &["rm", "--quiet", "a.txt"]);
+    keep_with_staged(
+        &sample,
+        "a.txt and b.txt",
+        "new.txt\n",
+        &[
+            ("b.txt", "bee, staged\n".to_owned()),
+            ("new.txt", "new\n".to_owned()),
+            (
+                "notes.txt",
+                ten_lines(&[(1, "one, upstream"), (9, "nine, not staged")]),
+            ),
+        ],
+    );
+    assert!(!sample.app.join("a.txt").exists());
+    assert_eq!(
+        git(&sample.app, &["status", "--porcelain", "--", "a.txt"]),
+        " D a.txt\n"
+    );
+}
+
+#[test]
+fn staged_content_that_is_not_in_the_folder_is_not_kept() {
+    let blocked = |path: &str| {
+        format!(
+            "what is staged in {path} was changed again or undone in the folder afterwards, and git puts back only what is in the folder, so staged content could be lost; commit or unstage it first"
+        )
+    };
+    // Staged, then undone in the folder: a staged change the folder no longer shows.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    write(&sample.app, "b.txt", "bee, staged\n");
+    git(&sample.app, &["add", "b.txt"]);
+    write(&sample.app, "b.txt", "bee\n");
+    let (plain, keeping) = offered(&sample.app);
+    assert!(!plain.available());
+    assert_eq!(keeping.blockers, vec![blocked("b.txt")]);
+
+    // Staged, then changed again: what is staged is no longer part of the folder's version.
+    write(&sample.app, "b.txt", "bee, changed\n");
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(keeping.blockers, vec![blocked("b.txt")]);
+
+    // The same in the file the pull would overwrite.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, staged")]));
+    git(&sample.app, &["add", "notes.txt"]);
+    write(&sample.app, "notes.txt", ten_lines(&[]));
+    let (plain, keeping) = offered(&sample.app);
+    assert!(!plain.available());
+    assert_eq!(keeping.blockers, vec![blocked("notes.txt")]);
+
+    // Staged, then the next line changed too: what is staged is no longer HEAD's version with
+    // some of the folder's lines, so whether all of it is in the folder is not told.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(8, "eight, staged")]));
+    git(&sample.app, &["add", "notes.txt"]);
+    write(
+        &sample.app,
+        "notes.txt",
+        ten_lines(&[(8, "eight, staged"), (9, "nine, next to it")]),
+    );
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(keeping.blockers, vec![blocked("notes.txt")]);
+
+    // A new file staged, then changed.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    write(&sample.app, "new.txt", "new, staged\n");
+    git(&sample.app, &["add", "new.txt"]);
+    write(&sample.app, "new.txt", "new, changed\n");
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(keeping.blockers, vec![blocked("new.txt")]);
+
+    // Staged as deleted, but still in the folder: git's own autostash would stop on it.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    git(&sample.app, &["rm", "--quiet", "--cached", "b.txt"]);
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(
+        keeping.blockers,
+        vec![
+            "b.txt is staged as deleted but still in the folder (git rm --cached), which git cannot set aside; commit or unstage it first"
+        ]
+    );
+}
+
+#[test]
+fn a_file_staged_as_the_upstream_has_it_is_no_obstacle() {
+    // A file staged with exactly the upstream's version is no obstacle to git: nothing is
+    // offered, and the plain pull goes ahead and succeeds.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(1, "one, upstream")]));
+    git(&sample.app, &["add", "notes.txt"]);
+    let plain = preview(&context(), &sample.app, &pull("main"), None).unwrap();
+    assert!(plain.available(), "{:?}", plain.blockers);
+    assert!(plain.keep_changes.is_none());
+    let (result, _) = run_with(&context(), &sample.app, &plain, None, &Cancel::new());
+    assert_eq!(result.outcome, Outcome::Done, "{result:?}");
+    assert_eq!(
+        tip(&sample.app, "HEAD"),
+        tip(&sample.app, "refs/remotes/origin/main")
+    );
+}
+
+#[test]
+fn files_in_the_way_that_git_does_not_track_rule_out_keeping_changes() {
+    let sample = keep_sample(&[]);
+    upstream_commit(&sample, |other| {
+        write(other, "notes.txt", ten_lines(&[(1, "one, upstream")]));
+        write(other, "new.txt", "theirs\n");
+        write(other, "dir/inner.txt", "theirs\n");
+    });
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    // Ignored counts as much as untracked; so does a file where a folder has to go.
+    write(&sample.app, "new.txt", "mine, ignored\n");
+    write(&sample.app, ".git/info/exclude", "new.txt\n");
+    write(&sample.app, "dir", "a file, not a folder\n");
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(
+        keeping.blockers,
+        vec![
+            "dir/inner.txt and new.txt are in the way of the pull and not tracked by git (or ignored); git does not set such files aside, so move or remove them first"
+        ]
+    );
+}
+
+#[test]
+fn line_ends_are_compared_as_git_stores_them() {
+    let sample = keep_sample(&[]);
+    git(&sample.app, &["config", "core.autocrlf", "true"]);
+    std::fs::remove_file(sample.app.join("notes.txt")).unwrap();
+    git(&sample.app, &["checkout", "--", "notes.txt"]);
+    assert!(read_text(&sample.app, "notes.txt").contains("\r\n"));
+    upstream_commit(&sample, |other| {
+        write(other, "notes.txt", ten_lines(&[(1, "one, upstream")]));
+    });
+    let crlf = |text: String| text.replace('\n', "\r\n");
+    write(
+        &sample.app,
+        "notes.txt",
+        crlf(ten_lines(&[(9, "nine, mine")])),
+    );
+    let (_, keeping) = offered(&sample.app);
+    assert!(keeping.available(), "{:?}", keeping.blockers);
+    let state = keeping.expected.fast_forward.as_ref().unwrap();
+    // The version as git stores it: line feeds only.
+    assert_eq!(
+        state.merged[0].version,
+        blob_id(&sample.app, &ten_lines(&[(9, "nine, mine")]))
+    );
+    let (result, _) = run_with(&context(), &sample.app, &keeping, None, &Cancel::new());
+    assert_eq!(result.outcome, Outcome::Done, "{result:?}");
+    assert_eq!(
+        read_text(&sample.app, "notes.txt"),
+        crlf(ten_lines(&[(1, "one, upstream"), (9, "nine, mine")]))
+    );
+}
+
+#[test]
+fn a_keeping_run_refuses_when_the_changes_or_the_upstream_moved_since_the_preview() {
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    let (_, keeping) = offered(&sample.app);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, edited")]));
+    let old_tip = tip(&sample.app, "HEAD");
+    let (result, events) = run_with(&context(), &sample.app, &keeping, None, &Cancel::new());
+    assert_eq!(
+        result.outcome,
+        Outcome::Refused {
+            reasons: vec!["the uncommitted changes the pull would keep changed".into()],
+            changed: true
+        }
+    );
+    assert!(events.is_empty(), "nothing ran");
+
+    // The upstream moved on: the fetch shows it, and nothing else is done.
+    let (_, keeping) = offered(&sample.app);
+    commit_file(
+        &sample.other,
+        "notes.txt",
+        &ten_lines(&[(1, "one, upstream"), (5, "five, later")]),
+        "later",
+    );
+    git(&sample.other, &["push", "--quiet"]);
+    let (result, _) = run_with(&context(), &sample.app, &keeping, None, &Cancel::new());
+    assert_eq!(
+        result.outcome,
+        Outcome::Refused {
+            reasons: vec!["origin/main has commits the preview did not see".into()],
+            changed: true
+        },
+        "{result:?}"
+    );
+    assert!(result.steps[1].skipped);
+    assert_eq!(tip(&sample.app, "HEAD"), old_tip);
+    assert_eq!(
+        read_text(&sample.app, "notes.txt"),
+        ten_lines(&[(9, "nine, edited")])
+    );
+    assert_eq!(
+        tip(&sample.app, "refs/remotes/origin/main"),
+        tip(&sample.other, "main")
+    );
+}
+
+#[test]
+fn previewing_a_pull_with_changes_in_its_way_writes_nothing() {
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    write(&sample.app, "b.txt", "bee, mine\n");
+    let before_app = tree_state(&sample.app);
+    let before_origin = tree_state(&sample.origin);
+    for _ in 0..3 {
+        let (_, keeping) = offered(&sample.app);
+        assert!(keeping.available(), "{:?}", keeping.blockers);
+        super::preview(&context(), &sample.app, &keep("main"), None).unwrap();
+    }
+    assert_eq!(
+        tree_state(&sample.app),
+        before_app,
+        "nothing under app (.git included) changed"
+    );
+    assert_eq!(tree_state(&sample.origin), before_origin);
+    // An agent half way through a commit holds the index lock: the preview needs no lock.
+    let lock = sample.app.join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    let (_, keeping) = offered(&sample.app);
+    assert!(keeping.available(), "{:?}", keeping.blockers);
+    assert_eq!(std::fs::read(&lock).unwrap(), b"");
+}
+
+/// Makes app's next fetches from origin run `body` (a shell script's lines) first, on the
+/// remote's side: something that happens after a run read the repository again and before
+/// its fast-forward, where nothing else can be fitted in.
+fn during_the_fetch(sample: &Sample, body: &str) {
+    let program = script(
+        &sample.scratch.path.join("bin/upload-pack"),
+        &format!("#!/bin/sh\n{body}\nexec git upload-pack \"$@\"\n"),
+    );
+    git(
+        &sample.app,
+        &["config", "remote.origin.uploadpack", &path_text(&program)],
+    );
+}
+
+#[test]
+fn a_conflict_when_the_changes_go_back_says_where_they_are() {
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    let (_, keeping) = offered(&sample.app);
+    assert!(keeping.available(), "{:?}", keeping.blockers);
+    // The prediction was right for what it saw; while the run fetches (after it read the
+    // folder again), the first line is changed too, the way the upstream changed it.
+    let notes = sample.app.join("notes.txt");
+    during_the_fetch(
+        &sample,
+        &format!(
+            "printf '{}' > '{}'",
+            ten_lines(&[(1, "one, meanwhile"), (9, "nine, mine")]).replace('\n', "\\n"),
+            path_text(&notes)
+        ),
+    );
+    let old_tip = tip(&sample.app, "HEAD");
+    let (result, _) = run_with(&context(), &sample.app, &keeping, None, &Cancel::new());
+    assert_eq!(
+        result.outcome,
+        Outcome::Failed {
+            restored: Some(false)
+        },
+        "{result:?}"
+    );
+    let stash = tip(&sample.app, "refs/stash");
+    assert_eq!(
+        result.message,
+        format!(
+            "main moved forward to origin/main in app, but putting your changes back conflicted in notes.txt. git marked the conflicts in those files and kept your changes in the stash as well (commit {}, named autostash): resolve the conflicts in an editor and mark them resolved (git add), then drop that stash entry once nothing in it is needed.",
+            &stash[..12]
+        )
+    );
+    assert!(result.details.contains("autostash"), "{}", result.details);
+    assert_eq!(tip(&sample.app, "refs/stash^1"), old_tip);
+    assert!(read_text(&sample.app, "notes.txt").contains("<<<<<<<"));
+    assert!(!git(&sample.app, &["ls-files", "--unmerged"]).is_empty());
+}
+
+#[test]
+fn a_keeping_run_stopped_before_the_changes_go_back_says_they_are_in_merge_autostash() {
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    let (_, keeping) = offered(&sample.app);
+    assert!(keeping.available(), "{:?}", keeping.blockers);
+    // A post-merge hook that hangs, put in while the run fetches: the preview saw none (a
+    // repository with one is never offered this), the fast-forward runs it all the same.
+    let hook = sample.app.join(".git/hooks/post-merge");
+    during_the_fetch(
+        &sample,
+        &format!(
+            "printf '#!/bin/sh\\nsleep 30\\n' > '{0}' && chmod +x '{0}'",
+            path_text(&hook)
+        ),
+    );
+    let context = Context {
+        limits: Limits {
+            network: Duration::from_secs(60),
+            local: Duration::from_secs(2),
+        },
+        ..context()
+    };
+    let started = Instant::now();
+    let (result, _) = run_with(&context, &sample.app, &keeping, None, &Cancel::new());
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(
+        result.outcome,
+        Outcome::Failed {
+            restored: Some(false)
+        },
+        "{result:?}"
+    );
+    let pending = tip(&sample.app, "MERGE_AUTOSTASH");
+    assert_eq!(
+        result.message,
+        format!(
+            "git merge did not finish within 2 s and was stopped. main moved forward to origin/main in app, but your uncommitted changes were not put back: git keeps them in MERGE_AUTOSTASH (commit {}), not in the files. In a terminal in app, git merge --quit moves them to the stash list, and git stash pop puts them back.",
+            &pending[..12]
+        )
+    );
+    assert_eq!(
+        read_text(&sample.app, "notes.txt"),
+        ten_lines(&[(1, "one, upstream")])
+    );
+
+    // While they wait there, git sets no more aside.
+    git(
+        &sample.app,
+        &["config", "--unset", "remote.origin.uploadpack"],
+    );
+    std::fs::remove_file(&hook).unwrap();
+    upstream_commit(&sample, |other| {
+        write(
+            other,
+            "notes.txt",
+            ten_lines(&[(1, "one, upstream"), (5, "five, upstream")]),
+        );
+    });
+    write(
+        &sample.app,
+        "notes.txt",
+        ten_lines(&[(1, "one, upstream"), (10, "ten, mine")]),
+    );
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(
+        keeping.blockers,
+        vec![
+            "changes an earlier pull or merge set aside are still kept in MERGE_AUTOSTASH in app, and git sets no more aside while they are; in a terminal there, git merge --quit moves them to the stash list"
+        ]
+    );
+}
+
+#[test]
+fn a_post_merge_hook_git_would_run_rules_out_keeping_changes() {
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    let refused = "app runs a post-merge hook (post-merge), which git runs while your changes are set aside; gitool keeps no changes around a hook that could change or commit files then";
+
+    // In the hooks folder, executable: git runs it. The plain pull is stopped all the same.
+    let hook = sample.app.join(".git/hooks/post-merge");
+    script(&hook, "#!/bin/sh\nexit 0\n");
+    let (plain, keeping) = offered(&sample.app);
+    assert!(!plain.available());
+    assert_eq!(keeping.blockers, vec![refused]);
+    assert_eq!(
+        keeping.expected.fast_forward.as_ref().unwrap().prediction,
+        KeepPrediction::NotTried
+    );
+
+    // Not executable: git ignores it, and so does this.
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let (_, keeping) = offered(&sample.app);
+    assert!(keeping.available(), "{:?}", keeping.blockers);
+
+    // In the folder `core.hooksPath` names.
+    let elsewhere = sample.scratch.path.join("hooks-elsewhere");
+    script(&elsewhere.join("post-merge"), "#!/bin/sh\nexit 0\n");
+    git(
+        &sample.app,
+        &["config", "core.hooksPath", &path_text(&elsewhere)],
+    );
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(keeping.blockers, vec![refused]);
+
+    // Set in the configuration, by name.
+    git(&sample.app, &["config", "--unset", "core.hooksPath"]);
+    git(&sample.app, &["config", "hook.deps.event", "post-merge"]);
+    git(&sample.app, &["config", "hook.deps.command", "true"]);
+    let (_, keeping) = offered(&sample.app);
+    assert!(
+        keeping.blockers[0].contains("(post-merge: deps)"),
+        "{:?}",
+        keeping.blockers
+    );
+}
+
+#[test]
+fn what_git_cannot_merge_by_content_rules_out_keeping_changes() {
+    // Deleted upstream, changed here.
+    let sample = keep_sample(&[]);
+    upstream_commit(&sample, |other| {
+        std::fs::remove_file(other.join("notes.txt")).unwrap();
+    });
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(
+        keeping.blockers,
+        vec![
+            "your changes cannot be merged by content with what the pull brings in notes.txt (deleted upstream)"
+        ]
+    );
+
+    // Staged as deleted here, changed upstream: what goes back has no file, which cannot
+    // be merged with the upstream's change.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    git(&sample.app, &["rm", "--quiet", "notes.txt"]);
+    let (plain, keeping) = offered(&sample.app);
+    assert!(!plain.available());
+    assert_eq!(
+        keeping.blockers,
+        vec![
+            "your changes cannot be merged by content with what the pull brings in notes.txt (deleted here)"
+        ]
+    );
+
+    // A new file staged here that the upstream adds too, otherwise.
+    let sample = keep_sample(&[]);
+    upstream_commit(&sample, |other| {
+        write(other, "notes.txt", ten_lines(&[(1, "one, upstream")]));
+        write(other, "new.txt", "theirs\n");
+    });
+    write(&sample.app, "new.txt", "mine\n");
+    git(&sample.app, &["add", "new.txt"]);
+    let (plain, keeping) = offered(&sample.app);
+    assert!(!plain.available());
+    assert_eq!(
+        keeping.blockers,
+        vec![
+            "your changes cannot be merged by content with what the pull brings in new.txt (added upstream)"
+        ]
+    );
+
+    // Only its permissions changed here.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    let notes = sample.app.join("notes.txt");
+    std::fs::set_permissions(&notes, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(
+        keeping.blockers,
+        vec![
+            "your changes cannot be merged by content with what the pull brings in notes.txt (its permissions changed here)"
+        ]
+    );
+
+    // A merge driver or a filter for it in the attributes.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    write(
+        &sample.app,
+        ".git/info/attributes",
+        "notes.txt merge=union\n",
+    );
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(
+        keeping.blockers,
+        vec![
+            "your changes cannot be merged by content with what the pull brings in notes.txt (a merge setting is given for it in .gitattributes)"
+        ]
+    );
+    write(
+        &sample.app,
+        ".git/info/attributes",
+        "notes.txt filter=upper\n",
+    );
+    git(&sample.app, &["config", "filter.upper.clean", "cat"]);
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(
+        keeping.blockers,
+        vec![
+            "your changes cannot be merged by content with what the pull brings in notes.txt (a filter is set for it in .gitattributes)"
+        ]
+    );
+
+    // Added with `git add -N`: git cannot set it aside at all.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    write(&sample.app, "later.txt", "to add\n");
+    git(&sample.app, &["add", "--intent-to-add", "later.txt"]);
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(
+        keeping.blockers,
+        vec!["later.txt was added with git add -N, which git cannot set aside"]
+    );
+}
+
+#[test]
+fn keeping_changes_works_in_a_linked_worktree() {
+    let sample = keep_sample(&[]);
+    git(&sample.other, &["switch", "--quiet", "-c", "feat"]);
+    git(&sample.other, &["push", "--quiet", "-u", "origin", "feat"]);
+    git(&sample.app, &["fetch", "--quiet"]);
+    let work = sample.scratch.path.join("work");
+    git(
+        &sample.app,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--track",
+            "-b",
+            "feat",
+            &path_text(&work),
+            "origin/feat",
+        ],
+    );
+    commit_file(
+        &sample.other,
+        "notes.txt",
+        &ten_lines(&[(1, "one, upstream")]),
+        "upstream",
+    );
+    git(&sample.other, &["push", "--quiet"]);
+    git(&sample.app, &["fetch", "--quiet"]);
+    write(&work, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    // The hooks a linked worktree runs are the main checkout's.
+    let hook = sample.app.join(".git/hooks/post-merge");
+    script(&hook, "#!/bin/sh\nexit 0\n");
+    let plain = preview(&context(), &sample.app, &pull("feat"), None).unwrap();
+    let keeping = *plain.keep_changes.clone().expect("offered");
+    assert!(
+        keeping.blockers[0].starts_with("work runs a post-merge hook (post-merge)"),
+        "{:?}",
+        keeping.blockers
+    );
+    std::fs::remove_file(&hook).unwrap();
+    let main_before = picture(&sample.app);
+
+    let plain = preview(&context(), &sample.app, &pull("feat"), None).unwrap();
+    assert!(!plain.available());
+    let keeping = *plain.keep_changes.clone().expect("offered");
+    assert!(keeping.available(), "{:?}", keeping.blockers);
+    assert_eq!(
+        keeping.title,
+        "Pull feat keeping uncommitted changes, in work"
+    );
+    assert_eq!(keeping.steps[1].folder, path_text(&work));
+    let (result, _) = run_with(&context(), &sample.app, &keeping, None, &Cancel::new());
+    assert_eq!(result.outcome, Outcome::Done, "{result:?}");
+    assert_eq!(
+        result.message,
+        "feat moved forward to origin/feat in work; your uncommitted changes were put back."
+    );
+    assert_eq!(
+        read_text(&work, "notes.txt"),
+        ten_lines(&[(1, "one, upstream"), (9, "nine, mine")])
+    );
+    assert_eq!(git(&work, &["diff", "--cached", "--name-only"]), "");
+    assert!(!has_ref(&work, "refs/stash"));
+    assert!(!has_ref(&work, "MERGE_AUTOSTASH"));
+    assert_eq!(
+        picture(&sample.app),
+        main_before,
+        "the main checkout is not touched"
+    );
+}
+
+#[test]
+fn a_submodule_out_of_step_is_no_obstacle_and_rules_out_keeping_changes() {
+    let sample = keep_sample(&[]);
+    // A repository standing for the submodule, with three commits.
+    let source = sample.scratch.path.join("sub-source");
+    std::fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "--quiet"]);
+    identity(&source);
+    let commits: Vec<String> = (1..=3)
+        .map(|n| {
+            commit_file(&source, "s.txt", &format!("{n}\n"), "s");
+            tip(&source, "HEAD")
+        })
+        .collect();
+    // The superproject records it at the first commit (an empty folder where it is not
+    // checked out, as git leaves it); here it is checked out at the second.
+    let record = |commit: &str| {
+        let entry = format!("160000,{commit},sub");
+        git(
+            &sample.other,
+            &["update-index", "--add", "--cacheinfo", &entry],
+        );
+        git(&sample.other, &["commit", "--quiet", "-m", "sub"]);
+        git(&sample.other, &["push", "--quiet"]);
+        git(&sample.app, &["fetch", "--quiet"]);
+    };
+    std::fs::create_dir_all(sample.other.join("sub")).unwrap();
+    record(&commits[0]);
+    git(&sample.app, &["pull", "--quiet", "--ff-only"]);
+    let _ = std::fs::remove_dir(sample.app.join("sub"));
+    git(
+        &sample.scratch.path,
+        &[
+            "clone",
+            "--quiet",
+            &path_text(&source),
+            &path_text(&sample.app.join("sub")),
+        ],
+    );
+    git(
+        &sample.app.join("sub"),
+        &["checkout", "--quiet", &commits[1]],
+    );
+    // origin moves it to the third: git fast-forwards over it all the same.
+    record(&commits[2]);
+    let plain = preview(&context(), &sample.app, &pull("main"), None).unwrap();
+    assert!(plain.available(), "{:?}", plain.blockers);
+    assert!(plain.keep_changes.is_none());
+    let (result, _) = run_with(&context(), &sample.app, &plain, None, &Cancel::new());
+    assert_eq!(result.outcome, Outcome::Done, "{result:?}");
+    assert_eq!(
+        tip(&sample.app, "HEAD"),
+        tip(&sample.app, "refs/remotes/origin/main")
+    );
+    assert_eq!(
+        tip(&sample.app.join("sub"), "HEAD"),
+        commits[1],
+        "untouched"
+    );
+
+    // With a text file in the way as well: keeping is offered, but not with the submodule.
+    upstream_commit(&sample, |other| {
+        write(other, "notes.txt", ten_lines(&[(1, "one, upstream")]));
+    });
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    let (_, keeping) = offered(&sample.app);
+    assert_eq!(
+        keeping.blockers,
+        vec!["the submodule sub has changes, which gitool does not set aside"]
+    );
+}
+
+#[test]
+fn when_it_cannot_be_told_for_sure_git_decides_and_nothing_is_offered() {
+    let warning = "app has uncommitted changes; git stops without changing anything if the pull would overwrite them";
+
+    // Putting the changes back cannot be worked out: a git whose merge-tree is too old.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+    let real = crate::tools::find_in_path("git", &std::env::var_os("PATH").unwrap()).unwrap();
+    let bin = sample.scratch.path.join("old-git");
+    script(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = merge-tree ]; then\n    echo 'usage: git merge-tree <base-tree> <branch1> <branch2>' >&2\n    exit 129\n  fi\ndone\nexec '{}' \"$@\"\n",
+            path_text(&real)
+        ),
+    );
+    let path = format!("{}:{}", path_text(&bin), std::env::var("PATH").unwrap());
+    let environment = crate::tools::ToolEnvironment::build(
+        ShellEnvironment {
+            source: PathSource::LoginShell {
+                shell: "/bin/test-shell".into(),
+            },
+            variables: vec![("PATH".into(), path)],
+        },
+        ManualPaths::default(),
+    );
+    let old = Context {
+        environment: Some(std::sync::Arc::new(environment)),
+        ..context()
+    };
+    let plain = preview(&old, &sample.app, &pull("main"), None).unwrap();
+    let state = plain.expected.fast_forward.as_ref().unwrap();
+    assert_eq!(state.overwritten, vec!["notes.txt"]);
+    assert!(
+        matches!(&state.prediction, KeepPrediction::Unknown { reason } if reason.contains("git 2.38 or later")),
+        "{:?}",
+        state.prediction
+    );
+    assert!(plain.available(), "{:?}", plain.blockers);
+    assert_eq!(plain.warnings, vec![warning]);
+    assert!(plain.keep_changes.is_none());
+    // git says no itself, as it always did.
+    let (result, _) = run_with(&old, &sample.app, &plain, None, &Cancel::new());
+    assert!(
+        matches!(result.outcome, Outcome::Failed { .. }),
+        "{result:?}"
+    );
+    assert!(
+        result.details.contains("would be overwritten"),
+        "{}",
+        result.details
+    );
+
+    // A case not tried against git: a staged change to a file the upstream deleted.
+    let sample = keep_sample(&[]);
+    upstream_commit(&sample, |other| {
+        std::fs::remove_file(other.join("notes.txt")).unwrap();
+    });
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, staged")]));
+    git(&sample.app, &["add", "notes.txt"]);
+    let plain = preview(&context(), &sample.app, &pull("main"), None).unwrap();
+    assert_eq!(
+        plain.expected.fast_forward.as_ref().unwrap().unsure,
+        vec!["notes.txt"]
+    );
+    assert!(plain.available(), "{:?}", plain.blockers);
+    assert_eq!(plain.warnings, vec![warning]);
+    assert!(plain.keep_changes.is_none());
+    let keeping = preview(&context(), &sample.app, &keep("main"), None).unwrap();
+    assert_eq!(
+        keeping.blockers,
+        vec![
+            "whether git would let the pull go ahead over your changes to notes.txt cannot be told for sure; pull without keeping changes and let git decide"
+        ]
+    );
+    let (result, _) = run_with(&context(), &sample.app, &plain, None, &Cancel::new());
+    assert!(
+        matches!(result.outcome, Outcome::Failed { .. }),
+        "git decides: {result:?}"
+    );
+    assert!(
+        result.details.contains("would be overwritten"),
+        "{}",
+        result.details
+    );
+}
+
+#[test]
+fn a_file_deleted_in_the_folder_is_no_obstacle_and_nothing_is_offered() {
+    // git does not refuse: it puts the new version where the deleted file was.
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    std::fs::remove_file(sample.app.join("notes.txt")).unwrap();
+    let plain = preview(&context(), &sample.app, &pull("main"), None).unwrap();
+    assert!(plain.available(), "{:?}", plain.blockers);
+    assert!(plain.keep_changes.is_none());
+    let keeping = preview(&context(), &sample.app, &keep("main"), None).unwrap();
+    assert_eq!(
+        keeping.blockers,
+        vec![
+            "as last fetched, the pull would not overwrite any uncommitted change in app; pull without keeping changes"
+        ]
+    );
+    let (result, _) = run_with(&context(), &sample.app, &plain, None, &Cancel::new());
+    assert_eq!(result.outcome, Outcome::Done, "{result:?}");
+    assert_eq!(
+        read_text(&sample.app, "notes.txt"),
+        ten_lines(&[(1, "one, upstream")])
+    );
 }

@@ -41,7 +41,6 @@ import { SessionCount } from "@/features/sessions/SessionBits"
 import { SessionsDrawer } from "@/features/sessions/SessionsDrawer"
 import { useUncommitted } from "@/features/staging/queries"
 import { UncommittedView } from "@/features/staging/UncommittedView"
-import { words as stagingWords } from "@/features/staging/words"
 import { detailDiffView } from "@/features/tasks/detail-probe"
 import { buildTaskList, findTask, locationLabel, shortId } from "@/features/tasks/model"
 import { ChangesSummary, Where } from "@/features/tasks/TaskBits"
@@ -69,7 +68,6 @@ type Props = {
 type TabPlan =
   | {
       tab: "uncommitted"
-      label: string
       source: DiffSource
       /** The checkout whose index the ticks write. */
       folder: string
@@ -106,7 +104,6 @@ function planTabs(
     const repository = overview.repository.path
     tabs.push({
       tab: "uncommitted",
-      label: stagingWords.tab,
       source: { kind: "uncommitted", repo: path, repository },
       folder: path,
       changes:
@@ -140,11 +137,10 @@ function planTabs(
 
 /**
  * A tab's name, read when drawn so that it follows a switch of language (the plan is kept
- * while the overview stays the same). The Uncommitted tab's is the staging interface's own
- * word (`label`), translated with that interface.
+ * while the overview stays the same).
  */
 function tabLabel(plan: TabPlan, t: TFunction): string {
-  if (plan.tab === "uncommitted") return plan.label
+  if (plan.tab === "uncommitted") return t("staging.tab.uncommitted")
   if (plan.tab === "committed") return t("tasks.detail.committed", { base: plan.base })
   return t("tasks.detail.commits")
 }

@@ -2,6 +2,7 @@ import { t } from "@/i18n"
 import type { Operation } from "@/lib/bindings/Operation"
 import type { Outcome } from "@/lib/bindings/Outcome"
 import type { OutputLine } from "@/lib/bindings/OutputLine"
+import type { Preview } from "@/lib/bindings/Preview"
 import type { PullRequest } from "@/lib/bindings/PullRequest"
 import type { RunEvent } from "@/lib/bindings/RunEvent"
 import type { Upstream } from "@/lib/bindings/Upstream"
@@ -25,8 +26,30 @@ export function menuKinds(
 }
 
 export function operationFor(kind: MenuKind, branch: string): Operation {
+  if (kind === "pull") return { kind, branch, keepChanges: false }
   return kind === "openPullRequest" ? { kind, branch, form: null } : { kind, branch }
 }
+
+/** The pull that keeps the uncommitted changes a fast-forward would overwrite. */
+export const keepsChanges = (operation: Operation): boolean =>
+  operation.kind === "pull" && operation.keepChanges
+
+/**
+ * Whether a preview offers the pull that keeps the uncommitted changes in its way and that
+ * pull can run: the plain pull is then blocked by those changes, and the dialog offers this
+ * one instead.
+ */
+export const keepOffered = (preview: Preview): boolean =>
+  preview.keepChanges !== null && preview.keepChanges.blockers.length === 0
+
+/**
+ * What "Look again" or "Try again" reads after a run: a pull that kept the changes goes back
+ * to the plain pull, whose preview offers keeping them again if they are still in the way.
+ */
+export const forLookingAgain = (operation: Operation): Operation =>
+  operation.kind === "pull" && operation.keepChanges
+    ? { ...operation, keepChanges: false }
+    : operation
 
 type Kind = Operation["kind"]
 
@@ -55,7 +78,8 @@ const RUNNING = {
 } as const satisfies Record<Kind, string>
 
 /** The word on the button that runs it. */
-export const verb = (operation: Operation): string => t(VERBS[operation.kind])
+export const verb = (operation: Operation): string =>
+  keepsChanges(operation) ? t("operations.verb.pullKeepingChanges") : t(VERBS[operation.kind])
 
 /** What the button says while it runs. */
 export const runningLabel = (operation: Operation): string => t(RUNNING[operation.kind])

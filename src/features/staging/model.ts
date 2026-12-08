@@ -90,6 +90,66 @@ export function headPress(data: Uncommitted): {
 /** The head box's entry among the ticks on their way (`Pending`): no record has this key. */
 export const HEAD_BOX = "\u0000head"
 
+/**
+ * A folder's box's entry among the ticks on their way, by the folder's path. Kept apart from
+ * the records' keys (paths): a file deleted where a folder of that name now is has the
+ * folder's path for its key.
+ */
+export const folderBoxKey = (folder: string) => `\u0000folder:${folder}`
+
+/**
+ * Whether a file is in a folder of the tree, at any depth: the folder by its path from the top
+ * (a row that stands for several folders, `a/b/c`, by the deepest). `src/login.ts` is not in
+ * `src/login`.
+ */
+export const inFolder = (folder: string, path: string) => path.startsWith(`${folder}/`)
+
+/**
+ * The box of every folder of the tree, by its path: as the head box is for the whole list, over
+ * the files in the folder at any depth, shown or folded away. Unticked while none of them has
+ * anything staged, ticked once every one is staged whole, partly otherwise; a file with
+ * unresolved conflicts counts as not staged (any conflict stops all ticking, so its box is
+ * disabled then anyway). The staged changes the files no longer show are not in the tree and
+ * count for no folder. One pass over the files: `files` is every record, each as the list draws
+ * its box now.
+ */
+export function folderBoxes(
+  files: ReadonlyArray<Pick<UncommittedFile, "path" | "staged" | "whole">>
+): Map<string, BoxState> {
+  const seen = new Map<string, { all: boolean; none: boolean }>()
+  for (const file of files) {
+    const staged = file.whole?.reason === "conflicted" ? "none" : file.staged
+    for (let at = file.path.indexOf("/"); at !== -1; at = file.path.indexOf("/", at + 1)) {
+      const folder = file.path.slice(0, at)
+      const so = seen.get(folder)
+      if (so === undefined) seen.set(folder, { all: staged === "all", none: staged === "none" })
+      else {
+        so.all &&= staged === "all"
+        so.none &&= staged === "none"
+      }
+    }
+  }
+  const boxes = new Map<string, BoxState>()
+  for (const [folder, { all, none }] of seen)
+    boxes.set(folder, all ? "checked" : none ? "unchecked" : "mixed")
+  return boxes
+}
+
+/**
+ * What a press on a folder's box does to the list as it is: what a press on the head box does
+ * (`headPress`), to the files in the folder at any depth only. With every one of them staged
+ * whole, unstage them all; otherwise stage every one not staged whole. One operation, each path
+ * once, files with unresolved conflicts left out; the staged changes the files no longer show
+ * are not in the folder.
+ */
+export function folderPress(data: Uncommitted, folder: string): ReturnType<typeof headPress> {
+  return headPress({
+    ...data,
+    files: data.files.filter((file) => inFolder(folder, file.path)),
+    hidden: [],
+  })
+}
+
 /** Whether a file's lines can be picked one by one, as the core says. */
 export const byLines = (file: UncommittedFile) => file.whole === null && file.lines !== null
 

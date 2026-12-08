@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { parsePatch } from "@/features/diff/patch"
 import type { DiffSession } from "@/features/diff/session"
 import { changedLines } from "@/features/staging/lines"
-import { HEAD_BOX } from "@/features/staging/model"
+import { HEAD_BOX, folderBoxKey } from "@/features/staging/model"
 import type { Operation } from "@/lib/bindings/Operation"
 import type { RunResult } from "@/lib/bindings/RunResult"
 import type { Uncommitted } from "@/lib/bindings/Uncommitted"
@@ -1022,5 +1022,173 @@ describe("the list's box while a tick is on its way", () => {
     controller.clickFile("src/a.ts")
     await idle(controller)
     expect(seen).toEqual(["none", "none faint", "all"])
+  })
+})
+
+/** A file in a folder below src. */
+const deep = (over: Partial<UncommittedFile> = {}) =>
+  file({ path: "src/deep/c.ts", fingerprint: "c0", ...over })
+
+/** Each folder's box as drawn, by path, with a mark for the faint one. */
+const boxes = (controller: InstanceType<typeof StagingController>) =>
+  Object.fromEntries(
+    [...controller.folderStates()].map(([folder, box]) => [
+      folder,
+      controller.pending.get().has(folderBoxKey(folder)) ? `${box} faint` : box,
+    ])
+  )
+
+describe("a folder's box in the tree", () => {
+  it("stages every file in it not staged whole, in one operation, faint until through", async () => {
+    runs.length = 0
+    const { controller } = controllerWith([
+      listOf([file({ staged: "all" }), binary(), fileB({ staged: "partly" }), deep()]),
+      listOf([
+        file({ staged: "all" }),
+        binary({ staged: "all", fingerprint: "p1" }),
+        fileB({ staged: "all", fingerprint: "b1" }),
+        deep({ staged: "all", fingerprint: "c1" }),
+      ]),
+    ])
+    expect(boxes(controller)).toEqual({ src: "mixed", "src/deep": "unchecked" })
+    controller.clickFolder("src")
+    // The folder's box, the folder in it and every file in them are faint.
+    expect([...controller.pending.get().keys()].toSorted()).toEqual(
+      [
+        folderBoxKey("src"),
+        folderBoxKey("src/deep"),
+        "src/a.ts",
+        "src/art.png",
+        "src/b.ts",
+        "src/deep/c.ts",
+      ].toSorted()
+    )
+    expect(boxes(controller)).toEqual({ src: "mixed faint", "src/deep": "unchecked faint" })
+    expect(controller.listState("src/deep/c.ts")).toEqual({ staged: "none", faint: true })
+    await idle(controller)
+    expect(runs).toEqual([
+      {
+        kind: "stage",
+        files: [
+          { path: "src/art.png", fingerprint: "p0", pick: { kind: "file" } },
+          { path: "src/b.ts", fingerprint: "b0", pick: { kind: "file" } },
+          { path: "src/deep/c.ts", fingerprint: "c0", pick: { kind: "file" } },
+        ],
+      },
+    ])
+    expect(boxes(controller)).toEqual({ src: "checked", "src/deep": "checked" })
+  })
+
+  it("unstages every file in it when every one is staged whole, nothing outside it", async () => {
+    runs.length = 0
+    const { controller } = controllerWith([
+      listOf([file(), deep({ staged: "all" }), deep({ path: "src/deep/d.ts", staged: "all" })]),
+    ])
+    controller.clickFolder("src/deep")
+    // The folder around it is not taken whole: drawn as it was until the list is read back.
+    expect(boxes(controller)).toEqual({ src: "mixed", "src/deep": "checked faint" })
+    expect(controller.listState("src/a.ts")).toEqual({ staged: "none", faint: false })
+    await idle(controller)
+    expect(runs).toEqual([
+      {
+        kind: "unstage",
+        files: [
+          { path: "src/deep/c.ts", fingerprint: "c0", pick: { kind: "file" } },
+          { path: "src/deep/d.ts", fingerprint: "c0", pick: { kind: "file" } },
+        ],
+      },
+    ])
+  })
+
+  it("is decided on the list read after the tick before it", async () => {
+    runs.length = 0
+    const { controller } = controllerWith([
+      listOf([deep(), deep({ path: "src/deep/d.ts", staged: "all", fingerprint: "d0" })]),
+      listOf([
+        deep({ staged: "all", fingerprint: "c1" }),
+        deep({ path: "src/deep/d.ts", staged: "all", fingerprint: "d0" }),
+      ]),
+    ])
+    // c.ts ticked first, then the folder: by then every file in it is staged.
+    controller.clickFile("src/deep/c.ts")
+    controller.clickFolder("src/deep")
+    await idle(controller)
+    expect(kinds()).toEqual(["stage", "unstage"])
+    expect(picksOf(1).map((pick) => [pick.path, pick.fingerprint])).toEqual([
+      ["src/deep/c.ts", "c1"],
+      ["src/deep/d.ts", "d0"],
+    ])
+  })
+
+  it("sends nothing when there is nothing to change in it", async () => {
+    runs.length = 0
+    const conflicted = deep({
+      status: "unmerged",
+      staged: "all",
+      whole: { reason: "conflicted", words: "unresolved conflicts" },
+      lines: null,
+    })
+    const { controller } = controllerWith([listOf([file(), conflicted])])
+    controller.clickFolder("src/deep")
+    await idle(controller)
+    expect(runs).toEqual([])
+  })
+
+  it("is faint with every folder while the head box's tick is on its way", async () => {
+    runs.length = 0
+    const { controller } = controllerWith([listOf([file(), deep()])])
+    controller.clickAll()
+    expect(boxes(controller)).toEqual({ src: "unchecked faint", "src/deep": "unchecked faint" })
+    await idle(controller)
+  })
+
+  it("is not where a Shift-click on a file's box starts from", async () => {
+    runs.length = 0
+    const { controller } = controllerWith([listOf([file(), binary(), fileB()])])
+    controller.clickFolder("src")
+    controller.clickFile("src/b.ts", true)
+    await idle(controller)
+    // The folder's own operation, then src/b.ts alone, as a plain click.
+    expect(picksOf(1)).toEqual([{ path: "src/b.ts", fingerprint: "b0", pick: { kind: "file" } }])
+  })
+
+  it("starts no range for a Shift-click after it, nor does the head box", async () => {
+    for (const between of ["folder", "all"] as const) {
+      runs.length = 0
+      const { controller } = controllerWith([listOf([file(), binary(), fileB()])])
+      controller.clickFile("src/a.ts")
+      if (between === "folder") controller.clickFolder("src")
+      else controller.clickAll()
+      controller.clickFile("src/b.ts", true)
+      await idle(controller)
+      // Not a.ts to b.ts: b.ts alone, as a plain click.
+      expect(picksOf(2)).toEqual([{ path: "src/b.ts", fingerprint: "b0", pick: { kind: "file" } }])
+    }
+  })
+
+  it("shows a press on a line number in a file in it at once, never faint", async () => {
+    runs.length = 0
+    const { controller } = controllerWith([listOf([file()]), listOf([twoStaged()])])
+    expect(boxes(controller)).toEqual({ src: "unchecked" })
+    controller.sendDrag(range(5, 4), fileDiff)
+    expect(boxes(controller)).toEqual({ src: "mixed" })
+    await idle(controller)
+    expect(boxes(controller)).toEqual({ src: "mixed" })
+  })
+})
+
+describe("a list read again", () => {
+  it("redraws nothing when only the stamp of its index is new", () => {
+    const first = listOf([file()])
+    const { controller } = controllerWith([first])
+    const changes = { count: 0 }
+    controller.data.subscribe(() => {
+      changes.count += 1
+    })
+    // As the query keeps it: every part the same as before, the stamp new.
+    controller.setData({ ...first, indexStamp: "new" })
+    expect(changes.count).toBe(0)
+    controller.setData({ ...first, files: [file({ staged: "all" })] })
+    expect(changes.count).toBe(1)
   })
 })

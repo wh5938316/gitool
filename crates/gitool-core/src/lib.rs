@@ -8,6 +8,7 @@ pub mod diff;
 mod git;
 pub mod github;
 pub mod guard;
+mod index_stamp;
 pub mod opener;
 pub mod operations;
 mod process;

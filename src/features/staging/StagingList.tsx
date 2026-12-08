@@ -1,5 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { memo, useMemo } from "react"
+import { useTranslation } from "react-i18next"
 
 import { TriangleWarningIcon } from "@/components/icons"
 import { InfoTip } from "@/components/info-tip"
@@ -28,9 +29,8 @@ import { FILE_HEADER_HEIGHT } from "@/features/diff/options"
 import type { DiffSession } from "@/features/diff/session"
 import { useStore } from "@/features/diff/store"
 import type { Pending, StagingController } from "@/features/staging/controller"
-import { HEAD_BOX, boxOf } from "@/features/staging/model"
+import { type BoxState, HEAD_BOX, boxOf, folderBoxKey } from "@/features/staging/model"
 import { StageBox } from "@/features/staging/StageBox"
-import { words } from "@/features/staging/words"
 import type { HiddenChange } from "@/lib/bindings/HiddenChange"
 import type { UncommittedFile } from "@/lib/bindings/UncommittedFile"
 import { cn } from "@/lib/utils"
@@ -40,6 +40,8 @@ type Row =
   | Extract<TreeRow, { kind: "folder" }>
   | { kind: "hidden-head" }
   | { kind: "hidden"; change: HiddenChange }
+
+const NO_FOLDERS: ReadonlyMap<string, BoxState> = new Map()
 
 function rowKey(row: Row): string {
   if (row.kind === "hidden-head") return "h"
@@ -90,6 +92,7 @@ const FileRow = memo(function FileRow({
   order: ReadonlyArray<string> | undefined
   controller: StagingController
 }) {
+  const { t } = useTranslation()
   const { file, key, depth } = row
   const box = boxOf(staged)
   return (
@@ -112,21 +115,25 @@ const FileRow = memo(function FileRow({
             render={
               <span
                 data-stage-conflict={key}
-                aria-label={words.conflicted(file.path)}
+                aria-label={t("staging.list.conflicted", { path: file.path })}
                 className="grid size-3.5 shrink-0 place-items-center text-err [&_svg]:size-3.5"
               />
             }
           >
             <TriangleWarningIcon />
           </TooltipTrigger>
-          <TooltipContent>{words.conflictedTip}</TooltipContent>
+          <TooltipContent>{t("staging.list.conflictedHelp")}</TooltipContent>
         </Tooltip>
       ) : (
         <StageBox
           state={box}
           pending={pending}
           disabled={blocked}
-          label={file.staged === "all" ? words.unstageFile(file.path) : words.stageFile(file.path)}
+          label={
+            file.staged === "all"
+              ? t("staging.list.unstageFile", { path: file.path })
+              : t("staging.list.stageFile", { path: file.path })
+          }
           onTick={(shift) => {
             controller.clickFile(key, shift, order)
           }}
@@ -146,12 +153,51 @@ const FileRow = memo(function FileRow({
   )
 })
 
+/**
+ * A folder's box in the tree: every file in it, at any depth (`StagingController.clickFolder`).
+ * Shift makes no difference to it.
+ */
+function FolderBox({
+  folder,
+  state,
+  pending,
+  blocked,
+  controller,
+}: {
+  folder: string
+  state: BoxState
+  pending: boolean
+  blocked: boolean
+  controller: StagingController
+}) {
+  const { t } = useTranslation()
+  return (
+    <span className="flex" data-folder-box={folder}>
+      <StageBox
+        state={state}
+        pending={pending}
+        disabled={blocked}
+        label={
+          state === "checked"
+            ? t("staging.list.unstageFolder", { folder })
+            : t("staging.list.stageFolder", { folder })
+        }
+        onTick={() => {
+          controller.clickFolder(folder)
+        }}
+      />
+    </span>
+  )
+}
+
 /** One row of the list, of whichever kind. */
 function RowView({
   row,
   top,
   current,
   pending,
+  folders,
+  tree,
   blocked,
   order,
   onFold,
@@ -161,11 +207,16 @@ function RowView({
   top: number
   current: string | undefined
   pending: Pending
+  /** Every folder's box, by its path (`StagingController.folderStates`). */
+  folders: ReadonlyMap<string, BoxState>
+  /** The list shows the tree: the hidden changes' icons line up with the top files'. */
+  tree: boolean
   blocked: boolean
   order: ReadonlyArray<string> | undefined
   onFold: (path: string) => void
   controller: StagingController
 }) {
+  const { t } = useTranslation()
   const style = { height: ROW_HEIGHT, transform: `translateY(${top}px)` }
   // Read on every list render (it follows the ticks on their way and the list read back).
   const view = row.kind === "file" ? controller.listState(row.key) : undefined
@@ -182,7 +233,28 @@ function RowView({
         controller={controller}
       />
     )
-  if (row.kind === "folder") return <FolderRow row={row} top={top} tickRoom onToggle={onFold} />
+  if (row.kind === "folder") {
+    const state = folders.get(row.path)
+    return (
+      <FolderRow
+        row={row}
+        top={top}
+        tickRoom
+        tick={
+          state === undefined ? undefined : (
+            <FolderBox
+              folder={row.path}
+              state={state}
+              pending={pending.has(folderBoxKey(row.path))}
+              blocked={blocked}
+              controller={controller}
+            />
+          )
+        }
+        onToggle={onFold}
+      />
+    )
+  }
   if (row.kind === "hidden-head")
     return (
       <div
@@ -191,8 +263,8 @@ function RowView({
         className="absolute inset-x-0 top-0 flex items-end gap-1.5 px-3 pb-1 text-label font-medium tracking-wide text-muted-foreground uppercase"
         style={style}
       >
-        {words.hiddenHeading}
-        <InfoTip>{words.hiddenTip}</InfoTip>
+        {t("staging.list.hiddenHeading")}
+        <InfoTip>{t("staging.bar.hiddenHelp")}</InfoTip>
       </div>
     )
   const { change } = row
@@ -207,12 +279,12 @@ function RowView({
         state="checked"
         pending={pending.has(`hidden:${change.path}`)}
         disabled={blocked}
-        label={words.unstageHidden(change.path)}
+        label={t("staging.list.unstageHidden", { path: change.path })}
         onTick={() => {
           controller.unstageHidden(change)
         }}
       />
-      <FileLead path={change.path} depth={undefined} />
+      <FileLead path={change.path} depth={tree ? 0 : undefined} />
       <Name path={change.path} tree={false} />
       <InfoTip>{change.words}</InfoTip>
       <StatusLetter status={change.status} />
@@ -224,10 +296,10 @@ function RowView({
  * The changes beside the Uncommitted diff, from the core's list (not the diff's): every file
  * with its tick (runs of lines and single lines are ticked in the diff), files only ticked whole
  * with the reason a hover away, and at the end the staged changes the files no longer show.
- * As a flat list by path or as a tree of folders (the switch in its heading); the staged changes
- * the files no longer show are flat at the end either way, and folders have no tick in this
- * version. The box in the heading ticks every file at once, or unticks everything staged.
- * Only the rows in view are rendered.
+ * As a tree of folders or a flat list by path (the switch in its heading); the staged changes
+ * the files no longer show are flat at the end either way. The box in the heading ticks every
+ * file at once, or unticks everything staged; a folder's box in the tree does the same for the
+ * files in it. Only the rows in view are rendered.
  */
 export function StagingList({
   controller,
@@ -236,6 +308,7 @@ export function StagingList({
   controller: StagingController
   session: DiffSession
 }) {
+  const { t } = useTranslation()
   const data = useStore(controller.data)
   const pending = useStore(controller.pending)
   const current = useStore(session.currentPath)
@@ -244,6 +317,7 @@ export function StagingList({
   const blocked = (data?.uncommitted.blockers.length ?? 0) > 0
   // Recomputed whenever the list or the ticks on their way change (both read above).
   const all = data === undefined ? undefined : controller.headState()
+  const folders = tree ? controller.folderStates() : NO_FOLDERS
 
   const files = useListFiles(
     useMemo(() => (data?.records ?? []).map(({ key, file }) => ({ key, path: file.path })), [data])
@@ -294,7 +368,7 @@ export function StagingList({
 
   return (
     <nav
-      aria-label={words.listLabel}
+      aria-label={t("diff.list.label")}
       data-staging-list={tree ? "tree" : "list"}
       className="flex w-72 shrink-0 flex-col border-r border-line bg-card-2"
     >
@@ -309,7 +383,7 @@ export function StagingList({
               state={all}
               pending={pending.has(HEAD_BOX)}
               disabled={blocked}
-              label={all === "checked" ? words.unstageAll : words.stageAll}
+              label={all === "checked" ? t("staging.list.unstageAll") : t("staging.list.stageAll")}
               onTick={() => {
                 controller.clickAll()
               }}
@@ -318,8 +392,10 @@ export function StagingList({
         )}
         <span className="min-w-0 truncate font-medium text-fg">
           {data === undefined
-            ? words.filesHeading
-            : words.files(data.uncommitted.files.length + data.uncommitted.hidden.length)}
+            ? t("diff.list.title")
+            : t("diff.list.files", {
+                count: data.uncommitted.files.length + data.uncommitted.hidden.length,
+              })}
         </span>
         <ViewSwitch className="ml-auto" />
       </div>
@@ -334,6 +410,8 @@ export function StagingList({
                 top={item.start}
                 current={current}
                 pending={pending}
+                folders={folders}
+                tree={tree}
                 blocked={blocked}
                 order={order}
                 onFold={toggle}

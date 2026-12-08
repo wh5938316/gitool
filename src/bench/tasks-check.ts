@@ -5,6 +5,7 @@ import { judgeRun, trackedChecks } from "@/bench/frames"
 import { checkPathLabel, hoveredPath, pathsShownWhole } from "@/bench/paths-check"
 import { hover, key as pressKey, leave, press, rightClick } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { setPreference } from "@/features/appearance/preferences"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { type FileEntry, entryFor } from "@/features/diff/state"
 import { replaceClipboard } from "@/features/paths/clipboard"
@@ -359,19 +360,21 @@ async function mainPhase(
 
   log("paths")
   // Shown short: the repository's in the header, its checkouts' in the rows; whole on hover,
-  // copied whole on click. The sidebar's link shows it on hover.
+  // copied whole on click. The sidebar's link shows none on hover (the owner asked for no
+  // tooltip there; its menu copies the path).
   const samplePaths = [manifest.repo, ...manifest.locations.map((location) => location.path)]
   const header = await checkPathLabel(
     one(`header [data-path-label="${attr(manifest.repo)}"]`),
     manifest.repo,
     samplePaths
   )
-  const sidebarLink = one(`aside [data-path-tooltip="${attr(manifest.repo)}"]`)
-  const sidebarHover = sidebarLink === null ? undefined : await hoveredPath(sidebarLink)
+  const sidebarLink = sidebarItem(manifest.repo)?.querySelector("a")
+  const sidebarHover =
+    sidebarLink === null || sidebarLink === undefined ? null : await hoveredPath(sidebarLink)
   report["paths"] = { ...header.report, sidebarHover }
   checks["taskListShowsNoWholePath"] = header.noWholePathOnThePage
-  checks["pathHoverShowsTheWholePath"] =
-    header.hoverShowsTheWholePath && sidebarHover === manifest.repo
+  checks["pathHoverShowsTheWholePath"] = header.hoverShowsTheWholePath
+  checks["sidebarRowShowsNoPathOnHover"] = sidebarLink != null && sidebarHover === undefined
   checks["pathClickCopiesTheWholePath"] = header.clickCopiesTheWholePath
   checks["pathTooltipShowsItUncut"] = header.tooltipShowsItUncut
   checks["pathLabelDoesNotMove"] = header.nothingMovesOnHoverOrCopy
@@ -816,6 +819,9 @@ export async function runTasksCheck(
   }
   step = "starting"
   timeouts = []
+  // The detail's lists flat, whatever the default view is: the rows counted and looked for
+  // (`compareFiles`, the committed tab's first file) are the flat list's.
+  setPreference("fileList", "list")
   const run = () =>
     args.phase === "archive"
       ? archivePhase(router, args, checks, report)

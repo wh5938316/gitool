@@ -20,12 +20,16 @@ export type Preferences = {
   fileList: FileListView
 }
 
-/** The lists start flat, as they were before there was a tree (and as the self-tests expect). */
+/**
+ * The lists start as a tree (the owner, 2026-12-08); a person who chose the flat list keeps it,
+ * since a choice is kept as it was made. Self-tests start from these too, in memory: a check
+ * that reads the rows' order or shape sets the view it needs first.
+ */
 const DEFAULTS: Preferences = {
   colorScheme: "system",
   motion: "system",
   language: "system",
-  fileList: "list",
+  fileList: "tree",
 }
 /** "theme" is the key the colour scheme was kept under before there was a setting. */
 const KEYS = {

@@ -24,6 +24,7 @@ import {
 } from "@/bench/line-marks"
 import { type FrameStats, nextFrame, waitUntilHighlighted, waitUntilPainted } from "@/bench/measure"
 import { within } from "@/bench/wait"
+import { setPreference } from "@/features/appearance/preferences"
 import { useDocumentColorScheme } from "@/features/diff/color-scheme"
 import { FileHeaderNote } from "@/features/diff/FileHeaderNote"
 import { FileList } from "@/features/diff/FileList"
@@ -344,6 +345,9 @@ async function measure(
 
 /** Runs the measurement; see `LineMarksArgs`. */
 export async function runLineMarksCheck(args: LineMarksArgs): Promise<Report> {
+  // The flat file list, as when the earlier numbers were taken (the default is now the tree):
+  // set before anything is mounted.
+  setPreference("fileList", "list")
   const { checks, decidedAt } = trackedChecks()
   const report: Report = { check: "line-marks", triggers: args.triggers, checks }
   step = "starting"

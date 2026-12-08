@@ -86,9 +86,10 @@ and its header is drawn at; it must equal that row's height).
 
 The changed-file lists beside a diff (`src/features/diff/FileList.tsx`, and
 `src/features/staging/StagingList.tsx` with its ticks) show each file's type icon, and switch
-between a flat list and a tree of folders (the switch at the right of their heading, kept on
-this machine, flat by default). In the tree, a folder holding nothing but one folder is one row
-with it (`crates/doc-extract`); folders fold, and stay folded while that diff is open. The type
+between a tree of folders and a flat list (the switch at the right of their heading, kept on
+this machine, a tree by default). In the tree, a folder holding nothing but one folder is one row
+with it (`crates/doc-extract`); folders fold, and stay folded while that diff is open. In the
+Uncommitted list a folder has a box of its own, for every file in it at any depth. The type
 icons are Symbols' (miguelsolorio/vscode-symbols, MIT), drawn as images from
 `public/file-icons/` with the licence beside them; `scripts/file-icons/update.ts` copies them
 and writes the table of names and extensions (`src/features/diff/file-icons.json`) from one
@@ -108,10 +109,10 @@ The interface is in English or Simplified Chinese, chosen in Settings → Appear
 means Chinese when the system's first preferred language is any Chinese, English otherwise.
 Switching changes the page at once, without a reload. The words come from `src/i18n/en.ts`
 (the source) and `src/i18n/zh-Hans.json` (translated from it by Codex and reviewed; see
-`docs/i18n.md` for how to add a text and how translations are made and checked). Not
-translated yet: the task page's own parts (`TaskDetail.tsx`), the diff view, the operation
-dialogs, the sentences the core writes (operation previews, refusals, git's own errors), the
-native menu bar and system dialogs. Tests and self-tests always run in English.
+`docs/i18n.md` for how to add a text and how translations are made and checked). Every page's
+own words are translated, the staging and commit interface included. Not translated yet: the
+sentences the core writes (operation previews, refusals, git's own errors), shown as they are,
+and the native menu bar. Tests and self-tests always run in English.
 
 ```sh
 node scripts/i18n/export.ts --out <dir>          # entries without Chinese, in batches
@@ -131,6 +132,20 @@ changing reads that checkout's status, and a diff on screen compares a cheap fin
 reloads in place only when its content moved, no sooner after its last load than ten times
 what that load took (two seconds per MB of patch; between 1 s and 60 s). Refreshes of one
 repository never overlap. Regaining focus still refetches what is on screen.
+
+A checkout's list of uncommitted changes on screen is read again too, except after a change of
+its index alone that the list already shows: a tick, which the staging controller reads back
+itself. The watcher says when nothing but a checkout's index changed in a burst, with a stamp of
+what the index holds then, and every list read carries the stamp of the index it was read from
+(the same before its first read of the index and after its last, or none). The stamp
+(`crates/gitool-core/src/index_stamp.rs`) is taken from the index file's entries (path, mode,
+object, stage, the flags that change what git reports), not its times or size: a `git status`
+that only refreshes file times keeps it, two changes within one second do not. Files changed
+too, refs moved, a merge, rebase, cherry-pick, revert or bisect starting, moving on or ending
+(its markers in the checkout's git directory, the ones the list reads: what can be ticked
+changes with them, the index need not), events lost, a split index, a stamp that differs or is
+missing: read as before. A report that comes before the controller's own read still costs both
+reads.
 
 gitool's own reads never cause a refresh: git runs with `--no-optional-locks`, and in the
 git directory only the files git writes when something changed count. Writes to ignored
@@ -351,6 +366,30 @@ pass on to hooks):
 | Open a pull request            | the push above when the branch is not pushed or has unpushed commits, then `gh pr create --repo=github.com/<owner>/<name> --base=<base> --head=<x> --title=<title> --body-file=- [--draft]` with the description on stdin                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Stage, unstage (a checkout)    | per file, the index entry it gets: new versions put together from some lines are written with `git hash-object -w -t blob --no-filters --stdin` (several: `--stdin-paths`, from files in the temporary folder), entries set back to HEAD's or removed with `git update-index --add -z --index-info`, whole files taken from the folder with `git update-index --add --remove -z --stdin` (what `git add` does for them). Paths on stdin, never as arguments. No hooks, no network; a held `index.lock` fails the step once, with git's words                                                                                    |
 | Commit (a checkout)            | `git -c i18n.commitEncoding=UTF-8 commit --cleanup=whitespace --untracked-files=no --file=-` with the message on stdin: only what is staged, the repository's hooks, identity and signing; never `-a`, `--amend`, `--allow-empty` or `--no-verify`                                                                                                                                                                                                                                                                                                                                                                              |
+
+**Pull, keeping uncommitted changes** (`operations/keep.rs`). When, as last fetched, git would
+certainly refuse a pull's fast-forward because it would overwrite uncommitted changes in the
+branch's folder (only the cases tried against git count, see `keep::verdict`; anything else,
+a folder that cannot be read or a prediction that cannot be made leaves the pull to git, as
+before), the pull is unavailable and its dialog offers the pull that keeps them instead: the
+same fetch, then `git -c branch.<b>.mergeOptions= merge --ff-only --no-squash --autostash
+--no-overwrite-ignore <commit>` to the very commit the preview saw (git sets the changes aside,
+fast-forwards, and puts them back with `git stash apply`, without `--index`, as the folder had
+them). What is staged comes back with its content but not staged (a new file stays added); the
+dialog warns of it. It is offered only when no staged content is missing from the folder (staged,
+then changed again or undone: it would be lost), no file is staged as deleted while still in
+the folder (`git rm --cached`: git's own autostash stops on it), there is no `git add -N` entry, conflict,
+changed submodule or leftover `MERGE_AUTOSTASH`, git would run no post-merge hook (it runs while
+the changes are set aside), nothing git does not track is in the way, every file changed on both
+sides is a text file both only edited (no `filter` or `merge` attribute), and putting the
+changes back is predicted to be clean. The prediction writes only into a
+throwaway object directory and index: the folder's versions of those files as `git hash-object
+-w --stdin-paths` stores them, a tree of the old tip with them (`read-tree`, `update-index
+--index-info`, `write-tree`) and a commit on the old tip (`commit-tree`), which `git merge-tree
+--write-tree` merges with the upstream (git 2.38 or later; older: not offered). When the fetch
+shows the upstream moved on, nothing more is done. git exits 0 when putting the changes back
+conflicts, so afterwards the run looks for unmerged files, a new stash entry and
+`MERGE_AUTOSTASH`, and says where the changes are.
 
 Pull request state is `gh pr list --repo=github.com/<owner>/<name> --state=all --limit=200
 --json=number,state,isDraft,title,headRefName,headRefOid,baseRefName,url,isCrossRepository,updatedAt`
@@ -584,10 +623,11 @@ or a terminal staged shows ticked too.
   (`headBlob`, `worktreeBlob`); otherwise both are read again and the bar says so. A refusal or
   a failure stays in the bar (git's own words) until the next tick, and the status pill says it.
 - A tick never reloads the diff: the uncommitted fingerprint leaves out what staging changes, so
-  the watcher's report of the index only reads the list again. A whole untracked file ticked
-  (or unticked again) too: its section of the patch is the same either way, and the fingerprint
-  takes an untracked file as the entry of a file added to the index (in path order), so it does
-  not move. The file's section stays where the diff had it (at the end, with the untracked
+  the watcher's report of the index only reads the checkout's status and compares the
+  fingerprint; the list read back by the controller is not read again (see Watching). A whole
+  untracked file ticked (or unticked again) too: its section of the patch is the same either
+  way, and the fingerprint takes an untracked file as the entry of a file added to the index (in
+  path order), so it does not move. The file's section stays where the diff had it (at the end, with the untracked
   files) until the diff is next read; a range (Shift) follows the order on screen.
 - Every diff item whose `index` line names both sides by their full ids (the Uncommitted diff's)
   has a highlight cache key (`highlightKey` in `src/features/diff/patch.ts`): a file scrolled

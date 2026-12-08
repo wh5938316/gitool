@@ -27,6 +27,9 @@ export type OperationsArgs = {
   pullRequests: { open: number; merged: number; moved: number; created: number }
   createdUrl: string
   conflictFile: string
+  /** The folder feat/keep is checked out in, and the file with uncommitted changes there. */
+  keepFolder: string
+  keepFile: string
   /** The description typed into the pull request form; the runner compares gh's stdin. */
   body: string
 }
@@ -433,6 +436,56 @@ async function appPhase(
     pullBehind.steps.some((display) => display.includes("--no-write-fetch-head .")) &&
     (await confirmAndWaitDone("pulling feat/behind", "feat/behind moved forward")) &&
     (await eventually("feat/behind to be even", () => rowData("feat/behind", "pushPull") === ""))
+
+  log("app: a pull with uncommitted changes in its way, keeping them")
+  await openRowMenu("feat/keep")
+  await required("the actions of feat/keep to be asked", actionsReady)
+  const keepItem = openMenuItem("operation-pull")
+  report["keepMenu"] =
+    `${keepItem?.dataset["available"] ?? ""}: ${keepItem?.querySelector("[data-action-detail]")?.textContent ?? ""}`
+  checks["aPullItsChangesStandInTheWayOfStaysOfferedInTheMenu"] =
+    keepItem?.dataset["available"] === "true" &&
+    keepItem.querySelector("[data-action-detail]")?.textContent === "Can keep your changes and pull"
+  if (keepItem !== null) press(keepItem)
+  await required("the offer to keep the changes", () => one("[data-keep-changes]") !== null)
+  const keepPull = await readDialog("pull keeping changes")
+  report["keepPull"] = keepPull
+  const keepButton = () => one('[data-dialog="operation"] [data-action="operation-keep-changes"]')
+  checks["aPullTheChangesStandInTheWayOfOffersToKeepThem"] =
+    keepPull.title === `Pull feat/keep, in ${args.keepFolder}` &&
+    keepPull.blockers.some((line) =>
+      line.includes(`would overwrite uncommitted changes to ${args.keepFile}`)
+    ) &&
+    one('[data-keep-changes="available"]') !== null &&
+    one(`[data-keep-file="${attr(args.keepFile)}"]`) !== null &&
+    keepPull.steps.some((display) => display.includes("merge --ff-only --no-squash --autostash")) &&
+    one('[data-dialog="operation"] [data-action="operation-confirm"]') === null &&
+    keepButton()?.hasAttribute("disabled") === false
+  // The change is staged: offered all the same, with a warning that it comes back unstaged.
+  checks["stagedChangesAreKeptWithAWarning"] =
+    one("[data-keep-warning]")?.textContent.includes(`${args.keepFile} has staged changes`) ===
+      true && keepButton()?.hasAttribute("disabled") === false
+  keepButton()?.click()
+  checks["keepingChangesPullsAndPutsThemBack"] =
+    (await eventually(
+      "pulling feat/keep, keeping the changes, to be done",
+      () =>
+        dialog() === null &&
+        pill()?.textContent.includes("your uncommitted changes were put back") === true,
+      60_000
+    )) && (await eventually("feat/keep to be even", () => rowData("feat/keep", "pushPull") === ""))
+
+  log("app: uncommitted changes that would conflict are not kept")
+  await fromRowMenu("feat/keep-clash", "operation-pull")
+  await required("the offer to keep the changes", () => one("[data-keep-changes]") !== null)
+  const clash = await readDialog("pull with changes that would conflict")
+  report["keepClash"] = clash
+  checks["changesThatWouldConflictAreNotKept"] =
+    one('[data-keep-changes="unavailable"]') !== null &&
+    one(`[data-keep-changes] [data-conflict="${attr(args.keepFile)}"]`) !== null &&
+    all("[data-keep-blocker]").some((line) => line.textContent.includes("would conflict")) &&
+    keepButton()?.hasAttribute("disabled") === true
+  await noDialog()
 
   log("app: push")
   await fromRowMenu("feat/clean", "operation-push")

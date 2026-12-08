@@ -11,8 +11,9 @@
 //! - gitool's own reads write nothing: every git call runs with `--no-optional-locks`, and
 //!   in a git directory only the files git writes when something really changed count (an
 //!   allow list: `HEAD`, `index`, branches and remote-tracking refs, `packed-refs`,
-//!   `config`, the worktree list). Objects, logs, lock files, fsmonitor cookies and anything
-//!   else there are ignored.
+//!   `config`, the worktree list, and the markers of a merge, rebase, cherry-pick, revert or
+//!   bisect under way). Objects, logs, lock files, fsmonitor cookies and anything else there
+//!   are ignored.
 //! - Changes to ignored files (a build's output, installed dependencies) are not changes:
 //!   `git check-ignore` sorts them out once per burst, and directories it reports ignored are
 //!   remembered, so that later events under them are dropped as they arrive, before they
@@ -33,6 +34,8 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::git::{self, GitError};
+use crate::index_stamp;
+use crate::staging::read::UNDER_WAY;
 use crate::worktree;
 
 /// A burst of events is reported once it has been quiet this long.
@@ -77,6 +80,20 @@ pub struct RepositoryChange {
     pub refs: bool,
     /// Checkouts whose working tree or index changed, as `Location.path` has them.
     pub locations: Vec<String>,
+    /// Of `locations`, those where nothing but the index changed (no file of the working tree,
+    /// no ignore rules, no events lost), with what the index held once the burst was over. A
+    /// list read since that has the same stamp already shows it (see `index_stamp`).
+    pub index_only: Vec<IndexOnly>,
+}
+
+/// A checkout whose index alone changed, and the stamp of what it holds now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct IndexOnly {
+    /// As in `RepositoryChange::locations`.
+    pub location: String,
+    pub stamp: String,
 }
 
 /// One report: everything that changed since the last.
@@ -311,6 +328,8 @@ struct LocationLayout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Layout {
     common_dir: PathBuf,
+    /// How the repository names objects (`sha1`, `sha256`): to read its indexes.
+    object_format: String,
     locations: Vec<LocationLayout>,
 }
 
@@ -345,6 +364,7 @@ fn canonical(path: &Path) -> Option<PathBuf> {
 fn read_layout(root: &Path) -> Result<Layout, GitError> {
     let locations = worktree::locations(root)?;
     let mut common_dir = None;
+    let mut object_format = None;
     let mut layouts = Vec::with_capacity(locations.len());
     for location in locations {
         let path = PathBuf::from(&location.path);
@@ -360,6 +380,7 @@ fn read_layout(root: &Path) -> Result<Layout, GitError> {
                         "--path-format=absolute",
                         "--git-dir",
                         "--git-common-dir",
+                        "--show-object-format",
                     ],
                 )?;
                 let text = String::from_utf8_lossy(&raw);
@@ -368,6 +389,9 @@ fn read_layout(root: &Path) -> Result<Layout, GitError> {
                 let common = lines.next().map(Path::new).and_then(canonical);
                 if common_dir.is_none() {
                     common_dir = common;
+                }
+                if object_format.is_none() {
+                    object_format = lines.next().map(str::to_owned);
                 }
                 ((!location.bare).then_some(dir), own)
             }
@@ -384,6 +408,7 @@ fn read_layout(root: &Path) -> Result<Layout, GitError> {
     })?;
     Ok(Layout {
         common_dir,
+        object_format: object_format.unwrap_or_default(),
         locations: layouts,
     })
 }
@@ -397,6 +422,9 @@ enum Target {
     Worktrees,
     /// The index of a checkout.
     Index(usize),
+    /// A marker of a command under way in a checkout (`MERGE_HEAD`, `rebase-merge/`…, as the
+    /// list of uncommitted changes reads them): it started, moved on or ended.
+    UnderWay(usize),
     /// The ignore rules of every checkout (`info/exclude`).
     Rules,
     /// A file in a checkout's working tree, relative to it.
@@ -459,6 +487,11 @@ fn route(repos: &[RepoState], path: &Path) -> Option<(usize, Target)> {
     ))
 }
 
+/// Whether `name` (a file or folder in a checkout's git directory) marks a command under way.
+fn under_way(name: &str) -> bool {
+    UNDER_WAY.iter().any(|(marker, _)| *marker == name)
+}
+
 /// What a path inside a git directory means; `None` for everything not on the allow list.
 fn git_target(layout: &Layout, relative: &Path) -> Option<Target> {
     let parts: Vec<&str> = relative
@@ -483,7 +516,16 @@ fn git_target(layout: &Layout, relative: &Path) -> Option<Target> {
         ["index"] => main().map(Target::Index),
         ["refs", "heads" | "remotes", ..] | ["reftable", ..] => Some(Target::Refs),
         ["info", "exclude"] => Some(Target::Rules),
+        [marker, ..] if under_way(marker) => main().map(Target::UnderWay),
         ["worktrees"] | ["worktrees", _] => Some(Target::Worktrees),
+        ["worktrees", name, marker, ..] if under_way(marker) => {
+            let admin = layout.common_dir.join("worktrees").join(name);
+            let location = layout
+                .locations
+                .iter()
+                .position(|location| location.admin_dir.as_deref() == Some(admin.as_path()));
+            Some(location.map_or(Target::Worktrees, Target::UnderWay))
+        }
         ["worktrees", name, file] => {
             let admin = layout.common_dir.join("worktrees").join(name);
             let location = layout
@@ -505,6 +547,11 @@ fn git_target(layout: &Layout, relative: &Path) -> Option<Target> {
 #[derive(Debug, Default)]
 struct LocationPending {
     index: bool,
+    /// A command under way started, moved on or ended: what can be ticked changed.
+    under_way: bool,
+    /// Any file of the working tree changed (one not known to be ignored): with the index,
+    /// this is not a change of the index alone.
+    files: bool,
     /// A `.gitignore` changed: the checkout's status may have changed, and what is known to
     /// be ignored may no longer be.
     rules: bool,
@@ -519,7 +566,7 @@ struct LocationPending {
 impl LocationPending {
     /// Whether this already counts as a change, whatever the paths turn out to be.
     fn decided(&self) -> bool {
-        self.index || self.rules || self.overflowed
+        self.index || self.under_way || self.rules || self.overflowed
     }
 }
 
@@ -609,6 +656,13 @@ impl RepoState {
             Target::Index(location) => {
                 self.pending.locations.entry(location).or_default().index = true
             }
+            Target::UnderWay(location) => {
+                self.pending
+                    .locations
+                    .entry(location)
+                    .or_default()
+                    .under_way = true
+            }
             Target::File(location, relative) => {
                 let rules = relative.file_name() == Some(".gitignore".as_ref());
                 if !rules
@@ -620,6 +674,7 @@ impl RepoState {
                     return false;
                 }
                 let pending = self.pending.locations.entry(location).or_default();
+                pending.files = true;
                 if rules {
                     pending.rules = true;
                 } else if !pending.decided() {
@@ -925,6 +980,7 @@ impl State {
                     return;
                 }
                 let pending = repo.pending.locations.entry(location).or_default();
+                pending.files = true;
                 if !pending.decided() {
                     if pending.overflow_dirs.len() < PATHS_PER_BURST {
                         pending.overflow_dirs.insert(relative);
@@ -1178,6 +1234,7 @@ impl State {
             }
         }
         let mut locations = Vec::new();
+        let mut index_only = Vec::new();
         let location_count = self.repos[index].layout.locations.len();
         for location_index in 0..location_count {
             let repo = &mut self.repos[index];
@@ -1215,6 +1272,19 @@ impl State {
                 false
             };
             if relevant {
+                let repo = &self.repos[index];
+                let stamp = index_alone(
+                    &repo.layout,
+                    location_index,
+                    &pending,
+                    pending.locations.get(&location_index),
+                );
+                if let Some(stamp) = stamp {
+                    index_only.push(IndexOnly {
+                        location: key.clone(),
+                        stamp,
+                    });
+                }
                 locations.push(key);
             }
         }
@@ -1227,8 +1297,32 @@ impl State {
             repository_path: repo.repository.path.clone(),
             refs: pending.refs,
             locations,
+            index_only,
         })
     }
+}
+
+/// The stamp of a checkout's index when nothing but its index changed in a burst (read now,
+/// once the burst is over); `None` when anything else did too (a file of the working tree, the
+/// ignore rules, a marker of a command under way, events lost), or the index cannot be read so.
+fn index_alone(
+    layout: &Layout,
+    location_index: usize,
+    pending: &Pending,
+    location: Option<&LocationPending>,
+) -> Option<String> {
+    let location = location?;
+    let more = location.files
+        || location.under_way
+        || location.rules
+        || location.overflowed
+        || !location.paths.is_empty()
+        || !location.overflow_dirs.is_empty();
+    if pending.everything || !location.index || more {
+        return None;
+    }
+    let admin_dir = layout.locations.get(location_index)?.admin_dir.as_ref()?;
+    index_stamp::of(&admin_dir.join("index"), &layout.object_format)
 }
 
 enum Settled {
@@ -1390,6 +1484,32 @@ mod tests {
                 .join("logs/HEAD")),
             None
         );
+        // Every marker the list reads, in the main checkout's git directory and in a linked
+        // one's, a folder's files too.
+        for (marker, _) in UNDER_WAY {
+            assert_eq!(
+                at(&git_dir.join(marker)),
+                Some(Target::UnderWay(0)),
+                "{marker}"
+            );
+            assert_eq!(
+                at(&git_dir.join("worktrees").join(&linked_name).join(marker)),
+                Some(Target::UnderWay(1)),
+                "{marker} of the linked worktree"
+            );
+        }
+        assert_eq!(
+            at(&git_dir.join("rebase-merge/done")),
+            Some(Target::UnderWay(0))
+        );
+        assert_eq!(
+            at(&git_dir
+                .join("worktrees")
+                .join(&linked_name)
+                .join("rebase-apply/next")),
+            Some(Target::UnderWay(1))
+        );
+        assert_eq!(at(&git_dir.join("MERGE_HEAD.lock")), None);
         for noise in [
             "objects/ab/cdef",
             "logs/HEAD",
@@ -1404,6 +1524,55 @@ mod tests {
         assert_eq!(at(&repo), Some(Target::Root));
         assert_eq!(at(&inside), Some(Target::Worktrees));
         assert_eq!(at(Path::new("/elsewhere/file")), None);
+    }
+
+    #[test]
+    fn a_change_of_the_index_alone_carries_its_stamp() {
+        let scratch = scratch();
+        let repo = repo_with_commit(&scratch);
+        let mut repos = state_for(vec![(1, &repo)]);
+        let layout = repos[0].layout.clone();
+        assert_eq!(layout.object_format, "sha1");
+        let index = layout.locations[0].admin_dir.clone().unwrap().join("index");
+        let now = Instant::now();
+        let file = || Target::File(0, PathBuf::from("a.txt"));
+        let mut alone = |targets: Vec<Target>, everything: bool| {
+            for target in targets {
+                assert!(repos[0].record(target, now));
+            }
+            let mut pending = std::mem::take(&mut repos[0].pending);
+            pending.everything = everything;
+            index_alone(&layout, 0, &pending, pending.locations.get(&0))
+        };
+
+        let stamp = alone(vec![Target::Index(0)], false);
+        assert!(stamp.is_some());
+        assert_eq!(stamp, index_stamp::of(&index, "sha1"));
+        // A file of the working tree in the same burst, before the index or after it.
+        assert_eq!(alone(vec![file(), Target::Index(0)], false), None);
+        assert_eq!(alone(vec![Target::Index(0), file()], false), None);
+        let rules = Target::File(0, PathBuf::from(".gitignore"));
+        assert_eq!(alone(vec![Target::Index(0), rules], false), None);
+        // A marker of a command under way, with the index or after it.
+        assert_eq!(
+            alone(vec![Target::Index(0), Target::UnderWay(0)], false),
+            None
+        );
+        assert_eq!(
+            alone(vec![Target::UnderWay(0), Target::Index(0)], false),
+            None
+        );
+        // Events lost: anything may have changed. In the git directory or above the checkout
+        // (`everything`), or in a folder of the working tree (kept as its directory).
+        assert_eq!(alone(vec![Target::Index(0)], true), None);
+        // Files alone: no index change to stamp.
+        assert_eq!(alone(vec![file()], false), None);
+        // What `lost_under` leaves for a folder of the working tree, with the index changed.
+        let mut lost = Pending::default();
+        let location = lost.locations.entry(0).or_default();
+        location.index = true;
+        location.overflow_dirs.insert(PathBuf::from("src"));
+        assert_eq!(index_alone(&layout, 0, &lost, lost.locations.get(&0)), None);
     }
 
     #[test]
@@ -1787,6 +1956,259 @@ mod tests {
             .wait_for(Duration::from_secs(6), |batch| batch.list)
             .expect("the folder coming back is reported");
         assert_eq!(watcher.status().repositories, 1);
+    }
+
+    /// A tick made through the operations entry, the list read after it, and the watcher's
+    /// report of it: the index alone, with the stamp the list read carries (whether or not the
+    /// read wrote the index again on its way). Then someone else's `git add`: the index alone
+    /// with another stamp; and an edit with its `git add`: not the index alone.
+    #[test]
+    fn a_tick_is_reported_as_the_index_alone_with_the_stamp_the_list_read() {
+        use crate::operations::{self, Context, Limits, Operation, Outcome};
+        use crate::staging::{self, FilePick, Pick};
+
+        let scratch = scratch();
+        let repo = repo_with_commit(&scratch);
+        write(&repo, "a.txt", "one\nTWO\n");
+        write(&repo, "new.txt", "new\n");
+        let key = path_text(&repo);
+        let before = staging::uncommitted(&repo).unwrap();
+        let (watcher, batches) = Collector::start();
+        watcher.set_repositories(vec![WatchedRepository {
+            id: 1,
+            path: key.clone(),
+        }]);
+        batches.quiet();
+
+        let files = before
+            .files
+            .iter()
+            .map(|file| FilePick {
+                path: file.path.clone(),
+                fingerprint: file.fingerprint.clone(),
+                pick: Pick::File,
+            })
+            .collect();
+        let context = Context {
+            environment: None,
+            gh: None,
+            limits: Limits {
+                network: Duration::from_secs(60),
+                local: Duration::from_secs(60),
+            },
+        };
+        let result = operations::run_now(&context, &repo, &Operation::Stage { files }, &mut |_| {});
+        assert!(matches!(result.outcome, Outcome::Done), "{result:?}");
+        let read = staging::uncommitted(&repo).unwrap();
+        let stamp = read
+            .index_stamp
+            .clone()
+            .expect("the read knows the index it read");
+        let batch = batches
+            .wait_for(Duration::from_secs(5), |batch| {
+                changed_location(batch, &key)
+            })
+            .expect("the tick is reported");
+        let change = &batch.repositories[0];
+        assert!(!change.refs);
+        assert_eq!(
+            change.index_only,
+            vec![IndexOnly {
+                location: key.clone(),
+                stamp: stamp.clone(),
+            }]
+        );
+        // A rewrite of the index by the read itself, if it came apart from the tick's: the
+        // same stamp.
+        for later in batches.gather(Duration::from_millis(1500)) {
+            for change in later.repositories {
+                assert_eq!(change.locations, vec![key.clone()]);
+                assert_eq!(change.index_only.len(), 1);
+                assert_eq!(change.index_only[0].stamp, stamp);
+            }
+        }
+
+        // Someone else's `git add`, the edit reported first.
+        write(&repo, "a.txt", "one\nthree\n");
+        batches
+            .wait_for(Duration::from_secs(5), |batch| {
+                changed_location(batch, &key)
+            })
+            .expect("the edit is reported");
+        batches.quiet();
+        git(&repo, &["add", "a.txt"]);
+        let batch = batches
+            .wait_for(Duration::from_secs(5), |batch| {
+                changed_location(batch, &key)
+            })
+            .expect("the add is reported");
+        let other = &batch.repositories[0].index_only;
+        assert_eq!(other.len(), 1);
+        assert_ne!(other[0].stamp, stamp);
+        assert_eq!(
+            staging::uncommitted(&repo).unwrap().index_stamp.as_ref(),
+            Some(&other[0].stamp)
+        );
+
+        // An edit and its `git add` in one burst.
+        batches.quiet();
+        write(&repo, "a.txt", "four\n");
+        git(&repo, &["add", "a.txt"]);
+        let batch = batches
+            .wait_for(Duration::from_secs(5), |batch| {
+                changed_location(batch, &key)
+            })
+            .expect("the edit and its add are reported");
+        assert!(batch.repositories[0].index_only.is_empty());
+    }
+
+    /// The same in a linked worktree (its index is in the common git directory's
+    /// `worktrees/<name>`), where agents work.
+    #[test]
+    fn a_tick_in_a_linked_worktree_is_reported_with_its_stamp() {
+        use crate::operations::{self, Context, Limits, Operation, Outcome};
+        use crate::staging::{self, FilePick, Pick};
+
+        let scratch = scratch();
+        let repo = repo_with_commit(&scratch);
+        let linked = scratch.path.join("linked");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "feat",
+                &path_text(&linked),
+            ],
+        );
+        write(&linked, "new.txt", "new\n");
+        let key = path_text(&linked);
+        let before = staging::uncommitted(&linked).unwrap();
+        let (watcher, batches) = Collector::start();
+        watcher.set_repositories(vec![WatchedRepository {
+            id: 1,
+            path: path_text(&repo),
+        }]);
+        batches.quiet();
+        let files = before
+            .files
+            .iter()
+            .map(|file| FilePick {
+                path: file.path.clone(),
+                fingerprint: file.fingerprint.clone(),
+                pick: Pick::File,
+            })
+            .collect();
+        let context = Context {
+            environment: None,
+            gh: None,
+            limits: Limits {
+                network: Duration::from_secs(60),
+                local: Duration::from_secs(60),
+            },
+        };
+        let result =
+            operations::run_now(&context, &linked, &Operation::Stage { files }, &mut |_| {});
+        assert!(matches!(result.outcome, Outcome::Done), "{result:?}");
+        let stamp = staging::uncommitted(&linked)
+            .unwrap()
+            .index_stamp
+            .expect("the read knows the index it read");
+        let batch = batches
+            .wait_for(Duration::from_secs(5), |batch| {
+                changed_location(batch, &key)
+            })
+            .expect("the tick is reported");
+        let change = &batch.repositories[0];
+        assert_eq!(
+            change.locations,
+            vec![key.clone()],
+            "the main checkout did not change"
+        );
+        assert_eq!(
+            change.index_only,
+            vec![IndexOnly {
+                location: key,
+                stamp,
+            }]
+        );
+    }
+
+    /// A merge started and given up with the index as it was (`-s ours --no-commit`): only
+    /// `MERGE_HEAD` and its like come and go, and the list's blockers with them. Each is a
+    /// change of the checkout, never of its index alone, in the main checkout and in a linked
+    /// worktree (whose markers are in `worktrees/<name>`).
+    #[test]
+    fn a_merge_started_or_given_up_with_the_same_index_is_not_the_index_alone() {
+        let scratch = scratch();
+        let repo = repo_with_commit(&scratch);
+        git(&repo, &["switch", "--quiet", "-c", "other"]);
+        write(&repo, "b.txt", "other\n");
+        commit_all(&repo, "other");
+        git(&repo, &["switch", "--quiet", "main"]);
+        write(&repo, "c.txt", "main\n");
+        commit_all(&repo, "main");
+        let linked = scratch.path.join("linked");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "feat",
+                &path_text(&linked),
+                "main",
+            ],
+        );
+        let (watcher, batches) = Collector::start();
+        watcher.set_repositories(vec![WatchedRepository {
+            id: 1,
+            path: path_text(&repo),
+        }]);
+        batches.quiet();
+        for checkout in [&repo, &linked] {
+            let key = path_text(checkout);
+            let blocked = || {
+                !crate::staging::uncommitted(checkout)
+                    .unwrap()
+                    .blockers
+                    .is_empty()
+            };
+            for (step, args, blocks) in [
+                (
+                    "a merge started",
+                    &[
+                        "merge",
+                        "--quiet",
+                        "-s",
+                        "ours",
+                        "--no-commit",
+                        "--no-ff",
+                        "other",
+                    ][..],
+                    true,
+                ),
+                ("the merge given up", &["merge", "--abort"][..], false),
+            ] {
+                batches.quiet();
+                git(checkout, args);
+                assert_eq!(blocked(), blocks, "{step} in {key}");
+                let batch = batches
+                    .wait_for(Duration::from_secs(5), |batch| {
+                        changed_location(batch, &key)
+                    })
+                    .unwrap_or_else(|| panic!("{step} in {key} is reported"));
+                for change in &batch.repositories {
+                    assert!(
+                        change.index_only.iter().all(|only| only.location != key),
+                        "{step} in {key}: {change:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

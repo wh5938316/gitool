@@ -3,10 +3,11 @@
 //! make. The repositories are deleted afterwards; nothing outside them is touched (offline
 //! mode: no global git configuration, no repository outside the temporary folder changed).
 //!
-//!   cargo run --release -p gitool-core --example staging [-- <runs>]
+//!   cargo run --release -p gitool-core --example staging [-- <runs> [end-to-end]]
 //!
 //! Prints what each preview and run said (the folder written as `<sample>`), whether each
-//! check held, and the timings: the median of `<runs>` (5 by default).
+//! check held, and the timings: the median of `<runs>` (5 by default). `end-to-end` runs only
+//! the last part: one tick as the app goes through it, with a real watcher on the sample.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,6 +17,8 @@ use gitool_core::diff::{self, DiffTarget, PatchStreamOptions};
 use gitool_core::guard;
 use gitool_core::operations::{self, Cancel, Context, Limits, Operation, Outcome, RunResult};
 use gitool_core::staging::{self, FilePick, LineSpan, Pick, Side, Staged, Uncommitted};
+use gitool_core::status;
+use gitool_core::watch::{self, ChangeBatch, RepositoryChange};
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -815,10 +818,161 @@ fn many_ticks(root: &Path, runs: usize, count: usize, checks: &mut Checks) {
     );
 }
 
+/// A tick, made from the list as it is.
+type TickOf<'a> = dyn Fn(&Uncommitted) -> Operation + 'a;
+
+/// One tick end to end, as the app goes through it, with `count` uncommitted files (a third of
+/// them new): the operation; the staging controller reading the list back; and what each of the
+/// watcher's reports of it sets off on the page (`src/features/live/refresh.ts`): the checkout's
+/// status (its counts), the Uncommitted diff comparing its fingerprint, and the list read again,
+/// which the page skips when the report is of the index alone with the stamp the controller's
+/// read carries. A real watcher on the sample makes the reports. Git processes per step.
+fn end_to_end(root: &Path, count: usize, checks: &mut Checks) {
+    println!("one tick end to end, {count} uncommitted files (a third new), a watcher on them:");
+    let repo = new_repo(root, &format!("end-to-end-{count}"));
+    let tracked = count * 2 / 3;
+    let lines_of = |n: usize, version: &str| -> String {
+        (0..40)
+            .map(|line| {
+                if line % 10 == 3 {
+                    format!("let v_{n}_{line} = \"{version}\";\n")
+                } else {
+                    format!("// file {n}, line {line}\n")
+                }
+            })
+            .collect()
+    };
+    for n in 0..tracked {
+        write(&repo, &format!("src/m_{n:04}.rs"), lines_of(n, "old"));
+    }
+    commit_all(&repo, "first");
+    for n in 0..tracked {
+        write(&repo, &format!("src/m_{n:04}.rs"), lines_of(n, "new"));
+    }
+    for n in tracked..count {
+        write(&repo, &format!("new/n_{n:04}.rs"), lines_of(n, "fresh"));
+    }
+    let key = repo.display().to_string();
+    let (sender, receiver) = std::sync::mpsc::channel::<ChangeBatch>();
+    let watcher = watch::Watcher::start(move |batch| {
+        let _ = sender.send(batch);
+    })
+    .expect("the watcher");
+    watcher.set_repositories(vec![watch::WatchedRepository {
+        id: 1,
+        path: key.clone(),
+    }]);
+    // Reports until none has come for `quiet`.
+    let reports = |quiet: Duration| -> Vec<ChangeBatch> {
+        let mut batches = Vec::new();
+        while let Ok(batch) = receiver.recv_timeout(quiet) {
+            batches.push(batch);
+        }
+        batches
+    };
+    reports(Duration::from_millis(1500));
+    let counted = |work: &mut dyn FnMut()| {
+        let before = gitool_core::git_processes_started();
+        work();
+        gitool_core::git_processes_started() - before
+    };
+    let index = repo.join(".git/index");
+    let new_file = format!("new/n_{tracked:04}.rs");
+    let ticks: [(&str, Box<TickOf>); 4] = [
+        (
+            "a new file whole",
+            Box::new(|state| Operation::Stage {
+                files: vec![pick(state, &new_file, Pick::File)],
+            }),
+        ),
+        (
+            "a tracked file whole",
+            Box::new(|state| Operation::Stage {
+                files: vec![pick(state, "src/m_0000.rs", Pick::File)],
+            }),
+        ),
+        (
+            "one line",
+            Box::new(|state| Operation::Stage {
+                files: vec![pick(state, "src/m_0001.rs", spans(&[(Side::Old, 4, 4)]))],
+            }),
+        ),
+        (
+            "every file (select-all)",
+            Box::new(|state| {
+                let mut seen = std::collections::HashSet::new();
+                Operation::Stage {
+                    files: state
+                        .files
+                        .iter()
+                        .filter(|listed| listed.staged != Staged::All)
+                        .filter(|listed| seen.insert(listed.path.clone()))
+                        .map(|listed| pick(state, &listed.path, Pick::File))
+                        .collect(),
+                }
+            }),
+        ),
+    ];
+    for (name, operation) in &ticks {
+        let state = staging::uncommitted(&repo).expect("state");
+        // What reading the list before set off (a refresh of the index) is not this tick's.
+        reports(Duration::from_millis(1500));
+        let operation = operation(&state);
+        let tick = counted(&mut || {
+            let result = operations::run_now(&context(), &repo, &operation, &mut |_| {});
+            checks.check(result.outcome == Outcome::Done, name);
+        });
+        let written = std::fs::read(&index).expect("the index");
+        let mut read = None;
+        let started = Instant::now();
+        let list = counted(&mut || read = Some(staging::uncommitted(&repo).expect("state")));
+        let list_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let rewrote = std::fs::read(&index).expect("the index") != written;
+        let stamp = read.and_then(|read| read.index_stamp);
+        let batches = reports(Duration::from_millis(2500));
+        let changes: Vec<&RepositoryChange> = batches
+            .iter()
+            .flat_map(|batch| &batch.repositories)
+            .filter(|change| change.locations.contains(&key))
+            .collect();
+        let kept = !changes.is_empty()
+            && changes.iter().all(|change| {
+                !change.refs
+                    && change
+                        .index_only
+                        .iter()
+                        .any(|only| only.location == key && Some(&only.stamp) == stamp.as_ref())
+            });
+        let status = counted(&mut || {
+            status::location_status(&repo).expect("status");
+        });
+        let fingerprint = counted(&mut || {
+            diff::fingerprint(&repo, &DiffTarget::Uncommitted).expect("fingerprint");
+        });
+        let reported = changes.len();
+        let reads_before = 1 + reported;
+        let reads_after = if kept { 1 } else { reads_before };
+        let others = (status + fingerprint) * reported;
+        println!(
+            "  {name}: {reported} report(s), the index alone with the read's stamp: {kept}; the read rewrote the index: {rewrote}"
+        );
+        println!(
+            "    list reads {reads_before} -> {reads_after} ({list_ms:.0} ms, {list} git each); git processes {} -> {} (the tick {tick}, status {status} and fingerprint {fingerprint} per report)",
+            tick + list * reads_before + others,
+            tick + list * reads_after + others,
+        );
+        checks.check(
+            kept,
+            &format!("{name}: the report is of what the list read back"),
+        );
+    }
+}
+
 fn main() {
     let runs: usize = std::env::args()
         .nth(1)
         .map_or(5, |text| text.parse().expect("a number of runs"));
+    let only_end_to_end = std::env::args().nth(2).as_deref() == Some("end-to-end");
     guard::enable();
     let root = std::env::temp_dir()
         .canonicalize()
@@ -829,12 +983,16 @@ fn main() {
         failed: Vec::new(),
         passed: 0,
     };
-    walkthrough(&root, &mut checks);
-    big_files(&root, runs, &mut checks);
-    many_files(&root, runs, &mut checks);
-    many_untracked(&root, runs, &mut checks);
-    many_ticks(&root, runs, 300, &mut checks);
-    many_ticks(&root, runs, 1000, &mut checks);
+    if !only_end_to_end {
+        walkthrough(&root, &mut checks);
+        big_files(&root, runs, &mut checks);
+        many_files(&root, runs, &mut checks);
+        many_untracked(&root, runs, &mut checks);
+        many_ticks(&root, runs, 300, &mut checks);
+        many_ticks(&root, runs, 1000, &mut checks);
+    }
+    end_to_end(&root, 120, &mut checks);
+    end_to_end(&root, 1000, &mut checks);
     std::fs::remove_dir_all(&root).expect("the sample folder goes");
     println!(
         "checks: {} passed, {} failed",

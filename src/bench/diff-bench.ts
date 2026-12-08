@@ -13,6 +13,7 @@ import {
   waitUntilPainted,
 } from "@/bench/measure"
 import { profileViewerMethods } from "@/bench/profile-methods"
+import { setPreference } from "@/features/appearance/preferences"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { entryFor } from "@/features/diff/state"
 import { backend } from "@/lib/backend"
@@ -369,6 +370,9 @@ export async function runDiffBench(
   controls: BenchControls,
   args: DiffBenchArgs
 ): Promise<Record<string, unknown>> {
+  // The flat file list, as when the earlier numbers were taken (the default is now the tree):
+  // set before anything is mounted.
+  setPreference("fileList", "list")
   const progress = (step: string) => {
     if (args.exit)
       void backend.selftestLog(`diff-bench +${(performance.now() / 1000).toFixed(1)}s: ${step}`)

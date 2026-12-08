@@ -9,6 +9,7 @@ import type { LocationStatus } from "@/lib/bindings/LocationStatus"
 import type { RepositoryChange } from "@/lib/bindings/RepositoryChange"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 import type { StatusCounts } from "@/lib/bindings/StatusCounts"
+import type { Uncommitted } from "@/lib/bindings/Uncommitted"
 
 /**
  * What the live refresh has done since the page loaded, for the self-test: every refetch it
@@ -24,6 +25,11 @@ export type LiveStats = {
   statuses: number
   /** Checkouts' uncommitted lists (what is ticked) read again on screen. */
   staging: number
+  /**
+   * Lists on screen not read again: the change was the index alone, and the list already
+   * showed that index (most often a tick's, read back by the staging controller).
+   */
+  stagingKept: number
   /** Changes that concerned nothing on screen and started nothing. */
   offscreen: number
   /** Refetches and status reads per repository id. */
@@ -44,6 +50,7 @@ export const liveStats: LiveStats = {
   overviews: 0,
   statuses: 0,
   staging: 0,
+  stagingKept: 0,
   offscreen: 0,
   byRepository: {},
   mostAtOnce: 0,
@@ -52,8 +59,45 @@ export const liveStats: LiveStats = {
 /** Refreshes running now, per repository id. */
 const running = new Map<number, number>()
 
-/** What is waiting to be refreshed for one repository. */
-type Pending = { refs: boolean; locations: Set<string>; change: RepositoryChange }
+/**
+ * What is waiting to be refreshed for one repository: whether refs moved, the checkouts that
+ * changed, and of those the ones where nothing but the index did, with the stamp of what it
+ * held then (`RepositoryChange.indexOnly`).
+ */
+export type Pending = {
+  refs: boolean
+  locations: ReadonlySet<string>
+  indexOnly: ReadonlyMap<string, string>
+  change: RepositoryChange
+}
+
+export function pendingOf(change: RepositoryChange): Pending {
+  return {
+    refs: change.refs,
+    locations: new Set(change.locations),
+    indexOnly: new Map(change.indexOnly.map(({ location, stamp }) => [location, stamp])),
+    change,
+  }
+}
+
+/**
+ * Two reports for one repository waiting together. A checkout is a change of its index alone
+ * only if it is in each report that names it (with the later report's stamp, the index as it
+ * is now); files changed in either make it a change of its files.
+ */
+export function mergePending(queued: Pending, incoming: Pending): Pending {
+  const indexOnly = new Map<string, string>()
+  for (const [path, stamp] of queued.indexOnly)
+    if (!incoming.locations.has(path)) indexOnly.set(path, stamp)
+  for (const [path, stamp] of incoming.indexOnly)
+    if (!queued.locations.has(path) || queued.indexOnly.has(path)) indexOnly.set(path, stamp)
+  return {
+    refs: queued.refs || incoming.refs,
+    locations: new Set([...queued.locations, ...incoming.locations]),
+    indexOnly,
+    change: incoming.change,
+  }
+}
 
 export function countsOf(status: LocationStatus): StatusCounts {
   return {
@@ -119,6 +163,19 @@ async function settled(client: QueryClient, queryKey: ReadonlyArray<unknown>) {
     await client.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
 }
 
+/**
+ * Whether the list of `path` on screen already shows the index the watcher reported (`stamp`:
+ * nothing but the index changed). A read running now is waited for first: it is most often
+ * the staging controller's own, after the tick the report is of. Anything else (not on screen,
+ * another stamp, none) is no.
+ */
+async function showsIndex(client: QueryClient, path: string, stamp: string): Promise<boolean> {
+  const queryKey = queryKeys.uncommitted(path)
+  if (activeQuery(client, queryKey) === undefined) return false
+  await settled(client, queryKey)
+  return client.getQueryData<Uncommitted>(queryKey)?.indexStamp === stamp
+}
+
 /** One repository's refresh: what the change says is out of date, and nothing else. */
 async function refreshRepository(client: QueryClient, pending: Pending): Promise<void> {
   const id = pending.change.repositoryId
@@ -132,7 +189,7 @@ async function refreshRepository(client: QueryClient, pending: Pending): Promise
   }
 }
 
-async function refreshOnce(client: QueryClient, pending: Pending): Promise<void> {
+export async function refreshOnce(client: QueryClient, pending: Pending): Promise<void> {
   const id = pending.change.repositoryId
   const overviewKey = queryKeys.overview(id)
   let refetchOverview = pending.refs
@@ -181,16 +238,24 @@ async function refreshOnce(client: QueryClient, pending: Pending): Promise<void>
   }
   // What is ticked follows the index, the files and HEAD: a commit moves refs, an agent's
   // `git add` changes the index. Only a list on screen is read; the diff beside it compares
-  // its own fingerprint, which staging does not move.
+  // its own fingerprint, which staging does not move. A change of the index alone that the
+  // list on screen already shows (a tick, read back by the staging controller) is not read
+  // again; when in doubt, it is.
   const overview = client.getQueryData<RepositoryOverview>(overviewKey)
   const checkouts = pending.refs
     ? (overview?.locations.map((entry) => entry.location.path) ?? [])
     : [...pending.locations]
-  for (const path of checkouts)
+  for (const path of checkouts) {
+    const stamp = pending.refs ? undefined : pending.indexOnly.get(path)
+    if (stamp !== undefined && (await showsIndex(client, path, stamp))) {
+      liveStats.stagingKept += 1
+      continue
+    }
     if (await refetchFresh(client, queryKeys.uncommitted(path))) {
       liveStats.staging += 1
       count(id)
     }
+  }
 }
 
 let started = false
@@ -208,13 +273,8 @@ let started = false
 export function startLiveRefresh(client: QueryClient): void {
   if (started) return
   started = true
-  const repositories = new SingleFlight<Pending>(
-    (queued, incoming) => ({
-      refs: queued.refs || incoming.refs,
-      locations: new Set([...queued.locations, ...incoming.locations]),
-      change: incoming.change,
-    }),
-    (_key, pending) => refreshRepository(client, pending)
+  const repositories = new SingleFlight<Pending>(mergePending, (_key, pending) =>
+    refreshRepository(client, pending)
   )
   const lists = new SingleFlight<true>(
     () => true,
@@ -243,11 +303,7 @@ export function startLiveRefresh(client: QueryClient): void {
     if (batch.environment) environment.request("environment", true)
     if (batch.list) lists.request("list", true)
     for (const change of batch.repositories) {
-      repositories.request(String(change.repositoryId), {
-        refs: change.refs,
-        locations: new Set(change.locations),
-        change,
-      })
+      repositories.request(String(change.repositoryId), pendingOf(change))
       for (const session of liveDiffs) if (session.concernedBy(change)) session.refreshIfChanged()
     }
   }

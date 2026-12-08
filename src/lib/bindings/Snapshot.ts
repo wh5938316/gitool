@@ -3,6 +3,7 @@ import type { BaseBranch } from "./BaseBranch";
 import type { BranchState } from "./BranchState";
 import type { CheckoutState } from "./CheckoutState";
 import type { CommitState } from "./CommitState";
+import type { FastForwardState } from "./FastForwardState";
 import type { IndexChange } from "./IndexChange";
 import type { MergeState } from "./MergeState";
 import type { PullRequest } from "./PullRequest";
@@ -53,4 +54,9 @@ indexChanges: Array<IndexChange>,
 /**
  * What a commit would commit, as whom, and which hooks would run.
  */
-commit: CommitState | null, };
+commit: CommitState | null, 
+/**
+ * What a fast-forward would meet in the branch's folder, and whether the uncommitted
+ * changes there could be kept (pull).
+ */
+fastForward: FastForwardState | null, };

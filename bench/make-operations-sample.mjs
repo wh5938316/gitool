@@ -28,6 +28,12 @@
 //                   needs a password it cannot ask for
 //   feat/slow       not pushed; the pre-push hook hangs, for Cancel
 //   fresh           just created at origin/main, no commits of its own: not merged
+//   feat/keep       pushed, checked out in `keep`; peer changed the first line of keep.txt, and
+//                   keep has an uncommitted change to its ninth, staged: a pull would
+//                   overwrite it, and keeping it (git's autostash) puts it back cleanly, no
+//                   longer staged (the dialog says so)
+//   feat/keep-clash the same in `keep-clash`, but the uncommitted change is to the first line
+//                   too: it would conflict when put back, so keeping it is not offered
 // hub's branches:
 //   feat/open-pr    pushed; pull request #11 open
 //   feat/pr-merged  pushed; pull request #7 merged on GitHub (squashed: origin/main does not
@@ -138,7 +144,20 @@ commit(app, "creds.txt", "creds\n", "Add creds.txt")
 git(app, "switch", "--quiet", "-c", "feat/slow", "origin/main")
 commit(app, "slow.txt", "slow\n", "Add slow.txt")
 git(app, "branch", "--quiet", "fresh", "origin/main")
+// keep.txt: ten lines, "1" to "10", some replaced (line number → text).
+const tenLines = (changes) =>
+  `${Array.from({ length: 10 }, (_, at) => changes[at + 1] ?? String(at + 1)).join("\n")}\n`
+const keeping = ["feat/keep", "feat/keep-clash"]
+for (const branch of keeping) {
+  git(app, "switch", "--quiet", "-c", branch, "origin/main")
+  commit(app, "keep.txt", tenLines({}), "Add keep.txt")
+  git(app, "push", "--quiet", "-u", "origin", branch)
+}
 git(app, "switch", "--quiet", "main")
+const keepFolder = join(root, "keep")
+const clashFolder = join(root, "keep-clash")
+git(app, "worktree", "add", "--quiet", keepFolder, "feat/keep")
+git(app, "worktree", "add", "--quiet", clashFolder, "feat/keep-clash")
 
 // Someone else: merges feat/merged with a merge commit, moves feat/behind, diverges.
 git(peer, "fetch", "--quiet", "origin")
@@ -151,7 +170,17 @@ git(peer, "push", "--quiet", "origin", "feat/behind")
 git(peer, "switch", "--quiet", "-c", "feat/diverged", "origin/feat/diverged")
 commit(peer, "diverged.txt", "one\ntwo, there\n", "Go on there")
 git(peer, "push", "--quiet", "origin", "feat/diverged")
+for (const branch of keeping) {
+  git(peer, "switch", "--quiet", "-c", branch, `origin/${branch}`)
+  commit(peer, "keep.txt", tenLines({ 1: "one, from peer" }), "Say the first line peer's way")
+  git(peer, "push", "--quiet", "origin", branch)
+}
 git(app, "fetch", "--quiet", "origin")
+// Uncommitted changes in the way of pulling those two: one that goes back cleanly after the
+// pull, one that would conflict.
+writeFileSync(join(keepFolder, "keep.txt"), tenLines({ 9: "nine, not committed" }))
+git(keepFolder, "add", "--", "keep.txt")
+writeFileSync(join(clashFolder, "keep.txt"), tenLines({ 1: "one, not committed" }))
 // After app's last fetch: only a Fetch brings this one.
 git(peer, "switch", "--quiet", "main")
 commit(peer, "later.txt", "later\n", "Add later.txt")
@@ -274,6 +303,10 @@ const manifest = {
   pullRequests: { open: 11, merged: 7, moved: 8, created: 12 },
   createdUrl: created.url,
   conflictFile: "app.txt",
+  // The file whose uncommitted changes stand in the way of pulling feat/keep (in `keep`) and
+  // feat/keep-clash (in `keep-clash`).
+  keepFolder: "keep",
+  keepFile: "keep.txt",
 }
 writeFileSync(join(root, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`)
 console.log(`sample in ${root}`)

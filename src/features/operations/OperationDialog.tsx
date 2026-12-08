@@ -22,6 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useStore } from "@/features/diff/store"
 import {
   type StepOutput,
+  keepOffered,
   lastLine,
   outcomeLabel,
   outputText,
@@ -32,6 +33,7 @@ import {
   type OperationDialog as DialogState,
   cancelOperation,
   closeOperation,
+  confirmKeepingChanges,
   confirmOperation,
   editForm,
   editMessage,
@@ -39,7 +41,6 @@ import {
   operationDialog,
 } from "@/features/operations/runner"
 import { PathLabel, TextWithPaths } from "@/features/paths/PathLabel"
-import { words as stagingWords } from "@/features/staging/words"
 import type { CommitState } from "@/lib/bindings/CommitState"
 import type { Operation } from "@/lib/bindings/Operation"
 import type { Preview } from "@/lib/bindings/Preview"
@@ -335,18 +336,19 @@ function PullRequestFields({
  * and after, so nothing typed or focused is lost when it comes.
  */
 function CommitFields({ message, disabled }: { message: string; disabled: boolean }) {
+  const { t } = useTranslation()
   const id = useId()
   return (
     <div className="flex flex-col gap-1" data-commit-form>
       <label htmlFor={`${id}-message`} className="text-cap font-medium text-muted-foreground">
-        {stagingWords.message}
+        {t("staging.commit.message")}
       </label>
       <Textarea
         id={`${id}-message`}
         value={message}
         disabled={disabled}
         data-field="message"
-        placeholder={stagingWords.messagePlaceholder}
+        placeholder={t("staging.commit.messagePlaceholder")}
         className="max-h-48 min-h-20"
         onChange={(event) => {
           editMessage(event.target.value)
@@ -361,10 +363,11 @@ const FILES_SHOWN = 200
 
 /** What a commit takes, a fold away: each staged file, those the folder no longer shows marked. */
 function StagedFiles({ commit }: { commit: CommitState }) {
+  const { t } = useTranslation()
   if (commit.fileCount === 0) return null
   const shown = commit.files.slice(0, FILES_SHOWN)
   return (
-    <Fold fold="staged-files" label={stagingWords.stagedFiles(commit.fileCount)}>
+    <Fold fold="staged-files" label={t("staging.commit.files", { count: commit.fileCount })}>
       <ul className="mt-1 flex max-h-48 flex-col gap-0.5 overflow-y-scroll rounded-lg bg-pill py-1.5 pr-0.5 pl-2.5">
         {shown.map((file) => (
           <li
@@ -375,7 +378,7 @@ function StagedFiles({ commit }: { commit: CommitState }) {
             <PathLabel path={file.path} />
             {file.hidden && (
               <span className="shrink-0 text-warn" data-staged-hidden>
-                {stagingWords.notInFolder}
+                {t("staging.commit.notInFolder")}
               </span>
             )}
             <span className="ml-auto shrink-0 pr-2 font-mono tabular-nums">
@@ -395,7 +398,7 @@ function StagedFiles({ commit }: { commit: CommitState }) {
         ))}
         {commit.fileCount > shown.length && (
           <li className="text-cap text-muted-foreground">
-            {stagingWords.moreFiles(commit.fileCount - shown.length)}
+            {t("staging.commit.moreFiles", { count: commit.fileCount - shown.length })}
           </li>
         )}
       </ul>
@@ -454,6 +457,86 @@ function readingShape(kind: Operation["kind"], message: string) {
         </div>
       </div>
     </div>
+  )
+}
+
+/** The files a merge, or putting changes back, would conflict in. */
+function Conflicts({ files }: { files: Array<string> }) {
+  const { t } = useTranslation()
+  if (files.length === 0) return null
+  return (
+    <div className="flex flex-col gap-1" data-conflicts={files.length}>
+      <span className="text-xs text-fg-2">{t("operations.dialog.wouldConflict")}</span>
+      <ul className="flex flex-col gap-0.5 pl-2">
+        {files.map((file) => (
+          <li key={file} className="text-xs" data-conflict={file}>
+            <PathLabel path={file} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/**
+ * The pull that keeps the uncommitted changes standing in the plain pull's way, offered in
+ * its place (the footer's button runs it): what it does in the core's words, the files whose
+ * changes git merges back, or why it cannot run; its own commands a fold away.
+ */
+function KeepChanges({ keeping }: { keeping: Preview }) {
+  const { t } = useTranslation()
+  const available = keeping.blockers.length === 0
+  const merged = available ? (keeping.expected.fastForward?.merged ?? []) : []
+  return (
+    <section
+      className="flex flex-col gap-2 rounded-lg border border-line px-3 py-2.5"
+      data-keep-changes={available ? "available" : "unavailable"}
+    >
+      <h3 className="text-xs font-medium text-fg">{t("operations.keep.title")}</h3>
+      <ul className="flex flex-col gap-1 text-sm text-fg" data-keep-summary>
+        {keeping.summary.map((line) => (
+          <li key={line} className="text-pretty">
+            {line}
+          </li>
+        ))}
+      </ul>
+      {merged.length > 0 && (
+        <div className="flex flex-col gap-1" data-keep-merged={merged.length}>
+          <span className="text-xs text-fg-2">{t("operations.keep.merged")}</span>
+          <ul className="flex flex-col gap-0.5 pl-2">
+            {merged.map((file) => (
+              <li key={file.path} className="text-xs" data-keep-file={file.path}>
+                <PathLabel path={file.path} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {(keeping.blockers.length > 0 || keeping.warnings.length > 0) && (
+        <ul className="flex flex-col gap-1">
+          {keeping.blockers.map((blocker) => (
+            <Line key={blocker} tone="off" label={t("operations.dialog.blocker")} data-keep-blocker>
+              {blocker}
+            </Line>
+          ))}
+          {/* What the pull keeping the changes does to what is staged, for one. */}
+          {keeping.warnings.map((warning) => (
+            <Line
+              key={warning}
+              tone="warn"
+              label={t("operations.dialog.warning")}
+              data-keep-warning
+            >
+              {warning}
+            </Line>
+          ))}
+        </ul>
+      )}
+      <Conflicts files={keeping.conflicts} />
+      <div className="flex flex-col">
+        <Commands preview={keeping} />
+      </div>
+    </section>
   )
 }
 
@@ -564,6 +647,7 @@ function Body({ state }: { state: DialogState }) {
   const form = state.form
   const paths = knownPaths(preview)
   const committing = state.operation.kind === "commit"
+  const offering = phase === "preview" ? preview.keepChanges : null
   return (
     <div className="flex flex-col gap-3">
       {form !== null && (phase === "preview" || state.operation.kind === "openPullRequest") && (
@@ -597,23 +681,14 @@ function Body({ state }: { state: DialogState }) {
           ))}
         </ul>
       )}
-      {phase !== "ended" && preview.conflicts.length > 0 && (
-        <div className="flex flex-col gap-1" data-conflicts={preview.conflicts.length}>
-          <span className="text-xs text-fg-2">{t("operations.dialog.wouldConflict")}</span>
-          <ul className="flex flex-col gap-0.5 pl-2">
-            {preview.conflicts.map((file) => (
-              <li key={file} className="text-xs" data-conflict={file}>
-                <PathLabel path={file} />
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {phase !== "ended" && <Conflicts files={preview.conflicts} />}
+      {/* The plain pull cannot run: what is offered instead, with its own commands. */}
+      {offering !== null && <KeepChanges keeping={offering} />}
       <div className="flex flex-col">
         {committing && preview.expected.commit !== null && (
           <StagedFiles commit={preview.expected.commit} />
         )}
-        <Commands preview={preview} />
+        {offering === null && <Commands preview={preview} />}
         <Output steps={state.steps} paths={paths} />
       </div>
     </div>
@@ -655,6 +730,25 @@ function Footer({ state }: { state: DialogState }) {
               : t("operations.dialog.tryAgain")}
           </Button>
         )}
+      </DialogFooter>
+    )
+  // A pull the uncommitted changes stand in the way of: the pull that keeps them is the only
+  // action (the plain one would stop without changing anything).
+  if (preview?.keepChanges !== null && preview?.keepChanges !== undefined)
+    return (
+      <DialogFooter>
+        <Button variant="outline" data-action="operation-cancel" onClick={closeOperation}>
+          {t("common.dialog.cancel")}
+        </Button>
+        <Button
+          data-action="operation-keep-changes"
+          disabled={!keepOffered(preview) || state.reading}
+          onClick={() => {
+            void confirmKeepingChanges(client)
+          }}
+        >
+          {verb(preview.keepChanges.operation)}
+        </Button>
       </DialogFooter>
     )
   // A commit's message is checked here, not by previewing again on every key.

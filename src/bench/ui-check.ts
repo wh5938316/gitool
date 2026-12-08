@@ -823,7 +823,7 @@ async function run(
     matchMediaReducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   }
 
-  await languageSwitch(checks, report)
+  await languageSwitch(router, id, checks, report)
 }
 
 type Words = {
@@ -859,13 +859,36 @@ function wordsIn(language: Language): Words {
 
 const sameWords = (a: Words, b: Words) => JSON.stringify(a) === JSON.stringify(b)
 
+type CommitWords = { lang: string; tab: string | null; commit: string | null }
+
+/** Words of the commit interface on a task's page: the Uncommitted tab's name, the Commit… button. */
+function commitWordsOnScreen(): CommitWords {
+  return {
+    lang: document.documentElement.lang,
+    // The tab's own name, before the count that follows it.
+    tab: one('[data-tab="uncommitted"]')?.firstChild?.textContent ?? null,
+    commit: one('[data-action="commit"]')?.textContent ?? null,
+  }
+}
+
+function commitWordsIn(language: Language): CommitWords {
+  const words = i18n.getFixedT(language)
+  return {
+    lang: language,
+    tab: words("staging.tab.uncommitted"),
+    commit: words("staging.bar.commit"),
+  }
+}
+
 /**
  * The language, chosen in Settings: Simplified Chinese, then English again. `<html lang>`
  * follows, the page does not reload (the same time origin, the same elements, the path typed
- * into git's field before still there), and a few words on screen turn Chinese and back. Last
- * of all, and English again whatever happens: the rest of the check reads English words.
+ * into git's field before still there), and a few words on screen turn Chinese and back. Then
+ * the same on the base task's page for the commit interface's words (switched by the
+ * preference, as Settings does: its control is not on that page). Last of all, and English
+ * again whatever happens: the rest of the check reads English words.
  */
-async function languageSwitch(checks: Checks, report: Report) {
+async function languageSwitch(router: AnyRouter, id: number, checks: Checks, report: Report) {
   log("settings: the language, to Chinese and back")
   const choice = (value: string) =>
     element(`the language choice ${value}`, `[data-preference="language"] [data-value="${value}"]`)
@@ -905,6 +928,46 @@ async function languageSwitch(checks: Checks, report: Report) {
     sameWords(before, wordsIn("en")) &&
     sameWords(chinese, wordsIn("zh-Hans")) &&
     sameWords(english, wordsIn("en"))
+
+  log("the base task: the commit interface's words, to Chinese and back")
+  await within(
+    "the navigation to the base task",
+    router.navigate({
+      to: "/repos/$repoId/task",
+      params: { repoId: String(id) },
+      search: { branch: "main" },
+    }),
+    WAIT_MS
+  )
+  await element("the Uncommitted tab", '[data-tab="uncommitted"]')
+  await element("the Commit button", '[data-action="commit"]')
+  const commitBefore = commitWordsOnScreen()
+  let commitChinese: CommitWords
+  let commitEnglish: CommitWords
+  try {
+    setPreference("language", "zh-Hans")
+    await waitFor("the page in Chinese", () => document.documentElement.lang === "zh-Hans")
+    await frames()
+    commitChinese = commitWordsOnScreen()
+    setPreference("language", "en")
+    await waitFor("the page in English again", () => document.documentElement.lang === "en")
+    await frames()
+    commitEnglish = commitWordsOnScreen()
+  } finally {
+    setPreference("language", "en")
+  }
+  report["languageSwitchCommitWords"] = {
+    before: commitBefore,
+    chinese: commitChinese,
+    english: commitEnglish,
+    expected: commitWordsIn("zh-Hans"),
+  }
+  const sameCommitWords = (a: CommitWords, b: CommitWords) =>
+    JSON.stringify(a) === JSON.stringify(b)
+  checks["languageSwitchChangesTheCommitWords"] =
+    sameCommitWords(commitBefore, commitWordsIn("en")) &&
+    sameCommitWords(commitChinese, commitWordsIn("zh-Hans")) &&
+    sameCommitWords(commitEnglish, commitWordsIn("en"))
 }
 
 /** Runs the check; see `UiArgs`. Reports every check by name; `error` lists the failed ones. */

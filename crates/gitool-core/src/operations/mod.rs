@@ -18,13 +18,16 @@
 //!
 //! What a person's configuration could change is pinned on the command line: pull never
 //! rebases, push names its refspec in full and never forces, merge never fast-forwards,
-//! squashes, autostashes or opens an editor. No step waits for a person: see `process` (no
-//! terminal, closed stdin, time limits) and [`prompt_free`]. One changing operation runs per
-//! repository at a time.
+//! squashes, autostashes or opens an editor. Pull autostashes only when asked to keep the
+//! uncommitted changes a fast-forward would overwrite, and only when a preview worked out
+//! that git can put them back cleanly (see `keep`). No step waits for a person: see `process`
+//! (no terminal, closed stdin, time limits) and [`prompt_free`]. One changing operation runs
+//! per repository at a time.
 
 mod execute;
 mod index;
 mod inspect;
+mod keep;
 mod plan;
 #[cfg(test)]
 mod tests;
@@ -59,8 +62,15 @@ pub use plan::plan;
 pub enum Operation {
     /// Fetch every remote of the repository.
     Fetch,
-    /// Fast-forward `branch` to its upstream, after fetching it.
-    Pull { branch: String },
+    /// Fast-forward `branch` to its upstream, after fetching it. With `keep_changes`, for a
+    /// branch whose folder has uncommitted changes the fast-forward would overwrite: git sets
+    /// them aside, fast-forwards and puts them back (`git merge --autostash`); offered only
+    /// when the preview found they go back cleanly (see `keep`).
+    Pull {
+        branch: String,
+        #[serde(default)]
+        keep_changes: bool,
+    },
     /// Push `branch` to its upstream, or to the remote with an upstream set the first time.
     Push { branch: String },
     /// Merge `branch` into the local branch the repository's base stands for, in the folder
@@ -92,7 +102,7 @@ impl Operation {
     pub fn branch(&self) -> Option<&str> {
         match self {
             Self::Fetch | Self::Stage { .. } | Self::Unstage { .. } | Self::Commit { .. } => None,
-            Self::Pull { branch }
+            Self::Pull { branch, .. }
             | Self::Push { branch }
             | Self::Merge { branch }
             | Self::OpenPullRequest { branch, .. } => Some(branch),
@@ -204,6 +214,9 @@ pub struct Snapshot {
     pub index_changes: Vec<IndexChange>,
     /// What a commit would commit, as whom, and which hooks would run.
     pub commit: Option<CommitState>,
+    /// What a fast-forward would meet in the branch's folder, and whether the uncommitted
+    /// changes there could be kept (pull).
+    pub fast_forward: Option<FastForwardState>,
 }
 
 impl Snapshot {
@@ -220,8 +233,107 @@ impl Snapshot {
             checkout: None,
             index_changes: Vec::new(),
             commit: None,
+            fast_forward: None,
         }
     }
+}
+
+/// What a pull's fast-forward would meet in the folder where the branch is checked out, as
+/// far as the last fetch tells: read only when the branch is behind its upstream there and the
+/// folder has changes to tracked files. Everything past `unsure` is read only when something
+/// is overwritten and nothing is unsure, for the pull that keeps the changes (see `keep`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FastForwardState {
+    /// The commit the fast-forward goes to: the upstream's tip as last fetched.
+    pub target: String,
+    /// Files whose uncommitted changes the fast-forward would overwrite: git refuses and
+    /// changes nothing. Empty when nothing is in its way.
+    pub overwritten: Vec<String>,
+    /// Files changed both in the folder and by the fast-forward in a way not tried against
+    /// git (see `keep::verdict`): whether git refuses is left to git, and nothing is offered.
+    pub unsure: Vec<String>,
+    /// Changes whenever `git status` says anything else about the tracked files (what is
+    /// staged, which files changed and how).
+    pub status_key: String,
+    /// The post-merge hooks git would run in the folder (`post-merge`, or `post-merge: <name>`
+    /// for one set in the configuration): git runs them while the changes are set aside, so
+    /// the pull keeping them is not offered.
+    pub post_merge_hooks: Vec<String>,
+    /// Files with staged changes git puts back with all their content but not staged (a new
+    /// file staged whole stays added and is not among them): a warning, not an obstacle.
+    pub staged: Vec<String>,
+    /// Files with staged content that is not all in the folder (staged, then changed again
+    /// or undone): git puts back only what is in the folder, so it would be lost.
+    pub staged_not_in_folder: Vec<String>,
+    /// Files staged as deleted that are still in the folder (`git rm --cached`): git cannot
+    /// set them aside.
+    pub removed_but_present: Vec<String>,
+    /// Files added with `git add -N`, which git cannot set aside.
+    pub intent_to_add: Vec<String>,
+    /// Files with unresolved conflicts.
+    pub unmerged: Vec<String>,
+    /// Submodules with changes.
+    pub submodules: Vec<String>,
+    /// Changes an earlier autostash set aside and never put back (`MERGE_AUTOSTASH`, its
+    /// commit): git cannot set more aside while it is there.
+    pub pending_autostash: Option<String>,
+    /// Paths the fast-forward puts a file at where a file or folder git does not track (or
+    /// ignores) is in the way. git's stash does not move them.
+    pub untracked: Vec<String>,
+    /// Files changed both in the folder and by the fast-forward that git cannot merge by
+    /// content (deleted on one side, a link, its permissions changed, a filter or merge driver
+    /// set in `.gitattributes`): with why, in words.
+    pub unmergeable: Vec<UnmergeableFile>,
+    /// Files changed both in the folder and by the fast-forward, merged when the changes go
+    /// back: with the folder's version as git would store it (filters applied), so that a run
+    /// notices an edit since the preview.
+    pub merged: Vec<MergedFile>,
+    /// What putting the changes back would give, worked out without touching the folder.
+    pub prediction: KeepPrediction,
+}
+
+/// A file changed on both sides that git cannot merge by content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UnmergeableFile {
+    pub path: String,
+    /// Why, in words ("deleted upstream").
+    pub why: String,
+}
+
+/// A file changed on both sides whose changes would be merged back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MergedFile {
+    pub path: String,
+    /// The id of its version in the folder, as git would store it.
+    pub version: String,
+}
+
+/// Whether the uncommitted changes would go back cleanly after the fast-forward.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export)]
+pub enum KeepPrediction {
+    /// Not worked out: nothing is in the way, or something else already rules it out.
+    NotTried,
+    Clean,
+    /// Putting them back would conflict in these files.
+    Conflicts {
+        files: Vec<String>,
+    },
+    /// It could not be worked out (an old git, say); `reason` says why.
+    Unknown {
+        reason: String,
+    },
 }
 
 /// A checkout as staging and committing see it.
@@ -466,6 +578,10 @@ pub struct Preview {
     pub cancellable: bool,
     /// The form a pull request run would use when none was given: the defaults.
     pub form: Option<PullRequestForm>,
+    /// A pull the uncommitted changes in its folder stand in the way of: the pull that keeps
+    /// them, previewed on the same snapshot (its own blockers say when it cannot run). The page
+    /// offers it in the same dialog; it runs like any other preview.
+    pub keep_changes: Option<Box<Preview>>,
     /// Hand this back to [`run`].
     pub expected: Snapshot,
 }

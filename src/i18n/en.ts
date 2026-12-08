@@ -515,11 +515,11 @@ export const en = {
   "commits.view.unreadable": "Could not read this commit",
 
   // @where A diff (a task's tabs, a commit): the list of changed files on its left
-  /** The list's name for screen readers. */
+  /** The list's name for screen readers. Also the name of the list beside the Uncommitted diff (where files are ticked). */
   "diff.list.label": "Changed files",
-  /** The list's heading until its files are known. */
+  /** The list's heading until its files are known. Also used by the list beside the Uncommitted diff. */
   "diff.list.title": "Files",
-  /** The list's heading. {{count}}: how many files changed. */
+  /** The list's heading. {{count}}: how many files changed. Also used by the list beside the Uncommitted diff, after its box that ticks every file. */
   "diff.list.files_one": "{{count, number}} file",
   "diff.list.files_other": "{{count, number}} files",
   /** Narrow: after the heading while the diff loads. Lower case. */
@@ -584,6 +584,8 @@ export const en = {
   "operations.verb.stage": "Stage",
   "operations.verb.unstage": "Unstage",
   "operations.verb.commit": "Commit",
+  /** The pull that sets the uncommitted changes in its way aside, pulls, and puts them back (git's autostash); offered only when a plain pull would stop because of those changes. While it runs, the button says the same as a plain pull's. */
+  "operations.verb.pullKeepingChanges": "Keep changes and pull",
   /** The same button while the operation runs. */
   "operations.running.fetch": "Fetching…",
   "operations.running.pull": "Pulling…",
@@ -603,6 +605,8 @@ export const en = {
   "operations.menu.openPullRequest": "Open pull request…",
   /** Narrow: an item's second line while what it would do is asked. */
   "operations.menu.checking": "Checking…",
+  /** Narrow: Pull's second line when uncommitted changes stand in its way and its dialog offers "Keep changes and pull". */
+  "operations.menu.keepChanges": "Can keep your changes and pull",
   /** {{number}}: the PR's number. */
   "operations.menu.openOnGitHub": "Open #{{number}} on GitHub",
   /** Copies the PR's link. */
@@ -676,6 +680,12 @@ export const en = {
   /** A button after a run that failed or was refused. */
   "operations.dialog.tryAgain": "Try again",
 
+  // @where A pull's dialog when uncommitted changes in the folder stand in its way: a box offering the pull that keeps them (git sets them aside, pulls, and puts them back), with what it does or why it cannot, in the core's words (English)
+  /** The box's heading. */
+  "operations.keep.title": "Pull, keeping your changes",
+  /** Before the files changed both in the folder and by the pull, whose changes git merges back into the new versions. */
+  "operations.keep.merged": "Your changes are merged into:",
+
   // @where The dialog that opens a PR: its fields
   "operations.form.title": "Title",
   "operations.form.description": "Description",
@@ -706,6 +716,118 @@ export const en = {
   /** Status pill after it. */
   "operations.ending.saidCopied": "Copied what {{tool}} said",
   "operations.ending.saidNotCopied": "Could not copy what {{tool}} said",
+
+  // @where A task's page: the name of the tab that shows the checkout's uncommitted changes and ticks what the next commit takes (a count follows it)
+  /** A tab: the changes not committed yet (HEAD against the files, untracked ones included). One of a pair with the tab "Committed vs {{base}}" (tasks.detail.committed). */
+  "staging.tab.uncommitted": "Uncommitted",
+
+  // @where The Uncommitted tab: the bar over its diff (how much is ticked, what stands in the way, and the button that opens the commit's dialog)
+  /** Narrow: at the bar's left end: no file has anything staged. */
+  "staging.bar.nothingStaged": "Nothing staged",
+  /** Narrow: at the bar's left end: every changed file is staged (wholly or in part). {{count}}: how many files changed. */
+  "staging.bar.staged_one": "{{count, number}} file staged",
+  "staging.bar.staged_other": "{{count, number}} files staged",
+  /** Narrow: in that place: some of the changed files are staged. {{staged}}: how many files have something staged; {{count}}: how many files changed. */
+  "staging.bar.someStaged_one": "{{staged, number}} of {{count, number}} file staged",
+  "staging.bar.someStaged_other": "{{staged, number}} of {{count, number}} files staged",
+  /** Narrow: in the bar after a yellow dot (also the dot's screen-reader name): changes staged and then undone in the folder (or added and then deleted), which the diff no longer shows but a commit takes. {{count}}: how many such changes. */
+  "staging.bar.hidden_one": "{{count, number}} staged change not in the files",
+  "staging.bar.hidden_other": "{{count, number}} staged changes not in the files",
+  /** Tooltip of the (i) after that count, and of the (i) after the heading "Staged, not in the files" in the list. */
+  "staging.bar.hiddenHelp":
+    "Staged, then changed back in the folder (or added and then deleted): the diff no longer shows it, but a commit includes it as staged. They are listed at the end of the file list.",
+  /** For screen readers, while what is staged is read. */
+  "staging.bar.reading": "Reading what is staged…",
+  /** In red in the bar. {{reason}}: why, in English (git's or the core's words). */
+  "staging.bar.unreadable": "Could not read what is staged: {{reason}}",
+  /** The button at the bar's right end; it opens the commit's dialog. */
+  "staging.bar.commit": "Commit…",
+  /** Tooltip of that button while nothing is staged. */
+  "staging.bar.commitNothing": "Tick what to commit first",
+  /** Tooltip of that button while something stands in the way (a merge under way, …). The reason is in the red band just below the bar, under the button (the tooltip itself opens above the button): "below", not "above". */
+  "staging.bar.commitBlocked": "Not possible here now; see the reason below",
+  /** The (i) button's screen-reader name; its tooltip is the next entry. */
+  "staging.bar.howLabel": "How ticking works",
+  /** Tooltip of that (i). A tick (to tick: to mark for the next commit) is staging, as `git add` does; "a run" is a run of changed lines next to each other (one block of a change); "the strip" is the narrow bar at the left edge of a run's line numbers. */
+  "staging.bar.how":
+    "A tick is what the next commit takes: ticking stages it in git's index, as git add does, so what an agent or a terminal staged shows ticked here too. In the diff each changed line's number is a switch: the accent with a tick when the line is staged, grey when not. Pressing a number switches that line at once; keep the button down and drag over others to switch them the same way, and back to leave them as they were (the pressed line stays switched). It is staged when you let go. The strip at the left of a run of changed lines switches the whole run. A new, deleted or untracked file is one run: any of its numbers switches the whole file. Whole files are ticked in the list; in the tree, a folder's box ticks every file in it. A file with no lines to click (binary, permissions only, empty) has one row under its title, whose number switches the whole file; a file whose permissions changed along with its lines has a row of its own for the permission change, above its lines. Hold Shift to take everything from the last click to this one: files in the list, runs by their strips (across files), lines of one file by their numbers. A range takes what the last click did: ticked, or unticked.",
+  /** In place of that (i), when this version of the diff viewer cannot mark lines: its screen-reader name and its tooltip. */
+  "staging.bar.noLineMarks":
+    "Runs, lines and permission changes cannot be ticked in the diff with this version of the diff viewer; tick whole files in the list (a permission change then goes with its file).",
+  /** The start of a red band under the bar (also its dot's screen-reader name); the reasons follow, one to a line, in English (the core's words: a merge under way, unresolved conflicts, …). */
+  "staging.bar.blocked": "Nothing can be ticked here now",
+
+  // @where The Uncommitted tab: the list of changed files beside its diff, each with its tick box (a box's name is for screen readers and says what a press on it does). Its heading and its name are the diff's list's ("Files", "N files", "Changed files")
+  /** The box at the head of the list: stages every file. */
+  "staging.list.stageAll": "Stage all changes",
+  /** The same box once everything is staged: unstages everything. */
+  "staging.list.unstageAll": "Unstage all changes",
+  /** A file's box. {{path}}: the file's path. */
+  "staging.list.stageFile": "Stage {{path}}",
+  "staging.list.unstageFile": "Unstage {{path}}",
+  /** A folder's box in the tree view: every file in it, at any depth. {{folder}}: the folder's path. */
+  "staging.list.stageFolder": "Stage every file in {{folder}}",
+  "staging.list.unstageFolder": "Unstage every file in {{folder}}",
+  /** In place of a file's box: the file has merge conflicts. The mark's screen-reader name. {{path}}: the file's path. */
+  "staging.list.conflicted": "{{path}} has unresolved conflicts",
+  /** That mark's tooltip. */
+  "staging.list.conflictedHelp":
+    "Unresolved conflicts: resolve them in the folder, then the file can be ticked.",
+  /** A heading (small capitals) near the end of the list, over the staged changes the files no longer show (see "N staged changes not in the files" in the bar). */
+  "staging.list.hiddenHeading": "Staged, not in the files",
+  /** The box of one of those changes: unstaging it puts back in git's index what HEAD has. {{path}}: the file's path. */
+  "staging.list.unstageHidden": "Unstage {{path}} (put back what HEAD has)",
+
+  // @where The Uncommitted diff: a row in place of code that is no line of the file, in the interface's font (its line number cell, where there is one, switches what the row stands for)
+  /** A file with no lines to click: under its title, in place of its lines. */
+  "staging.row.binary": "Binary file",
+  "staging.row.emptyAdded": "Empty file, added",
+  "staging.row.emptyDeleted": "Empty file, deleted",
+  /** A file that changed but has no changed lines to show (a change git describes with no lines). */
+  "staging.row.noLines": "No lines changed",
+  /** A file whose permissions changed: in place of its lines (only they changed), or above its lines (they changed too). {{old}}, {{now}}: the modes before and now ("100644", "100755"). */
+  "staging.row.mode": "Permissions {{old}} → {{now}}",
+  /** Above a file's lines, when what is staged of it matches none of its lines as they are now: its lines show no ticks, and a press on a line number stages or unstages the whole file. */
+  "staging.row.unreproducible":
+    "What is staged here matches none of these lines: a line number stages the whole file as it is now, and unstages it again.",
+
+  // @where The Uncommitted tab: what a tick that did not go through says, in red in the bar over the diff and in the status pill at the foot of the window
+  /** {{reason}}: why, in English (the core's words, or git's). */
+  "staging.tick.notStaged": "Not staged: {{reason}}",
+  "staging.tick.notUnstaged": "Not unstaged: {{reason}}",
+  /** The {{reason}} of the two entries above when git failed: {{message}}: what was tried, a sentence in English (the core's words); {{said}}: the line git printed about it. */
+  "staging.tick.gitSaid": "{{message}} git said: {{said}}",
+  /** The file changed on disk after the diff on screen was read. */
+  "staging.tick.diffWasOld":
+    "The diff on screen was older than the file; it is read again. Tick again.",
+  "staging.tick.dragDropped":
+    "The diff was read again while the lines were dragged over; nothing was ticked. Drag again.",
+  /** A Shift-click takes everything from the last click to this one; the last click failed. */
+  "staging.tick.rangeWithoutStart":
+    "The click a Shift-click starts from did not go through; click once without Shift first",
+  /** Files of a Shift-click range not ticked, because they changed on disk after the diff was read. {{first}}: the first such file's path. */
+  "staging.tick.leftOut":
+    "{{first}} was left out of the range: the diff on screen is older than the file; it is read again",
+  /** The same for more files. {{first}}: the first one's path; {{count}}: how many others. */
+  "staging.tick.leftOutMore_one":
+    "{{first}} and {{count, number}} more file were left out of the range: the diff on screen is older than those files; it is read again",
+  "staging.tick.leftOutMore_other":
+    "{{first}} and {{count, number}} more files were left out of the range: the diff on screen is older than those files; it is read again",
+
+  // @where The commit's dialog (from "Commit…" over the Uncommitted diff): the commit message, then the staged files a fold away
+  /** The label of the commit message's box (say "commit message" in full). */
+  "staging.commit.message": "Message",
+  /** That box's placeholder. */
+  "staging.commit.messagePlaceholder":
+    "What this commit does: a summary on the first line, details below",
+  /** A fold's label: the files the commit takes. {{count}}: how many. */
+  "staging.commit.files_one": "File · {{count, number}}",
+  "staging.commit.files_other": "Files · {{count, number}}",
+  /** Narrow: after a file's path in that list: a staged change the folder's files no longer show. Lower case. */
+  "staging.commit.notInFolder": "not in the files",
+  /** The list's last line when it shows only the first files. {{count}}: how many it leaves out. */
+  "staging.commit.moreFiles_one": "and {{count, number}} more file",
+  "staging.commit.moreFiles_other": "and {{count, number}} more files",
 
   // @where Agent sessions: their sources' names and how a session without a title is named
   /** macOS's own Terminal app, by name (the other terminals keep their names: Warp, iTerm2, Ghostty). */

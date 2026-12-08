@@ -5,6 +5,7 @@ import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
 import { nextFrame, recordFrames, type FrameStats } from "@/bench/measure"
 import { animationsEnded, pollUntil, seconds, within } from "@/bench/wait"
 import { stopWatchingModals } from "@/components/modal-state"
+import { setPreference } from "@/features/appearance/preferences"
 import { holdsStats, stopWatchingInnerScrollers } from "@/features/scroll/holds"
 import { stopWatchingTheReader } from "@/features/scroll/reader"
 import { detailDiffView } from "@/features/tasks/detail-probe"
@@ -188,6 +189,9 @@ export async function runWheelCheck(
   queryClient: QueryClient,
   args: WheelArgs
 ): Promise<Report> {
+  // The flat file list, as when the earlier numbers were taken (the default is now the tree):
+  // set before anything is mounted.
+  setPreference("fileList", "list")
   // The numbers are reported, not judged; the one check is on the measurement itself. A run
   // stops or goes void as the other self-tests do.
   const { checks, decidedAt } = trackedChecks()

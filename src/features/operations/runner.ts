@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import { announce } from "@/components/status-pill"
 import { messageOf } from "@/features/diff/load"
 import { createStore } from "@/features/diff/store"
-import { type StepOutput, addEvent } from "@/features/operations/model"
+import { type StepOutput, addEvent, forLookingAgain } from "@/features/operations/model"
 import { afterOperation } from "@/features/operations/queries"
 import { t } from "@/i18n"
 import { backend } from "@/lib/backend"
@@ -152,11 +152,12 @@ export function editForm(form: PullRequestForm) {
 export function lookAgain() {
   const current = operationDialog.get()
   if (current === null || current.phase === "running") return
-  patch(current.key, { phase: "preview", result: null, steps: [], run: null })
+  const operation = forLookingAgain(current.operation)
+  patch(current.key, { phase: "preview", operation, result: null, steps: [], run: null })
   void readPreview(
     current.key,
     current.repositoryId,
-    withForm(current.operation, current.form),
+    withForm(operation, current.form),
     current.folder
   )
 }
@@ -212,6 +213,21 @@ export async function confirmOperation(client: QueryClient) {
     return
   }
   patch(key, { phase: "ended", result, run: null, cancelling: false })
+}
+
+/**
+ * Runs the pull that keeps the uncommitted changes, which the pull's preview offers when they
+ * stand in its way: the dialog takes that pull and its own preview (its commands are the ones
+ * shown in the offer), then runs it as any other.
+ */
+export async function confirmKeepingChanges(client: QueryClient) {
+  const current = operationDialog.get()
+  const keeping = current?.preview?.keepChanges
+  if (current?.phase !== "preview" || current.reading || keeping === null || keeping === undefined)
+    return
+  if (keeping.blockers.length > 0) return
+  patch(current.key, { operation: keeping.operation, preview: keeping })
+  await confirmOperation(client)
 }
 
 /**

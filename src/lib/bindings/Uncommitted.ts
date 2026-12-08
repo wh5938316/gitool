@@ -13,4 +13,10 @@ folder: string, head: string | null, branch: string | null, files: Array<Uncommi
 /**
  * Why nothing can be staged or unstaged here now, in words; empty when it can.
  */
-blockers: Array<string>, };
+blockers: Array<string>, 
+/**
+ * What the index held while this was read (`index_stamp`): the same before the first read
+ * of it and after the last. Absent when it changed meanwhile or cannot be told. The page
+ * compares it with the watcher's (`watch::IndexOnly`) to skip reading again what it has.
+ */
+indexStamp?: string, };

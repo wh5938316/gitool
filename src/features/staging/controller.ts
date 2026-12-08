@@ -43,8 +43,12 @@ import {
   coreSide,
   decodeFileLines,
   diffMatches,
+  folderBoxKey,
+  folderBoxes,
+  folderPress,
   headBox,
   headPress,
+  inFolder,
   isStaged,
   itemIdOfKey,
   lineStanding,
@@ -58,7 +62,8 @@ import {
   linesBetween,
   unitsBetween,
 } from "@/features/staging/selection"
-import { words } from "@/features/staging/words"
+import { leftOutOfRange } from "@/features/staging/sentences"
+import { t } from "@/i18n"
 import { backend } from "@/lib/backend"
 import type { FilePick } from "@/lib/bindings/FilePick"
 import type { HiddenChange } from "@/lib/bindings/HiddenChange"
@@ -101,6 +106,8 @@ type Intent =
   | { kind: "files"; to: string; anchor: Anchor; order: ReadonlyArray<string> | undefined }
   /** The box at the head of the list: every file, or everything staged (see `headPress`). */
   | { kind: "all" }
+  /** A folder's box in the tree: the files in it, at any depth (see `folderPress`). */
+  | { kind: "folder"; folder: string }
   | { kind: "mode"; key: string }
   | { kind: "run"; key: string; line: SideLine; anchor: Anchor }
   | { kind: "runs"; to: UnitRef; anchor: Anchor }
@@ -177,11 +184,26 @@ function keyed(uncommitted: Uncommitted): StagingData {
 
 const hiddenKey = (change: HiddenChange) => `hidden:${change.path}`
 
+/**
+ * The same list read again: every part as it was (the query keeps the parts of an answer that
+ * equal the last one's), whatever the stamp of the index it was read from says. A new stamp
+ * alone redraws nothing.
+ */
+const sameList = (shown: Uncommitted, read: Uncommitted) =>
+  shown === read ||
+  (shown.files === read.files &&
+    shown.hidden === read.hidden &&
+    shown.blockers === read.blockers &&
+    shown.folder === read.folder &&
+    shown.head === read.head &&
+    shown.branch === read.branch)
+
 /** A stage or an unstage of `files`, and how a refusal of it is said. */
 function stage(files: Array<FilePick>, staging: boolean): Planned {
   return {
     operation: staging ? { kind: "stage", files } : { kind: "unstage", files },
-    failed: staging ? words.notStaged : words.notUnstaged,
+    failed: (reason) =>
+      t(staging ? "staging.tick.notStaged" : "staging.tick.notUnstaged", { reason }),
     note: undefined,
   }
 }
@@ -312,7 +334,7 @@ export class StagingController {
   /** The query brought a new list. */
   setData(uncommitted: Uncommitted) {
     const current = this.data.get()
-    if (current?.uncommitted === uncommitted) return
+    if (current !== undefined && sameList(current.uncommitted, uncommitted)) return
     this.data.set(keyed(uncommitted))
     this.askApart()
     this.changed()
@@ -354,9 +376,22 @@ export class StagingController {
     else this.ask({ kind: "file", key, anchor: this.anchorAt("file", key, undefined) })
   }
 
-  /** The box at the head of the list (see `headPress`); not an anchor for Shift. */
+  /**
+   * The box at the head of the list (see `headPress`). Not an anchor for Shift, and a
+   * Shift-click after it starts no range: it would run from a box clicked before this one.
+   */
   clickAll() {
+    this.anchor = undefined
     this.ask({ kind: "all" })
+  }
+
+  /**
+   * A folder's box in the tree, by the folder's path (see `folderPress`). Shift makes no
+   * difference; as the head box, it is not an anchor and a Shift-click after it starts no range.
+   */
+  clickFolder(folder: string) {
+    this.anchor = undefined
+    this.ask({ kind: "folder", folder })
   }
 
   /**
@@ -722,7 +757,7 @@ export class StagingController {
       kind: "mode",
       staged: toward ?? file.mode.staged,
       pending: false,
-      text: words.mode(file.mode.old, file.mode.new),
+      text: t("staging.row.mode", { old: file.mode.old, now: file.mode.new }),
     }
   }
 
@@ -740,6 +775,26 @@ export class StagingController {
     if (waiting === undefined) return { staged: file.staged, faint: false }
     if (waiting.fromList) return { staged: file.staged, faint: true }
     return { staged: this.pressedOutcome(key, file, waiting) ?? file.staged, faint: false }
+  }
+
+  /**
+   * Every folder's box in the tree, by its path, as the list draws them: from every record's
+   * `listState`, as the head box is. A press in the diff that shows its outcome in its file's
+   * box at once shows it in the boxes of the folders around it too; a tick asked for in the list
+   * changes them once, when the list is read back. A folder's box is faint, with the files in
+   * it, while a press that takes all of it is on its way: on its own box, a folder's around it,
+   * the head box. A tick on one file in it leaves it as drawn until the list is read back.
+   */
+  folderStates(): ReadonlyMap<string, BoxState> {
+    const data = this.data.get()
+    if (data === undefined) return new Map()
+    return folderBoxes(
+      data.records.map(({ key, file }) => ({
+        path: file.path,
+        whole: file.whole,
+        staged: this.listState(key)?.staged ?? file.staged,
+      }))
+    )
   }
 
   /** The head box (select-all) as the list draws it: from every record's `listState`. */
@@ -818,7 +873,10 @@ export class StagingController {
       plain: true,
       above:
         file.mode !== null && file.whole === null
-          ? { kind: "says", text: words.mode(file.mode.old, file.mode.new) }
+          ? {
+              kind: "says",
+              text: t("staging.row.mode", { old: file.mode.old, now: file.mode.new }),
+            }
           : undefined,
     }
   }
@@ -859,7 +917,7 @@ export class StagingController {
       plain: false,
       above:
         file.whole?.reason === "unreproducible" && !isPlaceholder(fileDiff)
-          ? { kind: "says", text: words.unreproducible }
+          ? { kind: "says", text: t("staging.row.unreproducible") }
           : undefined,
     }
   }
@@ -899,6 +957,19 @@ export class StagingController {
       viewer,
       (fileDiff) => this.drawn.get(fileDiff) !== this.signature(fileDiff)
     )
+  }
+
+  /**
+   * The interface's language changed: the marks are worked out again, so that the rows of words
+   * above files (a permission change, why a file's lines show no ticks) are in it, and the files
+   * on screen laid out again. Nothing is read again.
+   */
+  languageChanged() {
+    this.version += 1
+    if (!this.lineMarks) return
+    const viewer = this.session?.viewer()
+    if (viewer === undefined) return
+    this.counts.redraws += redraw(viewer, () => true)
   }
 
   /** Reads apart the staged lines of files with more runs of them than the list carries. */
@@ -960,12 +1031,29 @@ export class StagingController {
     this.changed()
   }
 
+  /**
+   * The folders of the tree with files in them: in `folder` at any depth and it, or all; for
+   * their boxes to be faint along with every file in them.
+   */
+  private foldersIn(folder: string | undefined): Array<string> {
+    const found = new Set<string>()
+    for (const { file } of this.data.get()?.records ?? [])
+      if (folder === undefined || inFolder(folder, file.path))
+        for (let at = file.path.indexOf("/"); at !== -1; at = file.path.indexOf("/", at + 1)) {
+          const around = file.path.slice(0, at)
+          if (folder === undefined || around === folder || inFolder(folder, around))
+            found.add(around)
+        }
+    return [...found]
+  }
+
   /** The record keys and lines an intent touches, as far as can be said before its turn. */
   private touches(intent: Intent): Array<[string, Touched]> {
     const fromList =
       intent.kind === "file" ||
       intent.kind === "files" ||
       intent.kind === "all" ||
+      intent.kind === "folder" ||
       intent.kind === "hidden"
     const whole: Touched = {
       whole: true,
@@ -988,11 +1076,27 @@ export class StagingController {
       const data = this.data.get()
       return [
         [HEAD_BOX, whole],
+        ...this.foldersIn(undefined).map((folder): [string, Touched] => [
+          folderBoxKey(folder),
+          whole,
+        ]),
         ...(data?.records ?? []).map(({ key }): [string, Touched] => [key, whole]),
         ...(data?.uncommitted.hidden ?? []).map((change): [string, Touched] => [
           hiddenKey(change),
           whole,
         ]),
+      ]
+    }
+    if (intent.kind === "folder") {
+      const records = this.data.get()?.records ?? []
+      return [
+        ...this.foldersIn(intent.folder).map((folder): [string, Touched] => [
+          folderBoxKey(folder),
+          whole,
+        ]),
+        ...records
+          .filter(({ file }) => inFolder(intent.folder, file.path))
+          .map(({ key }): [string, Touched] => [key, whole]),
       ]
     }
     if (intent.kind === "file") return [[intent.key, whole]]
@@ -1124,7 +1228,7 @@ export class StagingController {
         try {
           await this.carryOut(intent)
         } catch (error) {
-          this.fail(words.notStaged(messageOf(error)))
+          this.fail(t("staging.tick.notStaged", { reason: messageOf(error) }))
         }
         this.active = undefined
         // The faint boxes go with what no longer waits.
@@ -1210,7 +1314,13 @@ export class StagingController {
       .trim()
       .split("\n")
       .find((line) => line.trim() !== "")
-    this.fail(failed(said === undefined ? result.message : words.gitSaid(result.message, said)))
+    this.fail(
+      failed(
+        said === undefined
+          ? result.message
+          : t("staging.tick.gitSaid", { message: result.message, said })
+      )
+    )
   }
 
   /** A pick of some changed lines of a file (no permission change), as spans. */
@@ -1240,8 +1350,11 @@ export class StagingController {
       const change = data.uncommitted.hidden.find((hidden) => hidden.path === intent.change.path)
       return change === undefined ? undefined : stage([wholePick(change)], false)
     }
-    if (intent.kind === "all") {
-      const { staging, files } = headPress(data.uncommitted)
+    if (intent.kind === "all" || intent.kind === "folder") {
+      const { staging, files } =
+        intent.kind === "all"
+          ? headPress(data.uncommitted)
+          : folderPress(data.uncommitted, intent.folder)
       return files.length === 0 ? undefined : stage(files.map(wholePick), staging)
     }
     if (intent.kind === "files") return this.planFiles(intent)
@@ -1270,7 +1383,8 @@ export class StagingController {
       return stage([wholePick(file)], intent.anchor.staging)
     }
     // A run or a line: only on the diff the core read, and with its staged lines known.
-    if (this.diffIsCurrent(intent.key) !== true) return { problem: words.diffWasOld, stale: true }
+    if (this.diffIsCurrent(intent.key) !== true)
+      return { problem: t("staging.tick.diffWasOld"), stale: true }
     let standing = this.standing(intent.key)
     if (standing?.kind === "unknown") {
       await this.readApartNow(intent.key, file)
@@ -1293,7 +1407,7 @@ export class StagingController {
   /** Shift on a file's box: every file from the anchor's, to the anchor's new state. */
   private planFiles(intent: Extract<Intent, { kind: "files" }>) {
     const staging = intent.anchor.staging
-    if (staging === undefined) return { problem: words.rangeWithoutStart, stale: false }
+    if (staging === undefined) return { problem: t("staging.tick.rangeWithoutStart"), stale: false }
     const byKey = this.data.get()?.byKey
     // A path once: its two records (a deletion staged while the file is still there) would
     // otherwise ask the core for the same path twice, which it refuses. A file with unresolved
@@ -1320,7 +1434,7 @@ export class StagingController {
    */
   private planRuns(intent: Extract<Intent, { kind: "runs" }>) {
     const staging = intent.anchor.staging
-    if (staging === undefined) return { problem: words.rangeWithoutStart, stale: false }
+    if (staging === undefined) return { problem: t("staging.tick.rangeWithoutStart"), stale: false }
     const units = this.unitsFromAnchor(intent)
     const byKey = this.data.get()?.byKey
     if (units === undefined || byKey === undefined) return undefined
@@ -1351,7 +1465,7 @@ export class StagingController {
         )
       if (lines.length > 0) picks.push(this.linesPick(file, lines))
     }
-    const note = leftOut.length === 0 ? undefined : words.leftOut(leftOut.length, leftOut[0] ?? "")
+    const note = leftOut.length === 0 ? undefined : leftOutOfRange(leftOut.length, leftOut[0] ?? "")
     if (picks.length === 0) return note === undefined ? undefined : { problem: note, stale: true }
     return { ...stage(picks, staging), note }
   }
@@ -1371,8 +1485,9 @@ export class StagingController {
       return stage([wholePick(file)], staging)
     }
     const lines = this.draggedLines(intent)
-    if (lines === undefined) return { problem: words.dragDropped, stale: false }
-    if (this.diffIsCurrent(key) !== true) return { problem: words.diffWasOld, stale: true }
+    if (lines === undefined) return { problem: t("staging.tick.dragDropped"), stale: false }
+    if (this.diffIsCurrent(key) !== true)
+      return { problem: t("staging.tick.diffWasOld"), stale: true }
     const standing = this.standing(key)
     const wanted = lines.filter(
       (line) =>
@@ -1386,10 +1501,11 @@ export class StagingController {
   /** Shift on a line number: every changed line from the anchor's, in its file. */
   private planLines(intent: Extract<Intent, { kind: "lines" }>) {
     const staging = intent.anchor.staging
-    if (staging === undefined) return { problem: words.rangeWithoutStart, stale: false }
+    if (staging === undefined) return { problem: t("staging.tick.rangeWithoutStart"), stale: false }
     const file = this.data.get()?.byKey.get(intent.key)
     if (file === undefined || !byLines(file)) return undefined
-    if (this.diffIsCurrent(intent.key) !== true) return { problem: words.diffWasOld, stale: true }
+    if (this.diffIsCurrent(intent.key) !== true)
+      return { problem: t("staging.tick.diffWasOld"), stale: true }
     const lines = this.linesFromAnchor(intent)
     if (lines === undefined || lines.length === 0) return undefined
     return stage([this.linesPick(file, lines)], staging)

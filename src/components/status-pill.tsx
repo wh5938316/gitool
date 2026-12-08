@@ -22,14 +22,6 @@ export function announce(text: string, failed = false) {
   timer = setTimeout(() => current.set(null), SHOWN_FOR_MS)
 }
 
-/** Copies `text` and says so at the foot of the window (for menu items, which close). */
-export function copyAndAnnounce(text: string, what: string): Promise<void> {
-  return copyText(text).then(
-    () => announce(`Copied ${what}`),
-    () => announce(`Could not copy ${what}`, true)
-  )
-}
-
 /**
  * Magpie's status line: a pill floating at the foot of the window, in the middle, that
  * never takes a click. Says what a menu item just did, since its menu has closed.
@@ -62,10 +54,9 @@ export function StatusPill() {
 }
 
 /**
- * Copies `text` and says so at the foot of the window in the interface's language: `copied`
- * when it worked, `notCopied` when it did not, each a whole sentence the caller translated.
- * `copyAndAnnounce` builds an English sentence around a noun; it stays for the pages not
- * translated yet.
+ * Copies `text` and says so at the foot of the window in the interface's language (for menu
+ * items, which close): `copied` when it worked, `notCopied` when it did not, each a whole
+ * sentence the caller translated.
  */
 export function copyAndSay(text: string, copied: string, notCopied: string): Promise<void> {
   return copyText(text).then(

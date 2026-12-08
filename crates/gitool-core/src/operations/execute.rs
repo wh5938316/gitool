@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::index::Payload;
 use super::inspect::{ScratchDir, inspect_with_payload};
+use super::keep;
 use super::plan::{IndexInput, fast_forward_step, folder_name, index_steps};
 use super::{
     BranchState, Cancel, Context, CreatedPullRequest, FolderState, IndexAction, Operation, Outcome,
@@ -83,7 +84,9 @@ pub(super) fn run(
     let snapshot = &preview.expected;
     match operation {
         Operation::Fetch => runner.fetch(&preview.steps),
-        Operation::Pull { .. } => runner.pull(repository, snapshot, &preview.steps),
+        Operation::Pull { keep_changes, .. } => {
+            runner.pull(repository, snapshot, &preview.steps, *keep_changes);
+        }
         Operation::Push { .. } => runner.push(snapshot, &preview.steps),
         Operation::Merge { .. } => runner.merge(snapshot, &preview.steps),
         Operation::OpenPullRequest { form, .. } => {
@@ -304,7 +307,7 @@ impl Runner<'_> {
         }
     }
 
-    fn pull(&mut self, repository: &Path, snapshot: &Snapshot, steps: &[Step]) {
+    fn pull(&mut self, repository: &Path, snapshot: &Snapshot, steps: &[Step], keep: bool) {
         let Some(branch) = &snapshot.branch else {
             return;
         };
@@ -389,6 +392,10 @@ impl Runner<'_> {
                 return;
             }
         }
+        if keep {
+            self.pull_keeping(snapshot, branch, at, fast_forward, &upstream_tip);
+            return;
+        }
         // The planned step, for the tip the run checked.
         let step = fast_forward_step(snapshot, branch, &upstream.tracking_ref);
         debug_assert_eq!(&step, fast_forward);
@@ -404,6 +411,133 @@ impl Runner<'_> {
             self.result.message.push_str(
                 " git stops before changing anything when a fast-forward would overwrite uncommitted changes.",
             );
+        }
+    }
+
+    /// The fast-forward that keeps the uncommitted changes (see `keep`), at step `at`: only to
+    /// the commit the preview worked them out against, and then a look at where the changes
+    /// ended up, since git exits 0 when putting them back conflicts.
+    fn pull_keeping(
+        &mut self,
+        snapshot: &Snapshot,
+        branch: &BranchState,
+        at: usize,
+        step: &Step,
+        upstream_tip: &str,
+    ) {
+        let (Some(folder), Some(upstream), Some(state)) =
+            (&branch.folder, &branch.upstream, &snapshot.fast_forward)
+        else {
+            return;
+        };
+        let name = &branch.name;
+        let shown = folder_name(&folder.path);
+        if upstream_tip != state.target {
+            self.skip(at, step, "the upstream moved on since the preview");
+            self.result.outcome = Outcome::Refused {
+                reasons: vec![format!(
+                    "{} has commits the preview did not see",
+                    upstream.name
+                )],
+                changed: true,
+            };
+            self.result.message = format!(
+                "{} had moved on since the last fetch, so whether your changes would go back cleanly is not known; nothing in {shown} was changed. Look at the preview again.",
+                upstream.name
+            );
+            return;
+        }
+        debug_assert_eq!(&keep::step(name, &folder.path, &state.target), step);
+        let reader = Reader::new(self.context, Path::new(&folder.path));
+        let stash_before = reader.stash_top();
+        let ended = self.step(at, step, None);
+        let succeeded = matches!(ended, StepEnd::Succeeded(_));
+        if let StepEnd::Succeeded(finished) = &ended {
+            self.result.details = finished.words();
+        }
+        // Where the changes ended up: git's exit code does not say. (Moved: the fast-forward
+        // happened; a hook may have moved the branch further.)
+        let moved = reader
+            .tip(&format!("refs/heads/{name}"))
+            .is_some_and(|now| now != branch.tip);
+        let pending = reader.output(&[
+            "rev-parse",
+            "--quiet",
+            "--verify",
+            "MERGE_AUTOSTASH^{commit}",
+        ]);
+        // A stash entry this run made: the autostash, whose first parent is the old tip.
+        let stashed = reader
+            .stash_top()
+            .filter(|now| Some(now) != stash_before.as_ref())
+            .filter(|now| {
+                reader
+                    .parents(now)
+                    .is_some_and(|parents| parents.first() == Some(&branch.tip))
+            });
+        let unmerged = reader.unmerged();
+        let short = |id: &str| id[..id.len().min(12)].to_owned();
+        let forward = format!("{name} moved forward to {} in {shown}", upstream.name);
+        let before = if succeeded {
+            String::new()
+        } else {
+            format!("{} ", self.result.message)
+        };
+        if let Some(pending) = pending {
+            let what = if moved {
+                format!("{forward}, but your uncommitted changes were not put back")
+            } else {
+                "Your uncommitted changes were set aside and not put back".to_owned()
+            };
+            self.failed(
+                format!(
+                    "{before}{what}: git keeps them in MERGE_AUTOSTASH (commit {}), not in the files. In a terminal in {shown}, git merge --quit moves them to the stash list, and git stash pop puts them back.",
+                    short(&pending)
+                ),
+                self.result.details.clone(),
+                Some(false),
+            );
+        } else if !unmerged.is_empty() || stashed.is_some() {
+            let kept = stashed.as_deref().map_or_else(String::new, |id| {
+                format!(" (commit {}, named autostash)", short(id))
+            });
+            let what = if unmerged.is_empty() {
+                format!(
+                    "your changes were not put back: git kept them in the stash{kept}; git stash pop in a terminal in {shown} puts them back."
+                )
+            } else {
+                format!(
+                    "putting your changes back conflicted in {}. git marked the conflicts in those files and kept your changes in the stash as well{kept}: resolve the conflicts in an editor and mark them resolved (git add), then drop that stash entry once nothing in it is needed.",
+                    keep::files_in_words(&unmerged)
+                )
+            };
+            let message = if moved {
+                format!("{before}{forward}, but {what}")
+            } else {
+                format!("{before}{name} did not move, and {what}")
+            };
+            self.failed(message, self.result.details.clone(), Some(false));
+        } else if succeeded {
+            let mut message = format!("{forward}; your uncommitted changes were put back.");
+            if !state.staged.is_empty() {
+                message.push_str(&format!(
+                    " What was staged in {} is no longer staged; stage it again.",
+                    keep::files_in_words(&state.staged)
+                ));
+            }
+            self.done(message, self.result.details.clone());
+        } else if moved {
+            self.done(
+                format!(
+                    "{forward}, and your uncommitted changes were put back, but git was stopped or failed afterwards (in a post-merge hook, perhaps)."
+                ),
+                self.result.details.clone(),
+            );
+        } else {
+            // Set aside and put back on the same commit, or never set aside: as before.
+            self.result.outcome = Outcome::Failed {
+                restored: Some(true),
+            };
         }
     }
 
@@ -896,6 +1030,20 @@ fn differences(before: &Snapshot, now: &Snapshot) -> Vec<String> {
     if before.push != now.push && said.is_empty() {
         said.push("where the push would go changed".to_owned());
     }
+    if before.fast_forward != now.fast_forward && said.is_empty() {
+        let in_the_way = |snapshot: &Snapshot| {
+            snapshot
+                .fast_forward
+                .as_ref()
+                .map(|state| state.overwritten.clone())
+                .unwrap_or_default()
+        };
+        said.push(if in_the_way(before) == in_the_way(now) {
+            "the uncommitted changes the pull would keep changed".to_owned()
+        } else {
+            "which uncommitted changes stand in the pull's way changed".to_owned()
+        });
+    }
     if before.open_pull_request != now.open_pull_request {
         said.push("the branch's pull request on GitHub changed".to_owned());
     }
@@ -1057,6 +1205,27 @@ impl<'a> Reader<'a> {
 
     fn head_branch(&self) -> Option<String> {
         self.output(&["symbolic-ref", "--quiet", "--short", "HEAD"])
+    }
+
+    /// The newest stash entry's commit, if there is one.
+    fn stash_top(&self) -> Option<String> {
+        self.output(&["rev-parse", "--quiet", "--verify", "refs/stash^{commit}"])
+    }
+
+    /// Paths with unresolved conflicts in the index.
+    fn unmerged(&self) -> Vec<String> {
+        let Ok(raw) = git::output_in(
+            self.context.environment(),
+            self.folder,
+            &["ls-files", "--unmerged", "-z"],
+        ) else {
+            return Vec::new();
+        };
+        let mut paths: Vec<String> = git::nul_fields(&raw)
+            .filter_map(|entry| entry.split_once('\t').map(|(_, path)| path.to_owned()))
+            .collect();
+        paths.dedup();
+        paths
     }
 
     fn merge_in_progress(&self) -> bool {
