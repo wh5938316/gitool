@@ -22,6 +22,8 @@ export type LiveStats = {
   overviews: number
   /** Single checkouts' statuses read because their files or index changed. */
   statuses: number
+  /** Checkouts' uncommitted lists (what is ticked) read again on screen. */
+  staging: number
   /** Changes that concerned nothing on screen and started nothing. */
   offscreen: number
   /** Refetches and status reads per repository id. */
@@ -41,6 +43,7 @@ export const liveStats: LiveStats = {
   lists: 0,
   overviews: 0,
   statuses: 0,
+  staging: 0,
   offscreen: 0,
   byRepository: {},
   mostAtOnce: 0,
@@ -176,6 +179,18 @@ async function refreshOnce(client: QueryClient, pending: Pending): Promise<void>
         count(id)
       }
   }
+  // What is ticked follows the index, the files and HEAD: a commit moves refs, an agent's
+  // `git add` changes the index. Only a list on screen is read; the diff beside it compares
+  // its own fingerprint, which staging does not move.
+  const overview = client.getQueryData<RepositoryOverview>(overviewKey)
+  const checkouts = pending.refs
+    ? (overview?.locations.map((entry) => entry.location.path) ?? [])
+    : [...pending.locations]
+  for (const path of checkouts)
+    if (await refetchFresh(client, queryKeys.uncommitted(path))) {
+      liveStats.staging += 1
+      count(id)
+    }
 }
 
 let started = false

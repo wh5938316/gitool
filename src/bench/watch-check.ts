@@ -94,7 +94,12 @@ const reportedFor = (status: WatchStatus, id: number) =>
 async function snapshot(view: DiffViewHandle | null, fetches: () => number) {
   const watch = await ask("the watcher's status", backend.watchStatus())
   return {
-    live: liveStats.overviews + liveStats.statuses + liveStats.lists + liveStats.environments,
+    live:
+      liveStats.overviews +
+      liveStats.statuses +
+      liveStats.staging +
+      liveStats.lists +
+      liveStats.environments,
     byRepository: { ...liveStats.byRepository },
     batches: liveStats.batches,
     watch,
@@ -130,7 +135,7 @@ async function openDetail(router: AnyRouter, repoId: number): Promise<DiffViewHa
     router.navigate({
       to: "/repos/$repoId/task",
       params: { repoId: String(repoId) },
-      search: { branch: "main", tab: "unstaged" },
+      search: { branch: "main", tab: "uncommitted" },
     }),
     CALL_MS
   )
@@ -219,7 +224,7 @@ async function run(
   )
   await within("reloading the diff", view.reload(), 60_000)
   await ask("a status", backend.locationStatus(args.repo))
-  await ask("a fingerprint", backend.diffFingerprint(args.repo))
+  await ask("a fingerprint", backend.diffFingerprint(args.repo, { kind: "uncommitted" }))
   // Where PATH came from: while a remembered PATH is being confirmed, Settings' query asks
   // again every second (queries.ts). A fresh database remembers nothing, so it must not.
   const environment = (await ask("the environment", backend.toolsInfo())).pathSource
@@ -521,7 +526,9 @@ async function run(
   const caughtUp = await pollUntil(
     async () =>
       churnView.probe.autoSettled() &&
-      (await backend.diffFingerprint(args.big)) === churnView.probe.shownFingerprint(),
+      // The task page shows the Uncommitted diff: its fingerprint is that target's.
+      (await backend.diffFingerprint(args.big, { kind: "uncommitted" })) ===
+        churnView.probe.shownFingerprint(),
     CATCH_UP_MS,
     500
   )

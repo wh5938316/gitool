@@ -38,5 +38,7 @@ export default defineConfig({
   },
   test: {
     include: ["src/**/*.test.{ts,tsx}", "tests/**/*.test.ts"],
+    // The interface's words, in English, before any test file runs.
+    setupFiles: ["src/i18n/test-setup.ts"],
   },
 })

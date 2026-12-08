@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest"
 
-import { changedLines, everyOtherLine, locateLine } from "@/bench/line-location"
 import { parsePatch } from "@/features/diff/patch"
+import {
+  changeRuns,
+  changedLines,
+  everyOtherLine,
+  locateLine,
+  runAt,
+  runLines,
+  spansOf,
+} from "@/features/staging/lines"
 
 // Hand-written in the shape `git diff` prints: two hunks, a change block with more deletions
 // than additions, an addition with no deletion beside it, and a lone deletion.
@@ -130,5 +138,74 @@ describe("changedLines", () => {
       ["additions", 4],
       ["deletions", 21],
     ])
+  })
+})
+
+describe("changeRuns", () => {
+  it("cuts each hunk into runs at its unchanged lines", () => {
+    const runs = changeRuns(fileDiffOf(MODIFIED))
+    expect(
+      runs.map((run) => [
+        run.hunkIndex,
+        run.deletions.map((line) => line.lineNumber),
+        run.additions.map((line) => line.lineNumber),
+      ])
+    ).toEqual([
+      [0, [4, 5], [4]],
+      [0, [], [6]],
+      [1, [21], []],
+    ])
+  })
+
+  it("keeps each line's index into its side's lines", () => {
+    const fileDiff = fileDiffOf(MODIFIED)
+    const [first] = changeRuns(fileDiff)
+    expect(fileDiff.deletionLines[first?.deletions[1]?.lineIndex ?? -1]?.trimEnd()).toBe("old five")
+    expect(fileDiff.additionLines[first?.additions[0]?.lineIndex ?? -1]?.trimEnd()).toBe("new four")
+  })
+
+  it("finds the run of a changed line, not of an unchanged one", () => {
+    const runs = changeRuns(fileDiffOf(MODIFIED))
+    expect(runAt(runs, "additions", 6)?.offset).toBe(0)
+    expect(runAt(runs, "deletions", 5)?.offset).toBe(1)
+    expect(runAt(runs, "additions", 5)).toBeUndefined()
+    expect(runLines(runs[0] ?? { hunkIndex: 0, deletions: [], additions: [] })).toEqual([
+      { side: "deletions", lineNumber: 4 },
+      { side: "deletions", lineNumber: 5 },
+      { side: "additions", lineNumber: 4 },
+    ])
+  })
+})
+
+describe("spansOf", () => {
+  it("merges numbers next to each other, per side", () => {
+    expect(
+      spansOf([
+        { side: "additions", lineNumber: 5 },
+        { side: "deletions", lineNumber: 3 },
+        { side: "additions", lineNumber: 2 },
+        { side: "additions", lineNumber: 3 },
+        { side: "deletions", lineNumber: 2 },
+        { side: "additions", lineNumber: 3 },
+      ])
+    ).toEqual([
+      { side: "deletions", first: 2, last: 3 },
+      { side: "additions", first: 2, last: 3 },
+      { side: "additions", first: 5, last: 5 },
+    ])
+  })
+
+  it("never takes in an unchanged line between two runs", () => {
+    // Removed lines 4 and 5 of one run, and 21 of another: two spans.
+    const runs = changeRuns(fileDiffOf(MODIFIED))
+    const lines = runs.flatMap(runLines).filter((line) => line.side === "deletions")
+    expect(spansOf(lines)).toEqual([
+      { side: "deletions", first: 4, last: 5 },
+      { side: "deletions", first: 21, last: 21 },
+    ])
+  })
+
+  it("gives nothing for nothing", () => {
+    expect(spansOf([])).toEqual([])
   })
 })

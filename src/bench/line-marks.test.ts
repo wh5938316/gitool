@@ -1,9 +1,9 @@
 import { DiffHunksRenderer, type HunksRenderResult, type RowSpec } from "@pierre/diffs"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { changedLines, everyOtherLine } from "@/bench/line-location"
 import { type LineMarker, MARK_ATTRIBUTE, installLineMarker } from "@/bench/line-marks"
 import { parsePatch } from "@/features/diff/patch"
+import { changedLines, everyOtherLine } from "@/features/staging/lines"
 
 // The renderer the viewer uses, without a viewer or a window: what its layout hands the DOM
 // reconciler shows what a toggle will change on screen.

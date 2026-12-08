@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react"
+import { useTranslation } from "react-i18next"
 
 import { ChevronDownIcon, ChevronUpIcon } from "@/components/icons"
 import { useModalOpen } from "@/components/modal-state"
@@ -17,6 +18,7 @@ import { cn } from "@/lib/utils"
  * (whose scroller is the diff viewer's own; the capsule only lies over it and scrolls it).
  */
 export function ScrollEnds({ scroller }: { scroller: HTMLElement | null }) {
+  const { t } = useTranslation()
   const box = useRef<HTMLDivElement>(null)
   const up = useRef<HTMLButtonElement>(null)
   const down = useRef<HTMLButtonElement>(null)
@@ -104,8 +106,8 @@ export function ScrollEnds({ scroller }: { scroller: HTMLElement | null }) {
       <button
         ref={up}
         type="button"
-        aria-label="Scroll to top"
-        title="Scroll to top"
+        aria-label={t("scroll.ends.toTop")}
+        title={t("scroll.ends.toTop")}
         data-action="scroll-to-top"
         className={button}
         onClick={(event) => {
@@ -118,8 +120,8 @@ export function ScrollEnds({ scroller }: { scroller: HTMLElement | null }) {
       <button
         ref={down}
         type="button"
-        aria-label="Scroll to bottom"
-        title="Scroll to bottom"
+        aria-label={t("scroll.ends.toBottom")}
+        title={t("scroll.ends.toBottom")}
         data-action="scroll-to-bottom"
         className={button}
         onClick={(event) => {

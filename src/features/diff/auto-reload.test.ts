@@ -6,7 +6,7 @@ import {
   affectedBy,
   autoReloadGap,
 } from "@/features/diff/auto-reload"
-import { followsDisk } from "@/features/diff/source"
+import { followsDisk, sourceKey, targetFor } from "@/features/diff/source"
 import type { RepositoryChange } from "@/lib/bindings/RepositoryChange"
 
 const change = (over: Partial<RepositoryChange>): RepositoryChange => ({
@@ -54,5 +54,23 @@ describe("affectedBy", () => {
     expect(affectedBy(commit, change({ refs: true, locations: ["/r/main"] }))).toBe(false)
     expect(followsDisk(commit)).toBe(false)
     expect(followsDisk({ kind: "staged", repo: "/r/main" })).toBe(true)
+  })
+})
+
+describe("the uncommitted source", () => {
+  const uncommitted = { kind: "uncommitted", repo: "/r/wt", repository: "/r/main" } as const
+
+  it("asks for the uncommitted target, not the unstaged one", () => {
+    expect(targetFor(uncommitted)).toEqual({ kind: "uncommitted" })
+    expect(targetFor({ kind: "worktree", repo: "/r/wt" })).toEqual({ kind: "unstaged" })
+    expect(targetFor({ kind: "staged", repo: "/r/wt" })).toEqual({ kind: "staged" })
+    expect(sourceKey(uncommitted)).not.toBe(sourceKey({ kind: "worktree", repo: "/r/wt" }))
+  })
+
+  it("follows its checkout's files and index and its repository's refs", () => {
+    expect(affectedBy(uncommitted, change({ locations: ["/r/wt"] }))).toBe(true)
+    expect(affectedBy(uncommitted, change({ locations: ["/r/main"] }))).toBe(false)
+    expect(affectedBy(uncommitted, change({ refs: true }))).toBe(true)
+    expect(followsDisk(uncommitted)).toBe(true)
   })
 })

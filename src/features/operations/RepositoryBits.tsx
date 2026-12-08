@@ -1,21 +1,27 @@
 import { useQueryClient } from "@tanstack/react-query"
+import { useTranslation } from "react-i18next"
 
 import { CloudDownloadIcon, CodePullRequestIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useStoreSelector } from "@/features/diff/store"
+import { runningLabel, verb } from "@/features/operations/model"
 import { useLastFetched } from "@/features/operations/queries"
 import { cancelFetch, fetchNow, fetching } from "@/features/operations/runner"
 import { exactTime } from "@/features/sessions/model"
 import { relativeTime } from "@/features/tasks/model"
 import { useNow } from "@/features/tasks/use-now"
+import type { Operation } from "@/lib/bindings/Operation"
 import type { RepositoryPullRequests } from "@/lib/bindings/RepositoryPullRequests"
+
+const FETCH: Operation = { kind: "fetch" }
 
 /**
  * Fetch, in a repository's top bar: runs at once (no confirmation), says when the remotes
  * were last fetched on hover, and stops the fetch when clicked while it runs.
  */
 export function FetchButton({ repositoryId }: { repositoryId: number }) {
+  const { t } = useTranslation()
   const client = useQueryClient()
   const running = useStoreSelector(fetching, (map) => map.has(repositoryId))
   const last = useLastFetched(repositoryId)
@@ -40,16 +46,18 @@ export function FetchButton({ repositoryId }: { repositoryId: number }) {
         }
       >
         <CloudDownloadIcon className={running ? "animate-pulse" : undefined} />
-        {running ? "Fetching…" : "Fetch"}
+        {running ? runningLabel(FETCH) : verb(FETCH)}
       </TooltipTrigger>
       <TooltipContent side="bottom" data-fetch-tooltip>
         {running ? (
-          "Fetching every remote; click to stop"
+          t("operations.fetch.runningHelp")
         ) : lastFetched === null ? (
-          "Fetch every remote. Not fetched yet"
+          t("operations.fetch.never")
         ) : (
           <span className="flex flex-col">
-            <span>Fetch every remote. Last fetched {relativeTime(lastFetched / 1000, now)}</span>
+            <span>
+              {t("operations.fetch.last", { time: relativeTime(lastFetched / 1000, now) })}
+            </span>
             <span className="text-muted-foreground">{exactTime(lastFetched)}</span>
           </span>
         )}
@@ -64,6 +72,7 @@ export function FetchButton({ repositoryId }: { repositoryId: number }) {
  * GitHub, or whose pull requests were read.
  */
 export function PullRequestsNote({ read }: { read: RepositoryPullRequests | undefined }) {
+  const { t } = useTranslation()
   if (read === undefined || read.github === null || read.problem === null) return null
   return (
     <Tooltip>
@@ -71,17 +80,17 @@ export function PullRequestsNote({ read }: { read: RepositoryPullRequests | unde
         render={
           <span
             data-pull-requests-problem={read.problem}
-            aria-label="Pull requests could not be read"
+            aria-label={t("operations.pullRequests.unreadableLabel")}
             className="flex shrink-0 items-center gap-1 rounded-xs text-cap text-faint"
           />
         }
       >
         <CodePullRequestIcon className="size-3" />
-        <span className="line-through decoration-faint">PRs</span>
+        <span className="line-through decoration-faint">{t("operations.pullRequests.mark")}</span>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="max-w-96">
         <span className="flex flex-col">
-          <span>Pull requests of {read.github} could not be read:</span>
+          <span>{t("operations.pullRequests.unreadable", { repository: read.github })}</span>
           <span className="text-muted-foreground">{read.problem}</span>
         </span>
       </TooltipContent>

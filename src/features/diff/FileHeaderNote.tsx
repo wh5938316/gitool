@@ -1,4 +1,6 @@
 import type { ChangeTypes, CodeViewItem, FileDiffMetadata } from "@pierre/diffs"
+import type { TFunction } from "i18next"
+import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
 import { formatBytes, formatCount } from "@/features/diff/format"
@@ -6,19 +8,20 @@ import type { DiffSession } from "@/features/diff/session"
 import { type FileEntry, entryFor } from "@/features/diff/state"
 import { useStoreSelector } from "@/features/diff/store"
 
-const NO_HUNKS: Record<ChangeTypes, string> = {
-  new: "Empty file added",
-  deleted: "Empty file deleted",
-  "rename-pure": "Renamed, contents unchanged",
-  "rename-changed": "No content changes",
-  change: "No content changes",
-}
+// Keys, read in the interface's language when drawn.
+const NO_HUNKS = {
+  new: "diff.note.emptyAdded",
+  deleted: "diff.note.emptyDeleted",
+  "rename-pure": "diff.note.renamedOnly",
+  "rename-changed": "diff.note.noContentChanges",
+  change: "diff.note.noContentChanges",
+} as const satisfies Record<ChangeTypes, string>
 
 /** What a file whose patch has no hunks is about. */
-function describeMetadata(fileDiff: FileDiffMetadata): string {
+function describeMetadata(fileDiff: FileDiffMetadata, t: TFunction): string {
   if (fileDiff.prevMode !== undefined && fileDiff.mode !== undefined)
-    return `Mode ${fileDiff.prevMode} → ${fileDiff.mode}`
-  return NO_HUNKS[fileDiff.type]
+    return t("diff.note.mode", { old: fileDiff.prevMode, now: fileDiff.mode })
+  return t(NO_HUNKS[fileDiff.type])
 }
 
 function Note({ kind, children }: { kind: string; children: React.ReactNode }) {
@@ -29,14 +32,25 @@ function Note({ kind, children }: { kind: string; children: React.ReactNode }) {
   )
 }
 
-function tooLargeText(patchBytes: number | undefined, limit: number | undefined): string {
+function tooLargeText(
+  patchBytes: number | undefined,
+  limit: number | undefined,
+  t: TFunction
+): string {
   if (patchBytes !== undefined && limit !== undefined)
-    return `${formatBytes(patchBytes)} diff, over the ${formatBytes(limit)} limit; not loaded`
-  if (patchBytes !== undefined) return `${formatBytes(patchBytes)} diff, not loaded`
-  return limit === undefined ? "Not loaded" : `Diff over ${formatBytes(limit)}, not loaded`
+    return t("diff.note.overLimitSized", {
+      size: formatBytes(patchBytes),
+      limit: formatBytes(limit),
+    })
+  if (patchBytes !== undefined)
+    return t("diff.note.notLoadedSized", { size: formatBytes(patchBytes) })
+  return limit === undefined
+    ? t("diff.note.notLoaded")
+    : t("diff.note.overLimit", { limit: formatBytes(limit) })
 }
 
 function TooLarge({ session, entry }: { session: DiffSession; entry: FileEntry }) {
+  const { t } = useTranslation()
   const limit = session.maxFileBytes
   const { fullLoad } = entry
   const load = () => {
@@ -44,7 +58,7 @@ function TooLarge({ session, entry }: { session: DiffSession; entry: FileEntry }
   }
   return (
     <span data-diff-note="tooLarge" className="flex items-center gap-2 text-xs">
-      <span className="text-muted-foreground">{tooLargeText(entry.patchBytes, limit)}</span>
+      <span className="text-muted-foreground">{tooLargeText(entry.patchBytes, limit, t)}</span>
       {fullLoad.state === "failed" && (
         <span className="max-w-80 truncate text-destructive" title={fullLoad.message}>
           {fullLoad.message}
@@ -59,10 +73,10 @@ function TooLarge({ session, entry }: { session: DiffSession; entry: FileEntry }
         onClick={load}
       >
         {fullLoad.state === "loading"
-          ? "Loading…"
+          ? t("diff.note.loading")
           : fullLoad.state === "failed"
-            ? "Retry"
-            : "Load diff"}
+            ? t("diff.note.retry")
+            : t("diff.note.load")}
       </Button>
     </span>
   )
@@ -80,6 +94,7 @@ export function FileHeaderNote({
   session: DiffSession
   item: CodeViewItem<undefined>
 }) {
+  const { t } = useTranslation()
   const path = session.pathOf(item.id)
   const entry = useStoreSelector(session.state, (state) =>
     path === undefined ? undefined : entryFor(state, path)
@@ -103,8 +118,8 @@ export function FileHeaderNote({
       </span>
     )
   }
-  if (entry.kind === "binary") return <Note kind="binary">Binary file</Note>
+  if (entry.kind === "binary") return <Note kind="binary">{t("diff.note.binary")}</Note>
   if (entry.kind === "tooLarge") return <TooLarge session={session} entry={entry} />
-  if (entry.kind === "unmerged") return <Note kind="unmerged">Merge conflict, not shown</Note>
-  return <Note kind="metadata">{describeMetadata(fileDiff)}</Note>
+  if (entry.kind === "unmerged") return <Note kind="unmerged">{t("diff.note.conflict")}</Note>
+  return <Note kind="metadata">{describeMetadata(fileDiff, t)}</Note>
 }

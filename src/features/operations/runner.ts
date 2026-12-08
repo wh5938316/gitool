@@ -5,9 +5,11 @@ import { messageOf } from "@/features/diff/load"
 import { createStore } from "@/features/diff/store"
 import { type StepOutput, addEvent } from "@/features/operations/model"
 import { afterOperation } from "@/features/operations/queries"
+import { t } from "@/i18n"
 import { backend } from "@/lib/backend"
 import type { Operation } from "@/lib/bindings/Operation"
 import type { Preview } from "@/lib/bindings/Preview"
+import type { PullRequest } from "@/lib/bindings/PullRequest"
 import type { PullRequestForm } from "@/lib/bindings/PullRequestForm"
 import type { RunResult } from "@/lib/bindings/RunResult"
 
@@ -19,7 +21,11 @@ export type OperationDialog = {
   /** A new number for every dialog opened, so answers for an older one are dropped. */
   key: number
   repositoryId: number
+  /** The checkout an operation asked in one runs in (a commit); null for the others. */
+  folder: string | null
   operation: Operation
+  /** A commit's message as typed (kept as a draft per checkout until a commit is made). */
+  message: string
   /** "preview": being read or waiting for a yes; "running"; "ended": refused, failed, cancelled. */
   phase: "preview" | "running" | "ended"
   preview: Preview | null
@@ -44,6 +50,12 @@ let nextKey = 0
 let nextRun = 0
 let formTimer: ReturnType<typeof setTimeout> | undefined
 
+/**
+ * Commit messages typed and not yet committed, per checkout: closing the dialog keeps what was
+ * typed for the next time it opens there. In memory only.
+ */
+const commitDrafts = new Map<string, string>()
+
 /** Changes the dialog, unless it has been closed or replaced since `key`. */
 function patch(key: number, change: Partial<OperationDialog>) {
   operationDialog.update((current) => (current?.key === key ? { ...current, ...change } : current))
@@ -53,10 +65,25 @@ function withForm(operation: Operation, form: PullRequestForm | null): Operation
   return operation.kind === "openPullRequest" ? { ...operation, form } : operation
 }
 
-async function readPreview(key: number, repositoryId: number, operation: Operation) {
+/**
+ * What a run is asked with: the pull request's form, or the commit's message. A commit's
+ * preview is read without the message (what would be committed does not depend on it), so
+ * typing previews nothing again.
+ */
+function forRun(state: OperationDialog): Operation {
+  if (state.operation.kind === "commit") return { kind: "commit", message: state.message }
+  return withForm(state.operation, state.form)
+}
+
+async function readPreview(
+  key: number,
+  repositoryId: number,
+  operation: Operation,
+  folder: string | null
+) {
   patch(key, { reading: true })
   try {
-    const preview = await backend.operationPreview(repositoryId, operation)
+    const preview = await backend.operationPreview(repositoryId, operation, folder ?? undefined)
     const current = operationDialog.get()
     patch(key, {
       preview,
@@ -71,14 +98,19 @@ async function readPreview(key: number, repositoryId: number, operation: Operati
   }
 }
 
-/** Opens the confirmation dialog for `operation` and reads its preview. */
-export function openOperation(repositoryId: number, operation: Operation) {
+/**
+ * Opens the confirmation dialog for `operation` and reads its preview. `folder` names the
+ * checkout of an operation asked in one (a commit).
+ */
+export function openOperation(repositoryId: number, operation: Operation, folder?: string) {
   nextKey += 1
   const key = nextKey
   operationDialog.set({
     key,
     repositoryId,
+    folder: folder ?? null,
     operation,
+    message: folder === undefined ? "" : (commitDrafts.get(folder) ?? ""),
     phase: "preview",
     preview: null,
     previewError: null,
@@ -89,7 +121,15 @@ export function openOperation(repositoryId: number, operation: Operation) {
     steps: [],
     result: null,
   })
-  void readPreview(key, repositoryId, operation)
+  void readPreview(key, repositoryId, operation, folder ?? null)
+}
+
+/** The commit message changed: kept as the checkout's draft; nothing is read again. */
+export function editMessage(message: string) {
+  const current = operationDialog.get()
+  if (current === null || current.phase !== "preview") return
+  if (current.folder !== null) commitDrafts.set(current.folder, message)
+  patch(current.key, { message })
 }
 
 /** The pull request form changed: previewed again once typing rests. */
@@ -99,7 +139,12 @@ export function editForm(form: PullRequestForm) {
   patch(current.key, { form })
   clearTimeout(formTimer)
   formTimer = setTimeout(() => {
-    void readPreview(current.key, current.repositoryId, withForm(current.operation, form))
+    void readPreview(
+      current.key,
+      current.repositoryId,
+      withForm(current.operation, form),
+      current.folder
+    )
   }, FORM_PREVIEW_MS)
 }
 
@@ -108,7 +153,12 @@ export function lookAgain() {
   const current = operationDialog.get()
   if (current === null || current.phase === "running") return
   patch(current.key, { phase: "preview", result: null, steps: [], run: null })
-  void readPreview(current.key, current.repositoryId, withForm(current.operation, current.form))
+  void readPreview(
+    current.key,
+    current.repositoryId,
+    withForm(current.operation, current.form),
+    current.folder
+  )
 }
 
 /** Closes the dialog; never while a run is going (it would be left with nobody to report to). */
@@ -141,18 +191,21 @@ export async function confirmOperation(client: QueryClient) {
     result = await backend.operationRun(
       repositoryId,
       run,
-      withForm(current.operation, current.form),
+      forRun(current),
       current.preview.expected,
       (event) => {
         steps = addEvent(steps, event)
         patch(key, { steps })
-      }
+      },
+      current.folder ?? undefined
     )
   } catch (error) {
     patch(key, { phase: "ended", previewError: messageOf(error), run: null })
     return
   }
   void afterOperation(client, repositoryId)
+  // A commit made (even one whose post-commit hook failed afterwards) uses up its message.
+  if (current.folder !== null && result.commit !== null) commitDrafts.delete(current.folder)
   if (result.outcome.kind === "done") {
     if (operationDialog.get()?.key === key) operationDialog.set(null)
     announce(result.message.replace(/\.$/, ""))
@@ -176,7 +229,7 @@ export async function fetchNow(client: QueryClient, repositoryId: number) {
   try {
     preview = await backend.operationPreview(repositoryId, operation)
     if (preview.blockers.length > 0) {
-      announce(`Not fetched: ${preview.blockers[0] ?? ""}`, true)
+      announce(t("operations.fetch.notFetched", { reason: preview.blockers[0] ?? "" }), true)
       return
     }
     const result = await backend.operationRun(
@@ -194,14 +247,16 @@ export async function fetchNow(client: QueryClient, repositoryId: number) {
       return
     }
     if (result.outcome.kind === "cancelled") {
-      announce("Stopped fetching")
+      announce(t("operations.fetch.stopped"))
       return
     }
     nextKey += 1
     operationDialog.set({
       key: nextKey,
       repositoryId,
+      folder: null,
       operation,
+      message: "",
       phase: "ended",
       preview,
       previewError: null,
@@ -213,7 +268,7 @@ export async function fetchNow(client: QueryClient, repositoryId: number) {
       result,
     })
   } catch (error) {
-    announce(`Not fetched: ${messageOf(error)}`, true)
+    announce(t("operations.fetch.notFetched", { reason: messageOf(error) }), true)
   } finally {
     fetching.update((map) => {
       const next = new Map(map)
@@ -227,4 +282,21 @@ export async function fetchNow(client: QueryClient, repositoryId: number) {
 export function cancelFetch(repositoryId: number) {
   const run = fetching.get().get(repositoryId)
   if (run !== undefined) void backend.operationCancel(run)
+}
+
+/**
+ * Opens a pull request in the browser (the backend finds its address) and says so. Here, not
+ * beside the mark that calls it: what it says is read in the interface's language outside a
+ * component.
+ */
+export async function openPullRequest(repositoryId: number, pull: PullRequest) {
+  try {
+    await backend.pullRequestOpen(repositoryId, pull.number)
+    announce(t("operations.pullRequest.opened", { number: pull.number }))
+  } catch (error) {
+    announce(
+      t("operations.pullRequest.notOpened", { number: pull.number, reason: messageOf(error) }),
+      true
+    )
+  }
 }

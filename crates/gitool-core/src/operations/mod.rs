@@ -793,6 +793,47 @@ pub fn last_fetched(context: &Context, repository: &Path) -> Option<i64> {
         .and_then(|since| i64::try_from(since.as_millis()).ok())
 }
 
+/// The checkout `folder` names, among the checkouts of the repository at `repository` as git
+/// lists them, for the operations asked in one checkout (stage, unstage, commit). The page
+/// names the folder; only one of the repository's own working trees is taken, so it cannot
+/// have the index of any other folder changed. Compared as real paths (a link to a checkout,
+/// `/private/var` for `/var`, counts as that checkout); the path is returned as git lists it.
+///
+/// # Errors
+/// Fails when git cannot list the checkouts, or `folder` is not one of them with a working
+/// tree (a bare repository, a worktree whose folder is gone).
+pub fn checkout_folder(
+    context: &Context,
+    repository: &Path,
+    folder: &Path,
+) -> Result<PathBuf, String> {
+    let raw = git::output_in(
+        context.environment(),
+        repository,
+        &["worktree", "list", "--porcelain", "-z"],
+    )
+    .map_err(|error| error.to_string())?;
+    let locations =
+        crate::worktree::parse_worktree_list(&raw).map_err(|error| error.to_string())?;
+    let wanted = folder.canonicalize().map_err(|_| {
+        format!(
+            "{} is not a folder on this disk",
+            plan::folder_name(&folder.to_string_lossy())
+        )
+    })?;
+    locations
+        .iter()
+        .filter(|location| location.has_working_tree())
+        .find(|location| Path::new(&location.path).canonicalize().ok().as_deref() == Some(&wanted))
+        .map(|location| PathBuf::from(&location.path))
+        .ok_or_else(|| {
+            format!(
+                "{} is not a checkout of this repository",
+                plan::folder_name(&folder.to_string_lossy())
+            )
+        })
+}
+
 /// Whether an operation is running in `repository` now.
 #[must_use]
 pub fn is_running(repository: &Path) -> bool {

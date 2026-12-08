@@ -19,7 +19,8 @@ export function Segmented<T extends string>({
   ...props
 }: {
   value: T
-  options: ReadonlyArray<{ value: T; label: string }>
+  /** `lang`: the label's own language when it is not the page's (a language's own name). */
+  options: ReadonlyArray<{ value: T; label: string; lang?: string }>
   onChange: (value: T) => void
   label: string
   className?: string
@@ -43,6 +44,7 @@ export function Segmented<T extends string>({
         <Radio.Root
           key={option.value}
           value={option.value}
+          lang={option.lang}
           data-value={option.value}
           className="mp-press relative z-[1] inline-flex h-[22px] items-center rounded-md px-2.5 text-xs whitespace-nowrap text-muted-foreground outline-none hover:text-fg-2 data-checked:text-fg"
         >

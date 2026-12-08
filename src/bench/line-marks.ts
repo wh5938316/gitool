@@ -9,8 +9,8 @@ import {
 } from "@pierre/diffs"
 import { WorkerPoolManager } from "@pierre/diffs/worker"
 
-import { type ChangedLine, changedLines, everyOtherLine } from "@/bench/line-location"
 import { type FrameStats, nextFrame, recordFrames } from "@/bench/measure"
+import { type ChangedLine, changedLines, everyOtherLine } from "@/features/staging/lines"
 
 /**
  * Marks on many separate diff lines at once, for finding out whether picking single lines to

@@ -2,9 +2,9 @@ import type { FileDiffMetadata, Hunk } from "@pierre/diffs"
 
 /**
  * Where a rendered diff line sits in the patch, worked out from the parsed hunks alone. A
- * click on a line gives its side and the line number on that side (`onLineClick`'s
- * `annotationSide` and `lineNumber`, the row's `data-line`); staging that line needs its hunk,
- * its number on the other side when it has one, and its position under the `@@` header.
+ * click on a line number gives its side and the line number on that side
+ * (`onLineNumberClick`'s `annotationSide` and `lineNumber`, the row's `data-line`); staging
+ * that line needs the run of changed lines it is in, and the line paired with it.
  *
  * The numbering follows the library's own row walk (`DiffRowCursor`): a hunk side starts at
  * its header's start, or one past it when its count is 0 (`@@ -0,0 +1,3 @@`), and each
@@ -199,4 +199,90 @@ export function changedLines(fileDiff: Pick<FileDiffMetadata, "hunks">): Array<C
  */
 export function everyOtherLine<T>(lines: ReadonlyArray<T>): Array<T> {
   return lines.filter((_line, index) => index % 2 === 0)
+}
+
+/** A changed line by its number on its side and its index into that side's lines. */
+export type RunLine = { lineNumber: number; lineIndex: number }
+
+/**
+ * One run of changed lines: removed lines then added lines with no unchanged line between
+ * them, as git prints a change. The staging core's blocks are these runs (its diff has no
+ * context, the drawn one three lines; the edit script is the same), and a span it is given
+ * must stay inside one.
+ */
+export type ChangeRun = {
+  hunkIndex: number
+  deletions: Array<RunLine>
+  additions: Array<RunLine>
+}
+
+/** Every run of changed lines of a file, in the order the diff shows them. */
+export function changeRuns(fileDiff: Pick<FileDiffMetadata, "hunks">): Array<ChangeRun> {
+  const runs: Array<ChangeRun> = []
+  for (const [hunkIndex, hunk] of fileDiff.hunks.entries()) {
+    let current: ChangeRun | undefined
+    walkHunk(hunk, (line) => {
+      if (line.kind === "context") {
+        current = undefined
+        return undefined
+      }
+      if (current === undefined) {
+        current = { hunkIndex, deletions: [], additions: [] }
+        runs.push(current)
+      }
+      if (line.kind === "deletion")
+        current.deletions.push({ lineNumber: line.oldLine, lineIndex: line.deletionLineIndex })
+      else current.additions.push({ lineNumber: line.newLine, lineIndex: line.additionLineIndex })
+      return undefined
+    })
+  }
+  return runs
+}
+
+/** The run that holds the changed line `lineNumber` of `side`, and where in it. */
+export function runAt(
+  runs: ReadonlyArray<ChangeRun>,
+  side: LineSide,
+  lineNumber: number
+): { run: ChangeRun; offset: number } | undefined {
+  for (const run of runs) {
+    const lines = side === "deletions" ? run.deletions : run.additions
+    const offset = lines.findIndex((line) => line.lineNumber === lineNumber)
+    if (offset !== -1) return { run, offset }
+  }
+  return undefined
+}
+
+/** A changed line by its side and its number on that side. */
+export type SideLine = { side: LineSide; lineNumber: number }
+
+/** Every line of a run. */
+export function runLines(run: ChangeRun): Array<SideLine> {
+  return [
+    ...run.deletions.map((line) => ({ side: "deletions" as const, lineNumber: line.lineNumber })),
+    ...run.additions.map((line) => ({ side: "additions" as const, lineNumber: line.lineNumber })),
+  ]
+}
+
+/** First and last line of a span, counting from 1, on one side. */
+export type SideSpan = { side: LineSide; first: number; last: number }
+
+/**
+ * `lines` as spans: per side, numbers next to each other merged. Two changed lines with
+ * consecutive numbers on one side have no unchanged line between them (it would take a number
+ * of its own), so no span takes in an unchanged line, which the core refuses.
+ */
+export function spansOf(lines: ReadonlyArray<SideLine>): Array<SideSpan> {
+  const spans: Array<SideSpan> = []
+  for (const side of ["deletions", "additions"] as const) {
+    const numbers = [
+      ...new Set(lines.filter((line) => line.side === side).map((line) => line.lineNumber)),
+    ].toSorted((a, b) => a - b)
+    for (const number of numbers) {
+      const last = spans.at(-1)
+      if (last?.side === side && last.last + 1 === number) last.last = number
+      else spans.push({ side, first: number, last: number })
+    }
+  }
+  return spans
 }

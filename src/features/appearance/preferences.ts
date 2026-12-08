@@ -8,13 +8,16 @@ import { useSyncExternalStore } from "react"
  */
 export type ColorScheme = "system" | "light" | "dark"
 export type Motion = "system" | "reduce"
-export type Preferences = { colorScheme: ColorScheme; motion: Motion }
+/** The interface's language: the system's (Chinese if it prefers Chinese, else English), or one. */
+export type LanguageChoice = "system" | "en" | "zh-Hans"
+export type Preferences = { colorScheme: ColorScheme; motion: Motion; language: LanguageChoice }
 
-const DEFAULTS: Preferences = { colorScheme: "system", motion: "system" }
+const DEFAULTS: Preferences = { colorScheme: "system", motion: "system", language: "system" }
 /** "theme" is the key the colour scheme was kept under before there was a setting. */
-const KEYS = { colorScheme: "theme", motion: "motion" } as const
+const KEYS = { colorScheme: "theme", motion: "motion", language: "language" } as const
 const SCHEMES: ReadonlyArray<string> = ["system", "light", "dark"] satisfies Array<ColorScheme>
 const MOTIONS: ReadonlyArray<string> = ["system", "reduce"] satisfies Array<Motion>
+const LANGUAGES: ReadonlyArray<string> = ["system", "en", "zh-Hans"] satisfies Array<LanguageChoice>
 
 type Storage = { get: (key: string) => string | null; set: (key: string, value: string) => void }
 
@@ -31,13 +34,17 @@ const isScheme = (value: string | null): value is ColorScheme =>
   value !== null && SCHEMES.includes(value)
 const isMotion = (value: string | null): value is Motion =>
   value !== null && MOTIONS.includes(value)
+const isLanguage = (value: string | null): value is LanguageChoice =>
+  value !== null && LANGUAGES.includes(value)
 
 function read(): Preferences {
   const scheme = storage.get(KEYS.colorScheme)
   const motion = storage.get(KEYS.motion)
+  const language = storage.get(KEYS.language)
   return {
     colorScheme: isScheme(scheme) ? scheme : "system",
     motion: isMotion(motion) ? motion : "system",
+    language: isLanguage(language) ? language : "system",
   }
 }
 
@@ -74,12 +81,18 @@ export function setPreference<K extends keyof Preferences>(key: K, value: Prefer
 /**
  * For self-tests: from now on the preferences live in memory only, starting from the
  * defaults, so a test that picks one never changes what the person chose, and a person's
- * choice (dark, less motion) never changes what a test sees.
+ * choice (dark, less motion) never changes what a test sees. The language is English rather
+ * than the system's: the checks compare the page's English words.
  */
 export function keepPreferencesInMemory() {
   const kept = new Map<string, string>()
   storage = { get: (key) => kept.get(key) ?? null, set: (key, value) => kept.set(key, value) }
-  publish({ ...DEFAULTS })
+  publish({ ...DEFAULTS, language: "en" })
+}
+
+/** Calls `listener` after every change of the preferences; returns how to stop. */
+export function onPreferencesChange(listener: () => void): () => void {
+  return subscribe(listener)
 }
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)"

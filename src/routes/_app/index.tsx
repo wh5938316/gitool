@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router"
+import { useTranslation } from "react-i18next"
 
 import { BookBookmarkIcon, CursorRaysIcon } from "@/components/icons"
 import { EmptyState } from "@/components/page"
@@ -10,6 +11,7 @@ export const Route = createFileRoute("/_app/")({
 })
 
 function Home() {
+  const { t } = useTranslation()
   const repositories = useRepositories()
   const empty = repositories.data?.length === 0
   return (
@@ -17,16 +19,16 @@ function Home() {
       {empty ? (
         <EmptyState
           icon={<BookBookmarkIcon />}
-          title="No repositories yet"
+          title={t("app.home.noRepositories")}
           className="w-full max-w-md border-solid bg-card"
         >
-          <p>Add one to see its tasks: every branch, where it is checked out and what changed.</p>
+          <p>{t("app.home.noRepositoriesHelp")}</p>
           <AddRepositoryButton className="mt-3" />
         </EmptyState>
       ) : (
         <EmptyState
           icon={<CursorRaysIcon />}
-          title="Choose a repository on the left"
+          title={t("app.home.chooseRepository")}
           className="w-full max-w-md border-none"
         />
       )}

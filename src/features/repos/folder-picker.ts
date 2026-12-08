@@ -1,3 +1,4 @@
+import { t } from "@/i18n"
 import { backend } from "@/lib/backend"
 
 type Picker = () => Promise<string | null>
@@ -5,11 +6,11 @@ type Picker = () => Promise<string | null>
 let override: Picker | undefined
 
 /**
- * Asks the person for a folder with the native picker. Resolves with null when they
- * cancel.
+ * Asks the person for a folder with the native picker, its title in the interface's language
+ * (the picker's own buttons are the system's). Resolves with null when they cancel.
  */
 export function pickRepositoryFolder(): Promise<string | null> {
-  return override?.() ?? backend.pickFolder("Add a repository")
+  return override?.() ?? backend.pickFolder(t("repos.add.pickerTitle"))
 }
 
 /**

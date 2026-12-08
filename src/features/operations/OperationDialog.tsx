@@ -1,11 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query"
 import type * as React from "react"
 import { Fragment, useId, useState } from "react"
+import { Trans, useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { CloneIcon, TerminalIcon } from "@/components/icons"
 import { Dot } from "@/components/status"
-import { copyAndAnnounce } from "@/components/status-pill"
+import { copyAndSay } from "@/components/status-pill"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
@@ -22,6 +23,7 @@ import { useStore } from "@/features/diff/store"
 import {
   type StepOutput,
   lastLine,
+  outcomeLabel,
   outputText,
   runningLabel,
   verb,
@@ -32,10 +34,13 @@ import {
   closeOperation,
   confirmOperation,
   editForm,
+  editMessage,
   lookAgain,
   operationDialog,
 } from "@/features/operations/runner"
 import { PathLabel, TextWithPaths } from "@/features/paths/PathLabel"
+import { words as stagingWords } from "@/features/staging/words"
+import type { CommitState } from "@/lib/bindings/CommitState"
 import type { Operation } from "@/lib/bindings/Operation"
 import type { Preview } from "@/lib/bindings/Preview"
 import type { PullRequestForm } from "@/lib/bindings/PullRequestForm"
@@ -44,12 +49,13 @@ import { cn } from "@/lib/utils"
 
 /** A fold: one line that opens to show more (the commands, the output). */
 function Fold({
-  name,
+  fold,
   label,
   summary,
   children,
 }: {
-  name: string
+  /** Which fold it is, for the self-tests (`data-fold`); not shown. */
+  fold: string
   label: string
   /** Shown on the folded line, after the label: the output's last line, say. */
   summary?: React.ReactNode
@@ -60,10 +66,10 @@ function Fold({
     <Collapsible
       open={open}
       onOpenChange={setOpen}
-      render={<div data-fold={name} data-fold-open={open} className="flex min-w-0 flex-col" />}
+      render={<div data-fold={fold} data-fold-open={open} className="flex min-w-0 flex-col" />}
     >
       <CollapsibleTrigger
-        data-fold-toggle={name}
+        data-fold-toggle={fold}
         size="md"
         placement="line"
         label={label}
@@ -113,9 +119,15 @@ export function knownPaths(preview: Preview | null): Array<string> {
 
 /** The commands a preview would run, as a person would type them, and where. */
 function Commands({ preview }: { preview: Preview }) {
+  const { t } = useTranslation()
   if (preview.steps.length === 0) return null
   return (
-    <Fold name="commands" label={preview.steps.length === 1 ? "Command" : "Commands"}>
+    <Fold
+      fold="commands"
+      label={t(
+        preview.steps.length === 1 ? "operations.dialog.command" : "operations.dialog.commands"
+      )}
+    >
       <ol className="mt-1 flex flex-col gap-1.5 rounded-lg bg-pill px-2.5 py-2">
         {preview.steps.map((step, index) => (
           <li key={step.display} className="flex min-w-0 flex-col gap-0.5">
@@ -125,8 +137,11 @@ function Commands({ preview }: { preview: Preview }) {
               className="font-mono text-cap leading-relaxed text-fg"
             />
             <span className="flex items-center gap-1 text-cap text-muted-foreground">
-              in <PathLabel path={step.folder} />
-              {step.network && <span>· uses the network</span>}
+              <Trans
+                i18nKey="operations.dialog.runsIn"
+                components={{ folder: <PathLabel path={step.folder} /> }}
+              />
+              {step.network && <span>· {t("operations.dialog.network")}</span>}
             </span>
           </li>
         ))}
@@ -137,12 +152,13 @@ function Commands({ preview }: { preview: Preview }) {
 
 /** What the commands printed, a fold away; its last line shows on the folded line. */
 function Output({ steps, paths }: { steps: Array<StepOutput>; paths: Array<string> }) {
+  const { t } = useTranslation()
   if (steps.length === 0) return null
   const last = lastLine(steps)
   return (
     <Fold
-      name="output"
-      label="Output"
+      fold="output"
+      label={t("operations.dialog.output")}
       summary={last === "" ? undefined : <TextWithPaths text={last} paths={paths} />}
     >
       <div className="mt-1 flex max-h-64 flex-col gap-2 overflow-auto rounded-lg bg-pill px-2.5 py-2">
@@ -150,7 +166,9 @@ function Output({ steps, paths }: { steps: Array<StepOutput>; paths: Array<strin
           <div key={step.display} className="flex min-w-0 flex-col" data-output-step={index}>
             <CommandLine text={`$ ${step.display}`} className="font-mono text-cap text-fg" />
             {step.skipped !== null && (
-              <span className="text-cap text-muted-foreground">skipped: {step.skipped}</span>
+              <span className="text-cap text-muted-foreground">
+                {t("operations.dialog.skipped", { reason: step.skipped })}
+              </span>
             )}
             {step.lines.length > 0 && (
               <pre className="font-mono text-cap leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-fg-2">
@@ -166,12 +184,16 @@ function Output({ steps, paths }: { steps: Array<StepOutput>; paths: Array<strin
           type="button"
           data-action="copy-output"
           onClick={() => {
-            void copyAndAnnounce(outputText(steps), "the output")
+            void copyAndSay(
+              outputText(steps),
+              t("operations.dialog.outputCopied"),
+              t("operations.dialog.outputNotCopied")
+            )
           }}
           className="mp-press flex h-6 items-center gap-1 self-start rounded-md px-1.5 text-cap text-ctl outline-none hover:bg-card hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
         >
           <CloneIcon className="size-3" />
-          Copy output
+          {t("operations.dialog.copyOutput")}
         </button>
       </div>
     </Fold>
@@ -222,6 +244,7 @@ function PullRequestFields({
   form: PullRequestForm | null
   disabled: boolean
 }) {
+  const { t } = useTranslation()
   const id = useId()
   const reading = form === null
   const shown = form ?? NO_FORM
@@ -239,7 +262,7 @@ function PullRequestFields({
     >
       <div className={field}>
         <label htmlFor={`${id}-title`} className={label}>
-          Title
+          {t("operations.form.title")}
         </label>
         <div className="relative">
           <Input
@@ -256,14 +279,14 @@ function PullRequestFields({
       </div>
       <div className={field}>
         <label htmlFor={`${id}-body`} className={label}>
-          Description
+          {t("operations.form.description")}
         </label>
         <Textarea
           id={`${id}-body`}
           value={shown.body}
           disabled={off}
           data-field={reading ? undefined : "body"}
-          placeholder={reading ? undefined : "Optional"}
+          placeholder={reading ? undefined : t("operations.form.optional")}
           className="max-h-40"
           onChange={(event) => {
             edit({ body: event.target.value })
@@ -273,7 +296,7 @@ function PullRequestFields({
       <div className="flex items-end gap-3">
         <div className={cn(field, "w-56")}>
           <label htmlFor={`${id}-base`} className={label}>
-            Into
+            {t("operations.form.into")}
           </label>
           <div className="relative">
             <Input
@@ -299,10 +322,84 @@ function PullRequestFields({
               edit({ draft: event.target.checked })
             }}
           />
-          Draft
+          {t("operations.form.draft")}
         </label>
       </div>
     </div>
+  )
+}
+
+/**
+ * The commit's message: one box, the summary on its first line. It takes typing from the start
+ * (nothing in it comes from the preview), and the same element stays while the preview is read
+ * and after, so nothing typed or focused is lost when it comes.
+ */
+function CommitFields({ message, disabled }: { message: string; disabled: boolean }) {
+  const id = useId()
+  return (
+    <div className="flex flex-col gap-1" data-commit-form>
+      <label htmlFor={`${id}-message`} className="text-cap font-medium text-muted-foreground">
+        {stagingWords.message}
+      </label>
+      <Textarea
+        id={`${id}-message`}
+        value={message}
+        disabled={disabled}
+        data-field="message"
+        placeholder={stagingWords.messagePlaceholder}
+        className="max-h-48 min-h-20"
+        onChange={(event) => {
+          editMessage(event.target.value)
+        }}
+      />
+    </div>
+  )
+}
+
+/** The most staged files the commit's list shows; the rest are counted. */
+const FILES_SHOWN = 200
+
+/** What a commit takes, a fold away: each staged file, those the folder no longer shows marked. */
+function StagedFiles({ commit }: { commit: CommitState }) {
+  if (commit.fileCount === 0) return null
+  const shown = commit.files.slice(0, FILES_SHOWN)
+  return (
+    <Fold fold="staged-files" label={stagingWords.stagedFiles(commit.fileCount)}>
+      <ul className="mt-1 flex max-h-48 flex-col gap-0.5 overflow-y-scroll rounded-lg bg-pill py-1.5 pr-0.5 pl-2.5">
+        {shown.map((file) => (
+          <li
+            key={`${file.previousPath ?? ""}\u0000${file.path}`}
+            className="flex min-w-0 items-center gap-2 text-cap"
+            data-staged-file={file.path}
+          >
+            <PathLabel path={file.path} />
+            {file.hidden && (
+              <span className="shrink-0 text-warn" data-staged-hidden>
+                {stagingWords.notInFolder}
+              </span>
+            )}
+            <span className="ml-auto shrink-0 pr-2 font-mono tabular-nums">
+              {file.added !== null && file.added > 0 && (
+                <span className="text-ok">+{file.added}</span>
+              )}
+              {file.added !== null &&
+                file.added > 0 &&
+                file.removed !== null &&
+                file.removed > 0 &&
+                " "}
+              {file.removed !== null && file.removed > 0 && (
+                <span className="text-err">−{file.removed}</span>
+              )}
+            </span>
+          </li>
+        ))}
+        {commit.fileCount > shown.length && (
+          <li className="text-cap text-muted-foreground">
+            {stagingWords.moreFiles(commit.fileCount - shown.length)}
+          </li>
+        )}
+      </ul>
+    </Fold>
   )
 }
 
@@ -328,10 +425,11 @@ const LINES_EXPECTED: Record<Operation["kind"], ReadonlyArray<number>> = {
  * Called as a function, not mounted as a component: its outer element and the fields are then
  * the very ones `Body` goes on with once the preview comes.
  */
-function readingShape(kind: Operation["kind"]) {
+function readingShape(kind: Operation["kind"], message: string) {
   return (
     <div className="flex flex-col gap-3" data-state="loading">
       {kind === "openPullRequest" && <PullRequestFields form={null} disabled />}
+      {kind === "commit" && <CommitFields message={message} disabled={false} />}
       <ul className="flex flex-col gap-1 text-sm" aria-hidden>
         {LINES_EXPECTED[kind].map((lines, item) => (
           // oxlint-disable-next-line react/no-array-index-key -- a fixed list of placeholders, never reordered
@@ -344,8 +442,16 @@ function readingShape(kind: Operation["kind"]) {
           </li>
         ))}
       </ul>
-      <div className="flex h-7 items-center" aria-hidden>
-        <Skeleton className="h-3 w-24" />
+      <div className="flex flex-col" aria-hidden>
+        {/* A commit's preview brings the staged files' fold before the commands'. */}
+        {kind === "commit" && (
+          <div className="flex h-7 items-center">
+            <Skeleton className="h-3 w-20" />
+          </div>
+        )}
+        <div className="flex h-7 items-center">
+          <Skeleton className="h-3 w-24" />
+        </div>
       </div>
     </div>
   )
@@ -353,6 +459,7 @@ function readingShape(kind: Operation["kind"]) {
 
 /** How a run that did not go through ended: the plain words, git's own, what to do next. */
 function Ending({ result, paths }: { result: RunResult; paths: Array<string> }) {
+  const { t } = useTranslation()
   const { outcome } = result
   const who = result.steps.at(-1)?.display.startsWith("gh ") === true ? "gh" : "git"
   return (
@@ -360,7 +467,7 @@ function Ending({ result, paths }: { result: RunResult; paths: Array<string> }) 
       <p className="flex items-baseline gap-2 text-sm text-fg" data-run-message>
         <Dot
           tone={outcome.kind === "failed" ? "err" : outcome.kind === "cancelled" ? "off" : "warn"}
-          label={outcome.kind}
+          label={outcomeLabel(outcome.kind)}
           className="translate-y-[-1px]"
         />
         <span className="text-pretty">{result.message}</span>
@@ -368,7 +475,7 @@ function Ending({ result, paths }: { result: RunResult; paths: Array<string> }) 
       {outcome.kind === "refused" && outcome.reasons.length > 0 && !outcome.changed && (
         <ul className="flex flex-col gap-1">
           {outcome.reasons.map((reason) => (
-            <Line key={reason} tone="off" label="Reason" data-refusal>
+            <Line key={reason} tone="off" label={t("operations.dialog.reason")} data-refusal>
               {reason}
             </Line>
           ))}
@@ -376,19 +483,22 @@ function Ending({ result, paths }: { result: RunResult; paths: Array<string> }) 
       )}
       {outcome.kind === "failed" && outcome.restored === true && (
         <p className="text-xs text-fg-2" data-restored="true">
-          The folder is as it was before.
+          {t("operations.ending.restored")}
         </p>
       )}
       {outcome.kind === "failed" && outcome.restored === false && (
         <p className="text-xs text-warn" data-restored="false">
-          The folder could not be put back as it was; look at it in a terminal.
+          {t("operations.ending.notRestored")}
         </p>
       )}
       {result.signIn !== null && (
         <div className="flex flex-col gap-1.5 rounded-lg bg-pill px-2.5 py-2" data-sign-in>
           <span className="flex items-center gap-1.5 text-cap text-muted-foreground">
             <TerminalIcon className="size-3" />
-            Once in a terminal, in <PathLabel path={result.signIn.folder} />
+            <Trans
+              i18nKey="operations.ending.signInWhere"
+              components={{ folder: <PathLabel path={result.signIn.folder} /> }}
+            />
           </span>
           <CommandLine
             text={result.signIn.display}
@@ -401,11 +511,16 @@ function Ending({ result, paths }: { result: RunResult; paths: Array<string> }) 
             className="self-start"
             data-action="copy-sign-in"
             onClick={() => {
-              if (result.signIn !== null) void copyAndAnnounce(result.signIn.command, "the command")
+              if (result.signIn !== null)
+                void copyAndSay(
+                  result.signIn.command,
+                  t("operations.ending.commandCopied"),
+                  t("operations.ending.commandNotCopied")
+                )
             }}
           >
             <CloneIcon />
-            Copy command
+            {t("operations.ending.copyCommand")}
           </Button>
         </div>
       )}
@@ -421,12 +536,16 @@ function Ending({ result, paths }: { result: RunResult; paths: Array<string> }) 
             type="button"
             data-action="copy-words"
             onClick={() => {
-              void copyAndAnnounce(result.details.trim(), `what ${who} said`)
+              void copyAndSay(
+                result.details.trim(),
+                t("operations.ending.saidCopied", { tool: who }),
+                t("operations.ending.saidNotCopied", { tool: who })
+              )
             }}
             className="mp-press flex h-6 items-center gap-1 self-start rounded-md px-1.5 text-cap text-ctl outline-none hover:bg-pill hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
           >
             <CloneIcon className="size-3" />
-            Copy what {who} said
+            {t("operations.ending.copySaid", { tool: who })}
           </button>
         </div>
       )}
@@ -435,22 +554,25 @@ function Ending({ result, paths }: { result: RunResult; paths: Array<string> }) 
 }
 
 function Body({ state }: { state: DialogState }) {
+  const { t } = useTranslation()
   const { preview, phase, result } = state
   if (preview === null) {
     if (state.previewError !== null)
-      return <ErrorNotice title="Could not read the repository" message={state.previewError} />
-    return readingShape(state.operation.kind)
+      return <ErrorNotice title={t("operations.dialog.unreadable")} message={state.previewError} />
+    return readingShape(state.operation.kind, state.message)
   }
   const form = state.form
   const paths = knownPaths(preview)
+  const committing = state.operation.kind === "commit"
   return (
     <div className="flex flex-col gap-3">
       {form !== null && (phase === "preview" || state.operation.kind === "openPullRequest") && (
         <PullRequestFields form={form} disabled={phase !== "preview"} />
       )}
+      {committing && <CommitFields message={state.message} disabled={phase !== "preview"} />}
       {phase === "ended" && result !== null && <Ending result={result} paths={paths} />}
       {phase === "ended" && state.previewError !== null && (
-        <ErrorNotice title="The run could not start" message={state.previewError} />
+        <ErrorNotice title={t("operations.dialog.couldNotStart")} message={state.previewError} />
       )}
       {phase !== "ended" && (
         <ul className="flex flex-col gap-1 text-sm text-fg" data-summary>
@@ -464,12 +586,12 @@ function Body({ state }: { state: DialogState }) {
       {phase === "preview" && (preview.blockers.length > 0 || preview.warnings.length > 0) && (
         <ul className="flex flex-col gap-1">
           {preview.blockers.map((blocker) => (
-            <Line key={blocker} tone="off" label="Not possible now" data-blocker>
+            <Line key={blocker} tone="off" label={t("operations.dialog.blocker")} data-blocker>
               {blocker}
             </Line>
           ))}
           {preview.warnings.map((warning) => (
-            <Line key={warning} tone="warn" label="Warning" data-warning>
+            <Line key={warning} tone="warn" label={t("operations.dialog.warning")} data-warning>
               {warning}
             </Line>
           ))}
@@ -477,7 +599,7 @@ function Body({ state }: { state: DialogState }) {
       )}
       {phase !== "ended" && preview.conflicts.length > 0 && (
         <div className="flex flex-col gap-1" data-conflicts={preview.conflicts.length}>
-          <span className="text-xs text-fg-2">Would conflict in:</span>
+          <span className="text-xs text-fg-2">{t("operations.dialog.wouldConflict")}</span>
           <ul className="flex flex-col gap-0.5 pl-2">
             {preview.conflicts.map((file) => (
               <li key={file} className="text-xs" data-conflict={file}>
@@ -488,6 +610,9 @@ function Body({ state }: { state: DialogState }) {
         </div>
       )}
       <div className="flex flex-col">
+        {committing && preview.expected.commit !== null && (
+          <StagedFiles commit={preview.expected.commit} />
+        )}
         <Commands preview={preview} />
         <Output steps={state.steps} paths={paths} />
       </div>
@@ -496,6 +621,7 @@ function Body({ state }: { state: DialogState }) {
 }
 
 function Footer({ state }: { state: DialogState }) {
+  const { t } = useTranslation()
   const client = useQueryClient()
   const { preview, phase, result } = state
   if (phase === "running")
@@ -508,7 +634,7 @@ function Footer({ state }: { state: DialogState }) {
             disabled={state.cancelling}
             onClick={cancelOperation}
           >
-            {state.cancelling ? "Stopping…" : "Cancel"}
+            {state.cancelling ? t("operations.dialog.stopping") : t("common.dialog.cancel")}
           </Button>
         )}
         <Button disabled data-action="operation-confirm" data-running>
@@ -520,22 +646,25 @@ function Footer({ state }: { state: DialogState }) {
     return (
       <DialogFooter>
         <Button variant="outline" data-action="operation-close" onClick={closeOperation}>
-          Close
+          {t("common.dialog.close")}
         </Button>
         {result?.outcome.kind !== "cancelled" && state.operation.kind !== "fetch" && (
           <Button data-action="operation-look-again" onClick={lookAgain}>
             {result?.outcome.kind === "refused" && result.outcome.changed
-              ? "Look again"
-              : "Try again"}
+              ? t("operations.dialog.lookAgain")
+              : t("operations.dialog.tryAgain")}
           </Button>
         )}
       </DialogFooter>
     )
-  const available = preview !== null && preview.blockers.length === 0 && !state.reading
+  // A commit's message is checked here, not by previewing again on every key.
+  const messageMissing = state.operation.kind === "commit" && state.message.trim() === ""
+  const available =
+    preview !== null && preview.blockers.length === 0 && !state.reading && !messageMissing
   return (
     <DialogFooter>
       <Button variant="outline" data-action="operation-cancel" onClick={closeOperation}>
-        Cancel
+        {t("common.dialog.cancel")}
       </Button>
       <Button
         data-action="operation-confirm"
@@ -556,6 +685,8 @@ function Footer({ state }: { state: DialogState }) {
  * done, it closes and the status pill says so; anything else stays with git's own words.
  */
 export function OperationDialog() {
+  // Subscribed for the title: until the preview comes it is the verb, in the interface's language.
+  useTranslation()
   const state = useStore(operationDialog)
   return (
     <Dialog

@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { CodeBranchIcon, MagnifierIcon } from "@/components/icons"
@@ -40,6 +41,7 @@ export function MoveSessionDialog({
   now: number
   onClose: () => void
 }) {
+  const { t } = useTranslation()
   const bind = useBindSession(repositoryId)
   const [typed, setTyped] = useState("")
   // The last session shown stays while the dialog fades out.
@@ -59,7 +61,7 @@ export function MoveSessionDialog({
       { session: current.key, branch },
       {
         onSuccess: () => {
-          announce(`Moved ${sessionName(current, now)} to ${branch}`)
+          announce(t("sessions.move.done", { session: sessionName(current, now), branch }))
           close()
         },
       }
@@ -75,7 +77,7 @@ export function MoveSessionDialog({
       {current !== undefined && (
         <DialogContent data-dialog="move-session" data-move-session={current.sessionId}>
           <DialogHeader className="flex-col items-start justify-center gap-0.5 pr-12">
-            <DialogTitle>Move to another task</DialogTitle>
+            <DialogTitle>{t("sessions.move.title")}</DialogTitle>
             <DialogDescription className="w-full truncate text-cap text-muted-foreground">
               {sessionName(current, now)}
             </DialogDescription>
@@ -93,13 +95,13 @@ export function MoveSessionDialog({
                   const only = matching.length === 1 ? matching[0] : undefined
                   if (event.key === "Enter" && only !== undefined) choose(only)
                 }}
-                placeholder="Find a branch"
-                aria-label="Find a branch"
+                placeholder={t("sessions.move.find")}
+                aria-label={t("sessions.move.find")}
                 className="pl-7"
                 data-move-filter
               />
             </div>
-            <ul className="flex flex-col" aria-label="Branches">
+            <ul className="flex flex-col" aria-label={t("sessions.move.branches")}>
               {matching.slice(0, SHOWN).map((branch) => {
                 const here = current.binding?.branch === branch
                 return (
@@ -118,26 +120,32 @@ export function MoveSessionDialog({
                     >
                       <CodeBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="min-w-0 truncate">{branch}</span>
-                      {here && <span className="ml-auto text-cap text-muted-foreground">here</span>}
+                      {here && (
+                        <span className="ml-auto text-cap text-muted-foreground">
+                          {t("sessions.move.here")}
+                        </span>
+                      )}
                     </button>
                   </li>
                 )
               })}
             </ul>
             {matching.length === 0 && (
-              <p className="px-2 text-xs text-muted-foreground">No branch is called that.</p>
+              <p className="px-2 text-xs text-muted-foreground">{t("sessions.move.noMatch")}</p>
             )}
             {matching.length > SHOWN && (
               <p className="px-2 text-cap text-muted-foreground">
-                {matching.length - SHOWN} more; type to narrow them down.
+                {t("sessions.move.more", { n: matching.length - SHOWN })}
               </p>
             )}
             {bind.isError && (
-              <ErrorNotice title="Not moved" message={messageOf(bind.error)} data-move-error="" />
+              <ErrorNotice
+                title={t("sessions.move.failed")}
+                message={messageOf(bind.error)}
+                data-move-error=""
+              />
             )}
-            <p className="text-cap text-pretty text-faint">
-              It then shows under that task only, until it is put back from its menu.
-            </p>
+            <p className="text-cap text-pretty text-faint">{t("sessions.move.help")}</p>
           </DialogBody>
         </DialogContent>
       )}

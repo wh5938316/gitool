@@ -1,4 +1,4 @@
-import type { CodeView as CodeViewInstance } from "@pierre/diffs"
+import type { CodeView as CodeViewInstance, FileDiffMetadata } from "@pierre/diffs"
 import type { CodeViewHandle } from "@pierre/diffs/react"
 import { createRef } from "react"
 
@@ -23,6 +23,7 @@ import {
   streamFinished,
 } from "@/features/diff/state"
 import { createStore } from "@/features/diff/store"
+import { t } from "@/i18n"
 import type { RepositoryChange } from "@/lib/bindings/RepositoryChange"
 
 const noop = () => {}
@@ -110,6 +111,11 @@ export class DiffSession {
   /** Moves whenever the items are replaced wholesale; older answers are then stale. */
   private generation = 0
   private shown = new Map<string, ShownItem>()
+  /**
+   * The item each file object shows, for whoever draws on the rows (the staging marks): the
+   * viewer's renderers know a row's file object, not its item.
+   */
+  private itemOfFile = new WeakMap<FileDiffMetadata, string>()
   /** Item ids in the order the diff shows them. */
   private order: Array<string> = []
   /** A file clicked before its patch arrived; revealed when it does. */
@@ -317,6 +323,7 @@ export class DiffSession {
     const items = files.map((file) => {
       const item = toDiffItem(file)
       this.shown.set(file.id, { item, path: file.path, header: file.header, loadedInFull: false })
+      this.itemOfFile.set(item.fileDiff, file.id)
       this.order.push(file.id)
       return item
     })
@@ -352,6 +359,56 @@ export class DiffSession {
     return this.shown.get(itemId)?.path
   }
 
+  /** The item that shows a file object, while it is shown. */
+  itemIdOf(fileDiff: FileDiffMetadata): string | undefined {
+    return this.itemOfFile.get(fileDiff)
+  }
+
+  /**
+   * What an item shows: its file's path, its section's header (whose `index` line names the
+   * versions compared) and its parsed file.
+   */
+  shownItem(
+    itemId: string
+  ): { path: string; header: string; fileDiff: FileDiffMetadata } | undefined {
+    const shown = this.shown.get(itemId)
+    return shown === undefined
+      ? undefined
+      : { path: shown.path, header: shown.header, fileDiff: shown.item.fileDiff }
+  }
+
+  /**
+   * Scrolls the diff to an item, by its id: two sections of one path (a deletion and an
+   * untracked file of the same name) are two items, which `revealFile` cannot tell apart.
+   */
+  revealItem(itemId: string): void {
+    const shown = this.shown.get(itemId)
+    if (shown === undefined) return
+    this.currentPath.set(shown.path)
+    this.pendingReveal = undefined
+    this.scrollToItem(itemId)
+  }
+
+  /** Scrolls the diff so that one line of an item is in the middle of the view. */
+  revealLine(itemId: string, side: "deletions" | "additions", lineNumber: number): void {
+    const shown = this.shown.get(itemId)
+    if (shown === undefined) return
+    this.currentPath.set(shown.path)
+    this.codeView.current?.scrollTo({
+      type: "line",
+      id: itemId,
+      lineNumber,
+      side,
+      align: "center",
+      behavior: "instant",
+    })
+  }
+
+  /** The viewer, once it is mounted. */
+  viewer(): CodeViewInstance | undefined {
+    return this.codeView.current?.getInstance()
+  }
+
   /**
    * Fetches the whole patch of a file that arrived cut to its header by the size
    * limit, and puts it in place of the header.
@@ -374,11 +431,13 @@ export class DiffSession {
       if (!stillCurrent()) return
       const sections = parsePatch(bytes)
       const file = sections.find((section) => section.path === path) ?? sections[0]
-      if (file === undefined) throw new Error("git no longer reports changes in this file")
+      // Shown in red in the file's header, so in the interface's language.
+      if (file === undefined) throw new Error(t("diff.note.gone"))
       const shown = this.shown.get(itemId)
       if (shown === undefined) return
       const item = { ...toDiffItem(file), id: itemId, version: (shown.item.version ?? 0) + 1 }
       this.shown.set(itemId, { item, path, header: file.header, loadedInFull: true })
+      this.itemOfFile.set(item.fileDiff, itemId)
       this.codeView.current?.updateItem(item)
       this.state.update((state) => fullLoadFinished(state, path, file))
     } catch (error) {
@@ -434,6 +493,7 @@ export class DiffSession {
     this.generation += 1
     this.codeView.current?.getInstance()?.setItems(plan.items)
     this.shown = plan.shown
+    for (const [id, shown] of plan.shown) this.itemOfFile.set(shown.item.fileDiff, id)
     this.order = plan.items.map((item) => item.id)
     const before = this.state.get()
     let state = next

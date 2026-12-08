@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next"
+
 import { ErrorNotice } from "@/components/error-notice"
 import { FileCheckIcon, LoaderIcon } from "@/components/icons"
 import type { DiffSession } from "@/features/diff/session"
@@ -27,6 +29,7 @@ function Centered({
  * with its details on demand.
  */
 export function DiffStatus({ session }: { session: DiffSession }) {
+  const { t } = useTranslation()
   const state = useStore(session.state)
   const health = useHighlightHealth()
 
@@ -35,7 +38,7 @@ export function DiffStatus({ session }: { session: DiffSession }) {
       {state.phase !== "failed" && state.error !== undefined && (
         <ErrorNotice
           data-diff-banner="reload"
-          title="Could not refresh the diff"
+          title={t("diff.status.couldNotRefresh")}
           message={state.error}
           className="shadow-pop"
         />
@@ -45,8 +48,8 @@ export function DiffStatus({ session }: { session: DiffSession }) {
           data-diff-banner="highlight"
           title={
             health.workersFailed
-              ? "Syntax highlighting failed in every worker; highlighting on the main thread"
-              : "Syntax highlighting failed"
+              ? t("diff.status.highlightFailedEverywhere")
+              : t("diff.status.highlightFailed")
           }
           message={health.errors.join("\n")}
           className="shadow-pop"
@@ -64,7 +67,7 @@ export function DiffStatus({ session }: { session: DiffSession }) {
           className="absolute inset-0 flex flex-col items-center justify-center p-8"
         >
           <ErrorNotice
-            title="Could not load the diff"
+            title={t("diff.status.couldNotLoad")}
             message={state.error}
             className="w-full max-w-3xl"
           />
@@ -77,7 +80,7 @@ export function DiffStatus({ session }: { session: DiffSession }) {
       <>
         {banners}
         <Centered state="loading" icon={<LoaderIcon className="animate-spin" />}>
-          Loading diff…
+          {t("diff.status.loading")}
         </Centered>
       </>
     )
@@ -85,7 +88,7 @@ export function DiffStatus({ session }: { session: DiffSession }) {
     <>
       {banners}
       <Centered state="empty" icon={<FileCheckIcon />}>
-        {state.files.length === 0 ? "No changes" : "No changes left to show"}
+        {state.files.length === 0 ? t("diff.status.noChanges") : t("diff.status.nothingLeft")}
       </Centered>
     </>
   )

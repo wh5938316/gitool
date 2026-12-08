@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import { useMemo, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { BulletListIcon, ChatBotIcon } from "@/components/icons"
@@ -46,6 +47,7 @@ export function SessionsDrawer({
   now: number
   onClose: () => void
 }) {
+  const { t } = useTranslation()
   const repository = overview.repository
   // The last target shown stays while the drawer slides out.
   const [shown, setShown] = useState(target)
@@ -106,13 +108,15 @@ export function SessionsDrawer({
           data-drawer-target={current.kind === "task" ? current.branch : current.path}
         >
           <SheetHeader>
-            <SheetTitle>Sessions</SheetTitle>
+            <SheetTitle>{t("sessions.page.title")}</SheetTitle>
             <SheetDescription className="truncate">
-              {current.kind === "task" ? "Task" : "Checkout"} {title} in {repository.name}
+              {current.kind === "task"
+                ? t("sessions.drawer.ofTask", { name: title, repository: repository.name })
+                : t("sessions.drawer.ofCheckout", { name: title, repository: repository.name })}
               {group !== undefined && ` · ${sessionCount(group.count)}`}
             </SheetDescription>
           </SheetHeader>
-          <SheetBody className="relative gap-0 px-3 py-2" data-list-scroller="">
+          <SheetBody className="relative gap-0 py-2 pr-1 pl-3" data-list-scroller="">
             {list.isPending ? (
               <div className="flex flex-col gap-3 p-2" data-state="loading">
                 {[0, 1, 2].map((row) => (
@@ -121,7 +125,7 @@ export function SessionsDrawer({
               </div>
             ) : list.isError ? (
               <ErrorNotice
-                title="Could not read the sessions"
+                title={t("sessions.list.unreadable")}
                 message={messageOf(list.error)}
                 paths={[repository.path]}
                 className="m-1"
@@ -130,11 +134,10 @@ export function SessionsDrawer({
               <EmptyState
                 data-state="empty"
                 icon={<ChatBotIcon />}
-                title="No sessions here yet"
+                title={t("sessions.drawer.empty")}
                 className="m-1"
               >
-                Sessions of Claude Code, Claude Code Desktop and Codex show here once a scan has
-                found them (Settings has Scan now).
+                {t("sessions.list.emptyHelp")}
               </EmptyState>
             ) : (
               <VirtualList
@@ -159,8 +162,7 @@ export function SessionsDrawer({
                       bind.mutate(
                         { session: row.info.key, branch: null },
                         {
-                          onSuccess: () =>
-                            announce("Put back: placed by its folders and branches again"),
+                          onSuccess: () => announce(t("sessions.menu.putBackDone")),
                         }
                       )
                     }}
@@ -179,7 +181,7 @@ export function SessionsDrawer({
               onClick={onClose}
             >
               <BulletListIcon />
-              All sessions of {repository.name}
+              {t("sessions.drawer.all", { repository: repository.name })}
             </Link>
           </div>
           {/* Inside the drawer, so that the drawer knows the dialog as its own (nested). */}

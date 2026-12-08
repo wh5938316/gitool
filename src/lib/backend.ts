@@ -31,6 +31,7 @@ import type { TerminalApp } from "@/lib/bindings/TerminalApp"
 import type { TerminalChoice } from "@/lib/bindings/TerminalChoice"
 import type { Tool } from "@/lib/bindings/Tool"
 import type { ToolsReport } from "@/lib/bindings/ToolsReport"
+import type { Uncommitted } from "@/lib/bindings/Uncommitted"
 import type { WatchStatus } from "@/lib/bindings/WatchStatus"
 
 /** What the app was asked to check when launched in self-test mode. */
@@ -73,6 +74,21 @@ export const backend = {
 
   /** Staged, unstaged, untracked and conflicted files of one checkout. */
   locationStatus: (path: string) => invoke<LocationStatus>("location_status", { path }),
+
+  /**
+   * A checkout's uncommitted changes (HEAD against the working tree, untracked files
+   * included) and what of each is staged, read from the real index: line by line where the
+   * core can tell, otherwise whole files with the reason. Reads only.
+   */
+  stagingUncommitted: (repo: string) => invoke<Uncommitted>("staging_uncommitted", { repo }),
+
+  /**
+   * Every staged line of one file, for a file with more runs of them than
+   * `stagingUncommitted` carries (`stagedLinesOnRequest`), in the core's compact form as raw
+   * bytes (see `decodeFileLines`). Reads only.
+   */
+  stagingStagedLines: (repo: string, path: string) =>
+    invoke<ArrayBuffer>("staging_staged_lines", { repo, path }),
 
   /** What people wrote about the tasks of one repository. */
   taskNotes: (repositoryId: number) => invoke<Array<TaskNote>>("task_notes", { repositoryId }),
@@ -267,21 +283,26 @@ export const backend = {
   operationPreviews: (repositoryId: number, operations: Array<Operation>) =>
     invoke<Array<PreviewAnswer>>("operation_previews", { id: repositoryId, operations }),
 
-  /** What one operation would do, to confirm; for a pull request, with the form given. */
-  operationPreview: (repositoryId: number, operation: Operation) =>
-    invoke<Preview>("operation_preview", { id: repositoryId, operation }),
+  /**
+   * What one operation would do, to confirm; for a pull request, with the form given. A commit
+   * names the checkout it is made in (`folder`, one of the repository's own).
+   */
+  operationPreview: (repositoryId: number, operation: Operation, folder?: string) =>
+    invoke<Preview>("operation_preview", { id: repositoryId, operation, folder: folder ?? null }),
 
   /**
    * Runs an operation confirmed from `preview`; refuses when the repository no longer is as
    * the preview saw it. `onEvent` hears each command start, print and end as it happens.
-   * `run` is the caller's own number for this run, for `operationCancel`.
+   * `run` is the caller's own number for this run, for `operationCancel`; `folder` as for the
+   * preview.
    */
   operationRun: (
     repositoryId: number,
     run: number,
     operation: Operation,
     expected: Snapshot,
-    onEvent: (event: RunEvent) => void
+    onEvent: (event: RunEvent) => void,
+    folder?: string
   ) => {
     const channel = new Channel<RunEvent>()
     // oxlint-disable-next-line unicorn/prefer-add-event-listener -- a Tauri Channel is not an EventTarget
@@ -292,8 +313,17 @@ export const backend = {
       operation,
       expected,
       onEvent: channel,
+      folder: folder ?? null,
     })
   },
+
+  /**
+   * Stages or unstages in a checkout of the repository at once, without a confirmation: the
+   * core previews and runs with that preview's snapshot, and refuses (running nothing) when a
+   * file is no longer what its fingerprint says. Only stage and unstage.
+   */
+  operationRunNow: (repositoryId: number, folder: string, operation: Operation) =>
+    invoke<RunResult>("operation_run_now", { id: repositoryId, folder, operation }),
 
   /** Stops run `run` at its network step (fetch, push); does nothing once it is over. */
   operationCancel: (run: number) => invoke<null>("operation_cancel", { run }),

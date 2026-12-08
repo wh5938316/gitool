@@ -1,6 +1,7 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
 import type * as React from "react"
+import { useTranslation } from "react-i18next"
 
 import { XmarkIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
@@ -41,6 +42,7 @@ function DialogContent({
   showCloseButton = true,
   ...props
 }: DialogPrimitive.Popup.Props & { showCloseButton?: boolean }) {
+  const { t } = useTranslation()
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Backdrop data-slot="dialog-overlay" className={VEIL} />
@@ -61,7 +63,7 @@ function DialogContent({
             render={<Button variant="ghost" size="icon" className="absolute top-[11px] right-3" />}
           >
             <XmarkIcon />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{t("common.dialog.close")}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Popup>
@@ -82,11 +84,15 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/**
+ * A dialog's scrolling body: the room for the scroll bar is always kept, as in a drawer's body
+ * (`SheetBody`), so content does not get narrower when the body starts to scroll.
+ */
 function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-body"
-      className={cn("min-h-0 flex-1 overflow-y-auto px-[18px] py-4", className)}
+      className={cn("min-h-0 flex-1 overflow-y-scroll py-4 pr-[10px] pl-[18px]", className)}
       {...props}
     />
   )

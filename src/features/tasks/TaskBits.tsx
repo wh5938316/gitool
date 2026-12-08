@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import type * as React from "react"
+import { useTranslation } from "react-i18next"
 
 import { FolderIcon, LockIcon } from "@/components/icons"
 import { Dot } from "@/components/status"
@@ -8,7 +9,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { pullRequestState } from "@/features/operations/model"
 import { PathLabel } from "@/features/paths/PathLabel"
-import { exactTime } from "@/features/sessions/model"
+import { exactTime, sessionCount } from "@/features/sessions/model"
 import {
   type TaskRow,
   changeTotal,
@@ -44,8 +45,13 @@ export function Where({
   entry: LocationOverview | undefined
   className?: string
 }) {
+  const { t } = useTranslation()
   if (entry === undefined)
-    return <span className={cn("truncate text-xs text-faint", className)}>not checked out</span>
+    return (
+      <span className={cn("truncate text-xs text-faint", className)}>
+        {t("tasks.where.notCheckedOut")}
+      </span>
+    )
   const { location } = entry
   const gone = location.prunable !== null
   return (
@@ -58,18 +64,25 @@ export function Where({
       />
       {gone && (
         <Badge variant="warn" data-badge="directory-missing">
-          missing
+          {t("tasks.where.missing")}
         </Badge>
       )}
       {location.locked !== null && (
         <Tooltip>
           <TooltipTrigger
-            render={<span aria-label="Locked" className="inline-flex shrink-0 rounded-xs" />}
+            render={
+              <span
+                aria-label={t("tasks.where.locked")}
+                className="inline-flex shrink-0 rounded-xs"
+              />
+            }
           >
             <LockIcon className="size-3 text-muted-foreground" />
           </TooltipTrigger>
           <TooltipContent>
-            {location.locked === "" ? "Locked" : `Locked: ${location.locked}`}
+            {location.locked === ""
+              ? t("tasks.where.locked")
+              : t("tasks.where.lockedWhy", { reason: location.locked })}
           </TooltipContent>
         </Tooltip>
       )}
@@ -83,22 +96,24 @@ export function Where({
  * count.
  */
 export function ChangesSummary({ entry }: { entry: LocationOverview | undefined }) {
+  const { t } = useTranslation()
   if (entry === undefined) return null
   if (entry.statusError !== null)
     return (
       <Tooltip>
         <TooltipTrigger render={<span className="flex items-center gap-1.5 text-xs text-err" />}>
-          <Dot tone="err" label="Error" />
-          status failed
+          <Dot tone="err" label={t("common.notice.error")} />
+          {t("tasks.changes.statusFailed")}
         </TooltipTrigger>
         <TooltipContent className="max-w-96 whitespace-pre-wrap">
           {entry.statusError}
         </TooltipContent>
       </Tooltip>
     )
-  if (entry.counts === null) return <span className="text-xs text-faint">no working tree</span>
+  if (entry.counts === null)
+    return <span className="text-xs text-faint">{t("tasks.changes.noWorkingTree")}</span>
   const total = changeTotal(entry.counts)
-  if (total === 0) return <span className="text-xs text-faint">clean</span>
+  if (total === 0) return <span className="text-xs text-faint">{t("tasks.counts.clean")}</span>
   const { conflicted } = entry.counts
   return (
     <Tooltip>
@@ -113,10 +128,10 @@ export function ChangesSummary({ entry }: { entry: LocationOverview | undefined 
           />
         }
       >
-        {conflicted > 0 && <Dot tone="err" label="Conflicts" />}
+        {conflicted > 0 && <Dot tone="err" label={t("tasks.changes.conflictsLabel")} />}
         {conflicted > 0
-          ? `${conflicted} ${conflicted === 1 ? "conflict" : "conflicts"}`
-          : `${total} ${total === 1 ? "change" : "changes"}`}
+          ? t("tasks.changes.conflicts", { count: conflicted })
+          : t("tasks.changes.files", { count: total })}
       </TooltipTrigger>
       <TooltipContent>{describeCounts(entry.counts)}</TooltipContent>
     </Tooltip>
@@ -151,21 +166,22 @@ export function TaskFacts({
   sessions?: SessionGroup
   showNote?: boolean
 }) {
+  const { t } = useTranslation()
   const { branch, location, note } = row
   return (
     <dl className="grid grid-cols-[fit-content(96px)_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5">
       {location !== undefined && location.counts !== null && (
-        <Fact label="Changes">{describeCounts(location.counts)}</Fact>
+        <Fact label={t("tasks.facts.changes")}>{describeCounts(location.counts)}</Fact>
       )}
       {!row.isBase && branch.againstBase !== null && (
-        <Fact label="Against base">
+        <Fact label={t("tasks.facts.againstBase")}>
           <span data-against-base-full>
             {describeAgainstBase(branch.againstBase)}
             {baseName !== undefined && <span className="text-muted-foreground"> · {baseName}</span>}
           </span>
         </Fact>
       )}
-      <Fact label="Upstream">
+      <Fact label={t("tasks.facts.upstream")}>
         <span data-upstream-fact>
           {describeUpstream(branch)}
           {branch.upstream?.ownName === true && (
@@ -174,23 +190,23 @@ export function TaskFacts({
         </span>
       </Fact>
       {branch.pullRequest !== null && (
-        <Fact label="Pull request">
+        <Fact label={t("tasks.facts.pullRequest")}>
           <span data-pull-request-fact={branch.pullRequest.number}>
             #{branch.pullRequest.number} · {pullRequestState(branch.pullRequest)}
             <span className="block text-fg">{branch.pullRequest.title}</span>
           </span>
         </Fact>
       )}
-      <Fact label="Last commit">
+      <Fact label={t("tasks.facts.lastCommit")}>
         <span className="block text-fg">{branch.tipSubject}</span>
         <span className="text-muted-foreground">
           <code className="text-cap">{shortId(branch.tip)}</code> ·{" "}
           {relativeTime(branch.tipTime, now)}
         </span>
       </Fact>
-      <Fact label="Checked out">
+      <Fact label={t("tasks.facts.checkedOut")}>
         {location === undefined ? (
-          "nowhere"
+          t("tasks.facts.nowhere")
         ) : (
           <>
             <span className="block">{locationLabel(location.location)}</span>
@@ -201,13 +217,16 @@ export function TaskFacts({
         )}
       </Fact>
       {sessions !== undefined && sessions.count > 0 && (
-        <Fact label="Sessions">
+        <Fact label={t("sessions.page.title")}>
           <span data-sessions-fact={sessions.count}>
-            {sessions.count} {sessions.count === 1 ? "session" : "sessions"}
+            {sessionCount(sessions.count)}
             {sessions.lastActiveAt !== null && (
               <span className="text-muted-foreground">
                 {" "}
-                · the last active {relativeTime(sessions.lastActiveAt / 1000, now)}
+                ·{" "}
+                {t("tasks.facts.lastActive", {
+                  time: relativeTime(sessions.lastActiveAt / 1000, now),
+                })}
                 <span className="block">{exactTime(sessions.lastActiveAt)}</span>
               </span>
             )}
@@ -215,7 +234,7 @@ export function TaskFacts({
         </Fact>
       )}
       {showNote && note !== undefined && note.description !== "" && (
-        <Fact label="Note">
+        <Fact label={t("tasks.facts.note")}>
           <span className="whitespace-pre-wrap text-fg">{note.description}</span>
         </Fact>
       )}
@@ -242,6 +261,7 @@ export function TaskLink({
   sessions?: SessionGroup
   className?: string
 }) {
+  useTranslation()
   const { branch, note } = row
   return (
     <HoverCard>

@@ -32,9 +32,9 @@ export function holdPreviews(): Hold {
   const released = new Promise<void>((resolve) => {
     open = resolve
   })
-  backend.operationPreview = (repositoryId, operation) => {
+  backend.operationPreview = (repositoryId, operation, folder) => {
     asked += 1
-    return afterRelease(operationPreview(repositoryId, operation), released)
+    return afterRelease(operationPreview(repositoryId, operation, folder), released)
   }
   backend.operationPreviews = (repositoryId, operations) => {
     asked += 1

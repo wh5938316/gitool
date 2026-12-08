@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router"
+import { useTranslation } from "react-i18next"
 
 import { GearIcon, TerminalIcon } from "@/components/icons"
 import { PageTitle, PageView, TopBar } from "@/components/page"
 import { Dot } from "@/components/status"
 import { buttonVariants } from "@/components/ui/button"
 import { TextWithPaths } from "@/features/paths/PathLabel"
-import { describeSource } from "@/features/settings/queries"
+import { noGitOnPath } from "@/features/settings/queries"
 import type { ToolsReport } from "@/lib/bindings/ToolsReport"
 
 /**
@@ -13,25 +14,27 @@ import type { ToolsReport } from "@/lib/bindings/ToolsReport"
  * is said once, with the way to fix it, rather than by every request failing on its own.
  */
 export function GitMissing({ tools }: { tools: ToolsReport }) {
+  const { t } = useTranslation()
   const { git, pathSource } = tools
   const shell = pathSource.kind === "inherited" ? [] : [pathSource.shell]
   const paths = [git.path, git.manualPath, ...shell].filter((path): path is string => path !== null)
   const problem = git.problem ?? ""
-  // The path once: the problem often names it already ("there is no file at …").
+  // The path once: the problem often names it already ("there is no file at …"). The
+  // problem is git's or the check's own words, in English.
   const reason =
     git.manualPath === null
       ? git.path === null
-        ? `No git was found on the PATH from ${describeSource(pathSource)}.`
+        ? noGitOnPath(pathSource)
         : problem.includes(git.path)
-          ? `The git found does not work: ${problem}.`
-          : `${git.path} does not work: ${problem}.`
+          ? t("settings.gitMissing.foundBroken", { problem })
+          : t("settings.gitMissing.pathBroken", { path: git.path, problem })
       : problem.includes(git.manualPath)
-        ? `The git chosen in Settings cannot be used: ${problem}.`
-        : `The git chosen in Settings, ${git.manualPath}, cannot be used: ${problem}.`
+        ? t("settings.gitMissing.chosenBroken", { problem })
+        : t("settings.gitMissing.chosenPathBroken", { path: git.manualPath, problem })
   return (
     <>
       <TopBar>
-        <PageTitle>git is missing</PageTitle>
+        <PageTitle>{t("settings.gitMissing.title")}</PageTitle>
       </TopBar>
       <PageView>
         <div
@@ -45,12 +48,10 @@ export function GitMissing({ tools }: { tools: ToolsReport }) {
             </div>
             <div>
               <p className="flex items-center gap-1.5 text-sm font-semibold text-fg">
-                <Dot tone="err" label="Error" />
-                gitool cannot run git
+                <Dot tone="err" label={t("common.notice.error")} />
+                {t("settings.gitMissing.heading")}
               </p>
-              <p className="text-cap text-muted-foreground">
-                Repositories are read with git, so their pages wait until it works.
-              </p>
+              <p className="text-cap text-muted-foreground">{t("settings.gitMissing.why")}</p>
             </div>
           </div>
           <p className="max-w-2xl text-xs text-pretty [overflow-wrap:anywhere] text-fg-2">
@@ -62,7 +63,7 @@ export function GitMissing({ tools }: { tools: ToolsReport }) {
             data-action="open-settings"
           >
             <GearIcon />
-            Open Settings
+            {t("settings.gitMissing.openSettings")}
           </Link>
         </div>
       </PageView>

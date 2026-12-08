@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next"
+
 import { CheckIcon } from "@/components/icons"
 import { Dot } from "@/components/status"
 import { createStore, useStore } from "@/features/diff/store"
@@ -33,6 +35,7 @@ export function copyAndAnnounce(text: string, what: string): Promise<void> {
  * never takes a click. Says what a menu item just did, since its menu has closed.
  */
 export function StatusPill() {
+  const { t } = useTranslation()
   const status = useStore(current)
   return (
     <output
@@ -47,7 +50,7 @@ export function StatusPill() {
           className="mp-pop flex h-7 max-w-[min(560px,calc(100vw-32px))] items-center gap-1.5 rounded-4xl bg-popover px-3 text-xs font-medium text-fg shadow-pop backdrop-blur-[24px] [--mp-pop-dy:6px]"
         >
           {status.failed ? (
-            <Dot tone="err" label="Failed" />
+            <Dot tone="err" label={t("common.pill.failed")} />
           ) : (
             <CheckIcon className="size-3.5 text-ok" />
           )}
@@ -55,5 +58,18 @@ export function StatusPill() {
         </div>
       )}
     </output>
+  )
+}
+
+/**
+ * Copies `text` and says so at the foot of the window in the interface's language: `copied`
+ * when it worked, `notCopied` when it did not, each a whole sentence the caller translated.
+ * `copyAndAnnounce` builds an English sentence around a noun; it stays for the pages not
+ * translated yet.
+ */
+export function copyAndSay(text: string, copied: string, notCopied: string): Promise<void> {
+  return copyText(text).then(
+    () => announce(copied),
+    () => announce(notCopied, true)
   )
 }

@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { ArrowLeftIcon } from "@/components/icons"
@@ -37,9 +38,10 @@ type Props = {
 
 /** The whole message, folded away under the title until asked for. */
 function MessageFold({ message, reading }: { message: string | undefined; reading: boolean }) {
+  const { t } = useTranslation()
   return (
     <Collapsible render={<div className="flex min-w-0 flex-col" data-commit-message-fold />}>
-      <CollapsibleTrigger data-fold-toggle="commit-message" label="Message" />
+      <CollapsibleTrigger data-fold-toggle="commit-message" label={t("commits.view.message")} />
       <CollapsiblePanel>
         {message === undefined ? (
           <div className="flex flex-col gap-1.5 pt-1.5 pb-0.5" data-reading={reading}>
@@ -62,6 +64,7 @@ function MessageFold({ message, reading }: { message: string | undefined; readin
 
 /** Who wrote it and when; the address and the commit time (when it differs) on hover. */
 function Byline({ commit, now }: { commit: CommitSummary; now: number }) {
+  const { t } = useTranslation()
   return (
     <div className="flex min-h-5 min-w-0 items-center gap-1.5 text-cap text-muted-foreground">
       <Tooltip>
@@ -78,10 +81,12 @@ function Byline({ commit, now }: { commit: CommitSummary; now: number }) {
       <TimeAgo
         ms={commit.authorTime * 1000}
         now={now}
-        what="Written"
+        what={t("commits.card.written")}
         extra={
           commit.commitTime === commit.authorTime ? undefined : (
-            <span className="opacity-70">Committed {exactTime(commit.commitTime * 1000)}</span>
+            <span className="opacity-70">
+              {t("commits.view.committedAt", { time: exactTime(commit.commitTime * 1000) })}
+            </span>
           )
         }
       />
@@ -90,7 +95,7 @@ function Byline({ commit, now }: { commit: CommitSummary; now: number }) {
           <span aria-hidden className="text-faint">
             ·
           </span>
-          <span>the first commit, shown against nothing</span>
+          <span>{t("commits.view.firstCommit")}</span>
         </>
       )}
     </div>
@@ -115,6 +120,7 @@ export function CommitView({
   colorScheme,
   now,
 }: Props) {
+  const { t } = useTranslation()
   const details = useCommitDetails(repositoryId, plan, id, listKey)
   const summary = known ?? details.data?.summary
   const target = known === undefined ? (details.data?.pushedTo ?? null) : pushedTo
@@ -145,7 +151,7 @@ export function CommitView({
             className="-ml-2 shrink-0"
           >
             <ArrowLeftIcon />
-            Commits
+            {t("commits.view.back")}
           </Button>
           {summary === undefined ? (
             <>
@@ -162,7 +168,7 @@ export function CommitView({
               >
                 <Tooltip>
                   <TooltipTrigger render={<span />}>
-                    {summary.subject === "" ? "(no message)" : summary.subject}
+                    {summary.subject === "" ? t("commits.row.noMessage") : summary.subject}
                   </TooltipTrigger>
                   <TooltipContent className="max-w-[min(36rem,calc(100vw-2rem))] break-words whitespace-normal">
                     {summary.subject}
@@ -174,7 +180,7 @@ export function CommitView({
               <span className="flex-1" />
               <HashButton id={summary.id} />
               <RowMenuButton
-                label={`Actions for commit ${summary.id.slice(0, 7)}`}
+                label={t("commits.row.actions", { hash: summary.id.slice(0, 7) })}
                 items={commitMenuItems(plan.repo, summary)}
                 alwaysShown
               />
@@ -189,7 +195,7 @@ export function CommitView({
           <Byline commit={summary} now={now} />
         )}
         {details.isError && summary === undefined && (
-          <ErrorNotice title="Could not read this commit" message={messageOf(details.error)} />
+          <ErrorNotice title={t("commits.view.unreadable")} message={messageOf(details.error)} />
         )}
         {/* Always there, so the top keeps its height whether or not the message has a body. */}
         <MessageFold message={details.data?.message.trimEnd()} reading={details.isPending} />

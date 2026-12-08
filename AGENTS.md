@@ -21,6 +21,10 @@
   - 页面只传位置和指纹（哪个文件、旧侧或新侧的行号），不传补丁文本。暂存的内容由核心拼出新版本（`staging/lines.rs`），用 `git hash-object -w` 和 `git update-index --index-info` 写入，不要改用补丁加 `git apply`。
   - `diff.rs` 的 `UNCOMMITTED_PINNED`（Uncommitted 目标钉死的 diff 选项）不要随手改：页面画的 diff 和核心暂存时读的 diff 必须逐行一致。
   - 提交不加 `--no-verify`、`--amend`、`--allow-empty`、`-a`；`index.lock` 被占时失败一次并带回 git 的原话，不重试，不碰锁文件。
+  - **打勾的交互**（`src/features/staging`，负责人 2026-12-08 边试边定的，照 GitHub Desktop）：右侧 diff 里行号那一格本身就是开关，已暂存是强调色底加对号，未暂存是灰底，代码一侧照旧红绿；按下就切换这一行、不等松开，按着拖过的行一起变（往回拖会缩回去），松开时合成一次 `run_now` 发出，不需要任何修饰键，也不带“配对的那一行”。每一块左边一条窄条管整块；新增、删除、未跟踪的文件整个算一块。按住 Shift 是区间（点行号是同一文件里的行，点窄条是块、可以跨文件，左侧列表里是文件）。左侧列表每个文件只有一行和它的三态勾，不展开出块，也不放“只能整个文件勾”的提示。右侧文件标题栏的勾只留给没有行可点的文件（二进制、只改权限、符号链接等）和权限变化。不要把右侧做回一排排的勾：负责人的原话是“右侧不要用一堆checkbox”。
+  - 勾的状态只按核心读回的画，不做乐观更新；唯一的例外是按行号（含拖动）：按下就画成切换后的样子，暂存进行中也按目标状态画，读回之后按真实状态画，被拒绝就退回（否则松开时会闪一下，负责人指出过）。在这个文件以外松开、窗口失焦、按 Escape、按着时 diff 被重读，都什么也不发（`drag.ts` 是不碰 DOM 的状态机）。拖动中只给已画出的格子加属性，不读布局、不重画。打勾按顺序一个个执行，每个都用上一个做完后重读的列表来决定做什么、带哪个指纹（`controller.ts`）；重读不接已经在进行中的读取。打勾不能让 diff 重载，也不调 `afterOperation`。
+  - 行上的标记只在 `src/features/staging/line-marks.ts` 里用 `@pierre/diffs` 没写进文档的行装饰钩子，所以这个库锁了精确版本，升级前先确认钩子还在（`line-marks.test.ts` 会在它消失时失败；运行时找不到就退回只按文件和块勾）。标记里的对号和减号用 CSS 遮罩画，是“图标只用 `icons.tsx` 的组件”唯一的例外：shadow root 里用不了组件，路径数据出自 Nucleo micro 的 `check` 和 `minus`，用脚本核对过。
+  - 改仓库的命令带着检出的文件夹（`operation_preview`、`operation_run`、`operation_run_now` 的 `folder`，核心的 `checkout_folder` 核对它确实是这个仓库自己的检出）：否则在 worktree 里的暂存和提交会落到主仓库去。
 - **测试和自测是离线的**（`guard.rs`）：`cargo test` 和带 `GITOOL_SELFTEST` 的进程里，git 只允许 `file` 协议、不读全局和系统配置，不在临时目录下的 gh 一律不运行，改仓库的操作拒绝临时目录以外的仓库。样本放在系统临时目录，远端用本地裸仓库，gh 用 `bench/fake-gh.mjs`；每个样本仓库要自己配提交身份。不要为了让某个测试通过去放宽这道护栏，也不要查询真实仓库来了解 gh 的输出，看 `--help` 和手册。会在测试仓库里提交、之后又复制或逐文件比较这个仓库的测试，要先设 `maintenance.auto false` 和 `gc.auto 0`：否则 git 在提交之后自动打包对象，文件会在比较中途消失。
 - **扫描状态只订阅一次**：`sessionScanSubscribe` 只在 `src/features/sessions/scan-status.ts` 里调用，后端只保留一个订阅通道，第二个订阅会顶掉第一个；别处用 `onScanStatus` 或 `useScanStatus`。会话查询的键带着分支和检出的指纹（`shapeKey`），分支或 worktree 变了才重取，改文件不会。
 - **打开目录只认会话的 key**：`session_open_folder` 不收路径，目录在核心 crate 里按 key 解析（`sessions::session_folder`），页面因此没法让应用打开任意目录。`opener.rs` 用绝对路径调 `/usr/bin/open`，属于上面“用绝对路径调的系统程序”那一类例外。自测里它什么都不打开，只把目录交回来供检查。
@@ -35,8 +39,15 @@
 - **依赖版本现查**：`npm view <包> version`、`cargo info <crate>`。Tauri 相关包锁精确版本，其余用最新稳定版。
 - **大 diff 的滚动测试默认不跑**：基准（`bench/run.mjs`）、`bench/wheel-selftest.mjs`、`bench/line-marks-selftest.mjs` 都会在侧屏开窗口滚动大 diff。负责人 2026-12-07 的原话：“后面不需要再进行大规模diff滚动测试了，不是已经过了嘛，再反复测试也没有意义，还在侧屏晃的我不舒服”。下面的具体做法是主会话据这句话定的，负责人没有逐条确认。改了 diff 的加载、渲染或滚动、认为确实可能变慢时，不要自己跑：在汇报里写明为什么想跑，由主会话去问负责人，同意了才跑一遍；没跑就在汇报里写“没有测滚动性能”。命令在 `README.md`。基准同时检查代码是否真的上了色：只看帧率会被"什么都没画"的配置骗。
 - **界面信息分层展示**（`docs/requirements.md` 的"界面"一节）：默认只显示够用的那一小部分，细节放进 tooltip、hover card、drawer。路径一律不完整显示：只显示最后一段，悬停看完整路径，点击复制并给出反馈。自测不能写用户真实的剪贴板。
-- **界面按 Magpie 的设计语言**（`docs/ui-magpie-reference.md`，令牌在 `src/index.css`）：行的操作放进行尾的 "…" 菜单（`src/components/row-menu.tsx`），右键打开同一个菜单，不要在行里排一排按钮；悬停才出现的控件也要在键盘焦点和其菜单打开时出现。自测只能检查"菜单打开时出现"：页面里造不出 `:hover`，也造不出键盘焦点（自测窗口不是 key window，`:focus` 和 `:focus-visible` 都不匹配），这两项要人按 Tab 看。菜单项做完的事用底部状态胶囊说（`announce`/`copyAndAnnounce`）。
+- **界面按 Magpie 的设计语言**（`docs/ui-magpie-reference.md`，令牌在 `src/index.css`）：行的操作放进行尾的 "…" 菜单（`src/components/row-menu.tsx`），右键打开同一个菜单，不要在行里排一排按钮；悬停才出现的控件也要在键盘焦点和其菜单打开时出现。自测只能检查"菜单打开时出现"：页面里造不出 `:hover`，也造不出键盘焦点（自测窗口不是 key window，`:focus` 和 `:focus-visible` 都不匹配），这两项要人按 Tab 看。菜单项做完的事用底部状态胶囊说（`announce`/`copyAndSay`）。
 - **提示只在悬停和键盘焦点时出现**：`src/components/ui/tooltip.tsx` 只在最后一次输入是按键时才让“获得焦点”打开提示（悬停照常），所以点击之后由程序移动的焦点不会弹提示；别在别处另写一套。抽屉、对话框打开时的初始焦点不要放在带提示的元素上（会话抽屉放在抽屉本身）。负责人 2026-12-07 指出过：打开会话抽屉，第一条会话的提示自己弹了出来。悬停卡片（HoverCard）走的是同一套焦点逻辑，还没有加这道判断。
+- **多语言**（英文、简体中文；做法、术语表和写法约定在 `docs/i18n.md`）：界面文字一律写进 `src/i18n/en.ts`（英文是源头，键和参数有类型检查），组件里用 `useTranslation()` 的 `t` 或 `<Trans>`，`.tsx` 里不 import `@/i18n` 的 `t`。模块级的文字表和 `Intl` 实例要按当前语言取，不能在模块加载时定死。
+  - 中文（`src/i18n/zh-Hans.json`）只经 `scripts/i18n` 交给 Codex 的 astra 模型翻译、`merge.ts` 校验后合并，再由另开的子会话验收；不手改译文，开发的子会话也不要顺手翻。负责人 2026-12-07 的原话：“使用codex 的 astra 模型（高effort）翻译，开启的子session（opus xhigh）来验收，注意专有名词应当保留”“注意翻译要复合当地语言习惯”。调 Codex 时工作目录用 `mktemp -d` 的随机目录，只发界面文字、术语表和规则。
+  - 缺译文、占位符对不上、专有名词被翻、用了禁用词都会让 typecheck 或 `src/i18n/catalog.test.ts` 失败；`tests/i18n-hardcoded.test.ts` 查已翻译目录里写死的英文。
+  - **英文下的输出必须逐字不变，自测和截图固定在英文下跑**（自测模式里默认语言写死 `en`）。中文的宽度和截断另拍一遍中文截图看。
+  - 中文条目里占位符旁一律写一个空格，值以汉字开头或结尾时由 `src/i18n/spacing.ts` 在运行时去掉；`interpolation.escapeValue` 是 `true` 加自定义的 hook（不做 HTML 转义），不要改回。会话名、提交标题这类自由文本的占位符叫 `{{session}}`、`{{subject}}`，在中文里必须放在“”里或冒号后面。窄位置的条目注释以 `Narrow:` 开头，只有它们有宽度限制。
+  - 状态胶囊用 `copyAndSay` 传整句；`copyAndAnnounce`（自己拼英文）已经没有页面在用，提交界面的文字翻完后删掉。新文字写成整句加参数，不拼碎片。
+  - 核心 crate 产生的句子（操作对话框的说明、拒绝的原因、操作后的提示、错误原文）和原生菜单栏现在仍是英文；页面把核心原话嵌进自己句子的地方列在 `docs/i18n.md` 里。系统文件夹选择框的标题跟界面语言。提交界面（`src/features/staging/`）的文字还在 `words.ts` 里没有抽，等它的交互定稿后单独做一轮。
 - **图标只用 `src/components/icons.tsx` 里的 Nucleo micro 组件**（20px 网格、2px 描边）。不要再装 lucide 或别的图标库，不要混用 Nucleo 的其他家族，不要自己画，不要给图标传 `strokeWidth`；尺寸靠 `size-*` 或父级的 `[&_svg]` 规则。
   - 加新图标：在本机 Nucleo 安装的 micro 家族数据（`~/.nucleo/skills/micro/icons.json`）里按 label 找；组件名是 label 的 PascalCase 加 `Icon`（`code-branch` 是 `CodeBranchIcon`）；元素和属性原样搬，只把 SVG 属性名换成 JSX 写法，保留 `data-color="color-2"`。用脚本搬、用脚本逐字核对，不手敲路径；脚本放临时目录、不进仓库；仓库里的文件不出现带用户名的路径，只放用到的图标。机器上没有 Nucleo 安装时停下来问，不要换别的来源。
   - shadcn 命令行生成的组件带 `lucide-react` 引用（`components.json` 的 `iconLibrary` 仍是 lucide）。生成后把引用换成 `@/components/icons` 里对应的组件；项目里没有 lucide-react，漏换时类型检查会报错。
@@ -81,7 +92,7 @@ node bench/launch.mjs ping
 - 基准、wheel、line-marks 这三个滚动大 diff 的测试默认不跑，见上面“大 diff 的滚动测试默认不跑”。负责人同意跑的时候：跑一遍；没达标、要判断是不是变慢了，再问一次能不能用两个构建交替着比，不要拿单独的一遍下结论（同一个构建在忙的机器上 p95 会在 18 到 22 ms 之间摆动）。
 - 其他自测也会在侧屏开窗口：只跑和改动有关的，各一遍。
 - 每次运行的原始输出连同时间、负载、对应的构建留在临时目录里并在汇报中列出，主会话读日志验收，不再整套重跑。
-- 整套自测现在包括：`ping`、`operations`、`tasks`、`ui`、`tools`、`sessions`、`sessions-ui`、`watch`、`commits`（各自的 runner 在 `bench/`），加上截图。`line-marks` 不在其中：它是按行标记的测量，评估按行提交、改 diff 的行渲染或升级 `@pierre/diffs` 时才用，而且属于先问再跑的滚动测试。
+- 整套自测现在包括：`ping`、`operations`、`tasks`、`ui`、`tools`、`sessions`、`sessions-ui`、`watch`、`commits`、`staging`（各自的 runner 在 `bench/`），加上截图。`line-marks` 不在其中：它是按行标记的测量，评估按行提交、改 diff 的行渲染或升级 `@pierre/diffs` 时才用，而且属于先问再跑的滚动测试。 截图那一个 runner 自己要启动应用 7 次（每套样本一次），算次数时要算进去；`--only` 可以只拍其中几段（main、states、git-missing 依次依赖，选后面的会带上前面的），`--language zh-Hans` 拍中文的一遍并报告被截断的元素和残留的英文。
 - `watch` 自测里那 30 秒空闲期间，窗口要是从外面得到了焦点（有人点了它或切到它），TanStack 会重取查询，`idleRefreshesNothing` 就失败。这种失败先看结果里的 `idle.focusAt` 和 `watchEvents`：有焦点记录而文件事件是 0，就是这个原因，重跑那一遍。
 - 改了界面时先跑截图、自己看过、修完看得见的毛病，再跑那一遍整套自测。做会话页面时是整套跑完才看截图，看出三处毛病后整套又跑了一遍。
 - 自测的结论有四种：PASS、FAIL、VOID、INCOMPLETE。VOID 是窗口没被绘制或机器睡过，什么都没法判断（runner 退出码 3，直接启动应用时是 4）；它不算通过也不算失败，条件恢复后重跑那一遍。VOID 之前已经失败的检查仍算 FAIL。`bench/run.mjs` 在产品视图没达标时退出码是 1。
@@ -115,6 +126,17 @@ node bench/launch.mjs ping
   - 按行暂存和提交的核心只被 `cargo test` 和例子程序执行过，页面上还没有入口。没有被任何测试覆盖的：提交在 300 秒时限处被停掉、`git add -N` 留下的条目、SHA-256 的仓库、真实仓库上的耗时。一处改动里有内容相同的行时，显示为已暂存的可能不是点的那一行（内容一样）。一次暂存多个文件时，新版本会短暂写进系统临时目录下自己的文件夹，用完即删。
   - 行标记的测量（`line-marks`，1 遍）：每隔一行标一个、共 3.6 万个标记，开关一次约两帧画完、不重新分词，滚动 p95 关 18 ms、开 19 ms。用的是 `@pierre/diffs` 1.7.2 没写进文档的行装饰钩子（`DiffHunksRenderer.getUnifiedLineDecoration` / `getSplitLineDecoration`），测量代码是给原型打补丁；正式用之前要负责人决定是否锁住这个库的版本。
   - diff 的 item 没有设 `cacheKey`：滚出视口的文件滚回来要重新分词。
+- 提交界面（2026-12-08）：
+  - **应用自己读 diff 时可能写暂存区**（原有的毛病，这时才查出来）：有文件只是 stat 变了、内容没变时，带 `--no-optional-locks` 的 `git diff`、`git diff HEAD` 照样会刷新并写 index（git 2.54.0 上实测），只有 `git status` 遵守这个参数。所以上面“读操作不能写仓库”“不抢 `index.lock`”在这种情况下并不成立。复现：`cargo test -p gitool-core -- --ignored reads_never_write`；`staging` 自测里“只读时没写暂存区”一项因此只报告、不判定。试过给读操作加 `-c diff.autoRefreshIndex=false`（不能加在所有命令上，它会传给 hook）：代价是只改了 stat 的文件要由核心自己滤掉、每次读都重算哈希。怎么修等负责人定。
+  - 现在这一版交互（行号格当开关、拖动、窄条）只进过截图那一遍窗口，`staging` 自测里为它写的检查一次都没跑过：负责人 2026-12-08 叫停了那一轮（“这波不用再测试了”），靠的是他自己两个小时的试用。同一轮里没跑的还有 `ui`（含语言切换那一项）、`operations`、`tasks`、`commits`。下次动这些地方时先各跑一遍，别把那时的失败都当成新改动造成的。
+  - 勾一个未跟踪的整文件时 diff 会重读一次（列表里被点的那一行不动）。左侧列表按路径排序，diff 里未跟踪的文件排在最后，块的 Shift 区间按 diff 的顺序走。
+  - 截图里看到、还没处理的（等负责人定）：合并进行中有冲突的文件，窄条和行号格的样子看不懂是不是已暂存，顶栏的计数和列表里的半勾对不上；深色下整块和部分暂存的窄条几乎同色；拖动中的预览和真的勾上了看不出区别；“暂存了但复现不出按行状态”的文件列表和窄条都是减号、行上却没有勾。没有行可点的文件标题栏上的勾没有被截图拍到过。默认视图带着行号格的底色、窄条和点击，没有测过滚动性能。
+  - “只勾一行”时暂存区里的行序照核心的规则：没选的删除行在前，选中的新增行接在后面（和 `git add -p` 手动编辑一致）。
+- 多语言（2026-12-08）：
+  - 中文截图拍过一遍（2026-12-08，240 张都走完了）：只有会话抽屉里没有标题的会话名被截掉几个像素；残留的英文都是还没抽的提交界面文字（任务页的标签行因此中英混排：“Uncommitted” 旁边是“提交记录”）和核心、git 的原话。在真窗口里切换语言整页是否都跟着变没人看过（`ui` 的那一项没跑），WKWebView 里的 `navigator.languages` 准不准也没验证。
+  - `spacing.ts` 管不到的：`<path/>` 这类标签渲染出中文名字时两边的空格；值的边缘是全角标点时。
+  - 清点时为确认模型名试跑过一次 Codex，工作目录用了带用户名和项目名的路径，应当当作这两样已经发给了 OpenAI；已告知负责人。
+  - 从中文语言环境的终端启动应用、又用 Homebrew 的 git 时，git 的报错是中文，核心识别“需要登录”“推送被拒”的关键词会失效；固定 git 的消息语言（`LANGUAGE=en`）等负责人定。
 - 图标（2026-12-07 换成 Nucleo micro）：
   - 换完后基准跑了 2 遍，两遍都以退出码 1 结束：第 1 遍默认上限视图 p95 22 ms，第 2 遍不设上限视图 p95 22 ms，其余视图和对照都是 19 ms，负载约 6，负责人自己开着的一个 gitool 也在运行。和上一个构建没有交替比过，所以没有结论。diff 相关的改动只有 `DiffStatus` 里“加载中”和“没有改动”两个图标，有文件显示出来后它们就不在页面里了。
   - 没有在应用里看过的：草稿 PR 的标记（操作样本里没有草稿 PR）、diff 加载时的转圈。它们只在图标总览图里看过。

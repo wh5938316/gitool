@@ -7,8 +7,12 @@ import "./index.css"
 import { ThemeProvider } from "@/components/theme-provider"
 import { DiffHighlightProvider } from "@/features/diff/highlight"
 import { createQueryClient } from "@/features/repos/query"
+import { followLanguagePreference } from "@/i18n/language"
 import { routeTree } from "@/routeTree.gen"
 import { runSelftest } from "@/selftest"
+
+// Before anything renders: the first paint is already in the chosen language.
+followLanguagePreference()
 
 const router = createRouter({ routeTree })
 const queryClient = createQueryClient()

@@ -7,15 +7,15 @@ Status: repositories, tasks and their changes. Add a repository from the sidebar
 page lists every branch (task) with where it is checked out (main checkout, a linked
 worktree, or nowhere), its uncommitted-change counts, how it stands against its upstream
 and the base branch, and a note and status you can edit (in the task's drawer, "Details and
-note…" in its row's menu; the status also straight from the menu). A task's page shows its unstaged
-changes (new files included), its staged changes and what its branch committed since it
-left the base. What is on screen follows changes made outside the app (see "Watching"
-below). Each task also says which agent sessions worked on it (see "Agent sessions" below):
+note…" in its row's menu; the status also straight from the menu). A task's page shows its
+checkout's uncommitted changes as one list with a tick on every file, run of changed lines and
+line (ticked is what the next commit takes; see "Staging and committing"), and what its branch
+committed since it left the base. What is on screen follows changes made outside the app (see
+"Watching" below). Each task also says which agent sessions worked on it (see "Agent sessions" below):
 how many and when the last was active on its row, the sessions themselves in a drawer, and
 every session of a repository on a page of its own. Fetch, pull, push, merge and opening a
-pull request exist in the core (see "Operations" below); the page does not offer them yet. So
-do staging files, single lines or permission changes, and committing (see "Staging and
-committing").
+pull request are in each task's menu (see "Operations" below); ticking files, runs of lines,
+single lines and permission changes, and committing, are on its Uncommitted tab.
 
 Archiving a repository (Archive, in its row's menu in the sidebar) takes it out of the
 sidebar: it moves to the archive (the entry at the bottom of the sidebar), keeps its notes
@@ -70,6 +70,25 @@ box its popup is placed against; a fold's toggle, as wide as its line, does the 
 name and in its drawer, an error as one line with git's own words under "Details". What a
 menu item did (a copy, say) is said in a pill at the foot of the window. Motion is short
 and eased, and off when macOS asks for reduced motion.
+
+## Languages
+
+The interface is in English or Simplified Chinese, chosen in Settings → Appearance → Language
+(System, English, 简体中文; kept in the web view's local storage like the colour scheme). System
+means Chinese when the system's first preferred language is any Chinese, English otherwise.
+Switching changes the page at once, without a reload. The words come from `src/i18n/en.ts`
+(the source) and `src/i18n/zh-Hans.json` (translated from it by Codex and reviewed; see
+`docs/i18n.md` for how to add a text and how translations are made and checked). Not
+translated yet: the task page's own parts (`TaskDetail.tsx`), the diff view, the operation
+dialogs, the sentences the core writes (operation previews, refusals, git's own errors), the
+native menu bar and system dialogs. Tests and self-tests always run in English.
+
+```sh
+node scripts/i18n/export.ts --out <dir>          # entries without Chinese, in batches
+scripts/i18n/translate.sh <dir>/batch-01.json <keep-dir>   # Codex, read-only, audited
+node scripts/i18n/merge.ts <keep-dir>/out.json --batch <dir>/batch-01.json
+node scripts/i18n/table.ts <keep-dir>… > table.md          # the review table, latest notes
+```
 
 ## Watching
 
@@ -436,6 +455,90 @@ names the commit made. Like a merge, a commit cannot be cancelled and is stopped
 cargo run --release -p gitool-core --example staging
 ```
 
+**On screen.** A task checked out somewhere has an **Uncommitted** tab (it replaced Unstaged and
+Staged): the diff above, HEAD against the files (`kind: "uncommitted"`), and beside it the
+core's list (`staging_uncommitted`), one row per record (keyed by path, `path#2` for the second
+record of a path: a deletion staged while the file is still there), not the diff's own file
+list. It is listed by path, untracked files among the others, so a file ticked whole (which
+leaves the untracked files for git's own list, see below) keeps its row's place. Ticked is what the next commit takes; a tick stages in the real index, so what an agent
+or a terminal staged shows ticked too.
+
+- A file's box in the list: ticked, partly (some of it) or not; a click stages the whole file
+  (`Pick::File`), or unstages it when it is all staged. A file the core reads only whole (new,
+  untracked, deleted, binary, permissions only, a link, a submodule, changed kind, staged then
+  changed back, a conflict) shows no hint of it (the owner asked for none; the core's reason is
+  kept on the row as data only). The list has one row per file and does not open: runs and
+  lines are ticked in the diff.
+- The diff's gutter is drawn as GitHub Desktop draws it (the owner's reference). Each changed
+  line's number is a switch: the accent with a tick (Nucleo micro `check`) when the line is
+  staged, grey when not (grey, not the diff's green or red, as the owner asked; the code beside
+  keeps its green and red). Pressing a number switches that line at once (no line paired with
+  it); dragging over others with the button down gives every changed line from the pressed one
+  to the one under the pointer, in the diff's order, the same new state, and coming back shrinks
+  that again down to the pressed line, which stays switched (the owner's words: “应该鼠标按下就
+  切换，拖动再回到原点，切换状态不恢复”). One stage or unstage goes when the button comes up;
+  until then, and until it is through, the lines are drawn as they will be (an attribute set on
+  the cells drawn, nothing laid out again). A drag stays in its file and does not scroll the
+  diff; let go outside its file, cut short by the window losing focus or being hidden, a
+  cancelled pointer or Escape, it sends nothing and the lines go back, and so does one whose
+  diff was read again while the button was down (`src/features/staging/drag.ts`). The click the
+  browser adds after the press is not a second tick.
+- A strip at the left edge of each run of changed lines (a run is removed lines then added lines
+  with no unchanged line between: what the core's blocks are), along all its lines, stands for
+  the run: the accent when all or part of it is staged, with the tick (all) or the Nucleo minus
+  (part) at its first line, grey when none. A click on it ticks the rest of a run partly ticked
+  and unticks one all ticked.
+- A file the core reads only whole (a new, untracked or deleted file, one staged then changed
+  back) is one run in the diff: its numbers are the accent when it is all staged, a pale accent
+  when partly, grey when not; its strip, a click on any of its numbers or a drag over them ticks
+  or unticks the whole file (`Pick::File`).
+- A file's header in the diff has the file's box (the same as its row's) only when the file has
+  no lines to click: binary, permissions only, a link, a submodule, a changed kind, or a diff
+  with no changed line (an empty new file). A file whose content and permissions both changed
+  has the box of its permission change, with the old and new modes, at the right of its header.
+  Every other file is ticked in the list or by its runs' strips: the owner asked for no row of
+  boxes on the right.
+- The gutter is drawn through an undocumented hook of `@pierre/diffs`, which is therefore pinned
+  to an exact version (see `src/features/staging/line-marks.ts`: check the hook before
+  upgrading); a test fails when it is missing, and without it at run time the page offers whole
+  files only (in the list, and in every file's header then) and says so.
+- Shift ticks a range, from the last click without Shift (the anchor) to this one, and gives
+  every part of it what the anchor's click did (ticked, or unticked), as Shift does in a list of
+  mail or files. A file's box with Shift: every file between, in the list's order. A run's strip
+  with Shift: every run between, in the diff's order and across files, a file only ticked whole
+  counting as one run (it is taken whole). A number with Shift: every changed line between, in
+  the diff's order, in the anchor's file (from a line of another file it is a click of its own;
+  after a drag the anchor is where it ended). A range is one stage or unstage of all its files,
+  parts already as wanted left out; a file read by lines whose diff on screen is older than the
+  file is left out, the bar says so, and the diff is read again. Shift after a click of another
+  kind is a plain click.
+- Staged changes the files no longer show are listed at the end ("Staged, not in the files",
+  each with the core's words, a box to put back HEAD's version) and counted in the bar above.
+- Nothing is drawn before the core answers but a press on a line number: its lines are drawn as
+  the press made them, not faint, from the press until the tick is through (part of the marks,
+  so the viewer's own redraws keep them; the owner saw them flicker back otherwise). Any other
+  tick on its way makes its marks faint. Everything is redrawn from the list read back after it
+  (where lines are equal, the one staged may not be the one clicked; a refused press goes back). Ticks run one after another, each planned on the list read after the
+  one before (`operations::run_now`, never `afterOperation`: no pull request read per tick).
+  Line, run and range ticks go only when the diff's `index` line names the blobs the core read
+  (`headBlob`, `worktreeBlob`); otherwise both are read again and the bar says so. A refusal or
+  a failure stays in the bar (git's own words) until the next tick, and the status pill says it.
+- A tick never reloads the diff: the uncommitted fingerprint leaves out what staging changes, so
+  the watcher's report of the index only reads the list again. The exception is a whole
+  untracked file (a known issue, accepted for now): it then moves into git's own list of
+  changes (in sorted order, from the end), and the diff is read again once; its row in the list
+  stays where it was.
+- The bar above the diff: how much is ticked ("3 of 11 files staged"; the lines are counted in the commit's preview),
+  staged changes not in the files, a tick that did not go through, how ticking works (an (i)),
+  and **Commit…**. What stands in the way of ticking (a merge, rebase, cherry-pick or revert
+  under way, unresolved conflicts) is a band under it, the core's words one to a line, and every
+  box is disabled. Commit… opens the commit's dialog: its preview (read once, without the
+  message: what would be committed does not depend on it) with the branch and folder in its
+  title, the identity, the hooks, the staged files a fold away (those the files no longer show
+  marked), what stands in the way (a detached HEAD, a bisect, nothing staged) and the message
+  box, which takes typing from the start and is kept as a draft per checkout until a commit is
+  made. Commit is offered once the message has something in it.
+
 ## Data
 
 - git state is read live on every view, whenever the window regains focus and whenever the
@@ -469,7 +572,9 @@ cargo run --release -p gitool-core --example staging
 - Xcode command line tools
 
 Tauri is on a 3.0 alpha. Every `tauri*` crate and `@tauri-apps/*` package is pinned to
-an exact version on purpose: bump them together and re-run the checks below.
+an exact version on purpose: bump them together and re-run the checks below. `@pierre/diffs` is
+pinned exactly too: the Uncommitted diff's ticks use a hook of it that is not documented
+(`src/features/staging/line-marks.ts`).
 
 ## Commands
 
@@ -592,9 +697,36 @@ node bench/watch-selftest.mjs /tmp/gitool-watch
 # scrolls as when it does not (a short one not scrollable at all; a box with the room kept as
 # it was, `scrollbar-gutter: stable`, is the control that changes width), the sidebar's
 # spring, an inner box holding the wheel only while it overflows, a row of Settings opening on
-# a click, typing that moves nothing. The runner adds and deletes a branch when the page asks
-# (`ui-cue`).
+# a click, typing that moves nothing, and a drawer's body, a dialog's body and the sidebar's
+# list as wide when they scroll as when they do not; last, the language chosen in Settings,
+# Simplified Chinese and back: `<html lang>` follows, nothing reloads (what was typed stays) and
+# a few words turn Chinese and English again (the rest of the check is in English). The runner
+# adds and deletes a branch when the page asks (`ui-cue`).
 node bench/ui-selftest.mjs /tmp/gitool-ui
+
+# ticking and committing on screen, on bench/make-staging-sample.mjs (built afresh every run,
+# under the temporary folder): the list as the core read it (each record its own row, the
+# whole-only files known with their reason but no hint shown, the hidden change listed and counted, partly staged
+# files); a click on a run's strip ticking the whole run (no reload, the row in view not moving),
+# a press switching its line at once, a drag over two more lines and back to one ticking two in
+# one operation (drawn as it will be while the button is down; the click after it not a second
+# tick), Shift on a number the lines between, drags let go
+# outside their file or cut short by the window losing focus sending nothing, a run and a file
+# ticked one right after the other (neither refused), lines read apart (more runs than the list carries), an
+# untracked file whole (its row not moving; what the diff does across the reload is reported),
+# Shift on a file's box unticking the files between and Shift on a run's strip ticking the runs
+# between across files (each range one operation), a permission change apart from the lines (its
+# box in the file's header), the hidden change put back, files read only whole as one run in the
+# diff (no line ticks of their own; a new file unticked from its number and ticked from its
+# strip), the header tick only on files with no lines to click (a binary file, a permissions-only
+# one, as their rows; unticked and ticked from the header, no reload) and none on the others, a
+# commit through its dialog (no Commit without a message, the title
+# naming the branch and folder); a checkout in a merge (the reasons in words, every box
+# disabled, no Commit) and one with a detached HEAD (ticking works, the commit's dialog refuses
+# in words). The clicks carry the keys held. After each step the page cues the runner
+# (`staging-cue`), which checks every index entry with git against what it works out itself
+# from the sample's contents; whether only reading wrote the index is reported (a known issue).
+node bench/staging-selftest.mjs "$TMPDIR/gitool-staging"
 
 # the operations on screen, offline, on a sample made afresh every run (under the temporary
 # folder, or the runner stops: gitool refuses to change a repository anywhere else in a
@@ -693,7 +825,13 @@ are read (merge, pull, pull request form), pull request marks and the quiet
 note when they cannot be read. One more pictures the Commits tab on
 bench/make-commits-sample.mjs: the list with both marks, the hover card, a row's menu, the
 earlier history, a merge's diff, a message unfolded, the first commit, the base's list, a task
-without commits, and the list and a commit while they are read. Neither `:hover`
+without commits, and the list and a commit while they are read. One more pictures ticking on
+bench/make-staging-sample.mjs (two copies, one per scheme): the Uncommitted list, a run ticked
+by its strip and one line of another by its number, lines dragged over before the button comes
+up, a permission change's tick in its file's header, a range of runs across files ticked with
+Shift, files read only whole (one run each), a staged change the files no
+longer show, the commit's dialog while it is read and ready, the pill after the commit, a
+checkout in a merge, a detached HEAD's commit refused. Neither `:hover`
 nor keyboard focus can be produced from the page (the window is not the key window, and
 WebKit does not count a script's focus as the keyboard's), so the pictures show what open
 menus reveal, never a focus ring; the snapshot also leaves out the blur behind popovers. It writes the pictures, `index.json` and an
@@ -701,8 +839,25 @@ menus reveal, never a focus ring; the snapshot also leaves out the blur behind p
 of the route in `GITOOL_SELFTEST_ARGS`, the home page by default) into the folder named by
 `GITOOL_SELFTEST_SHOTS`, to see that capturing works.
 
+The runner launches the app seven times, once per phase: `main`, `states` and `git-missing`
+share one database and build on each other (in that order); `sessions`, `operations`, `commits`
+and `staging` each have their own. `--only` takes some of them (a phase of the first three brings
+the ones before it); only the pictures those launches take again are deleted, and `index.json`
+keeps the rest (`bench/shots-plan.mjs`, tested in `tests/shots-plan.test.ts`). `--language
+zh-Hans` walks the same pages with the interface in Simplified Chinese, the pictures named
+`zh-Hans-light-01-home-empty.png` and so on beside the English ones, which keep their names.
+Every picture records the elements it cuts short (`scrollWidth > clientWidth`, boxes that scroll
+left out) and, in Chinese, the text nodes left in English (names, paths and code left out); the
+runner prints a summary and writes `zh-Hans-cuts.json`, where each Chinese picture lists what
+only it cuts short against the English picture of the same name in the folder (written again
+after every run, from whatever pictures the folder's index has; take both languages into one
+folder). Both are reports, not checks: the sample's branch names, notes and commit subjects are
+English, and so is what the core and git say.
+
 ```sh
 node bench/shots.mjs /tmp/gitool-shots
+node bench/shots.mjs /tmp/gitool-shots --language zh-Hans
+node bench/shots.mjs /tmp/gitool-shots --only operations,commits
 mkdir -p /tmp/gitool-shot && GITOOL_SELFTEST=snapshot GITOOL_SELFTEST_SHOTS=/tmp/gitool-shot ./target/release/gitool
 ```
 

@@ -1,0 +1,1009 @@
+/**
+ * The interface's words in English: the source every other language is translated from
+ * (docs/i18n.md says how to add one and how translations are made and checked).
+ *
+ * Keys are flat, `<area>.<place>.<purpose>`; a key is shared only where the meaning is the
+ * same. Plurals are `_one` / `_other` with `{{count}}`; other values are `{{name}}`; words that
+ * wrap a component are named tags (`<path/>`, `<b>…</b>`) for `<Trans>`.
+ *
+ * Comments are for whoever translates or reviews: `// @where …` names the place on screen of
+ * the keys that follow it; a `/** … *\/` just above a key says what its placeholders hold,
+ * how much room it has, or what it must not be confused with. scripts/i18n reads both.
+ */
+export const en = {
+  // @where Shared: the hint and outcome under a path or hash that copies itself on click (a tooltip line, a few words)
+  "common.copy.clickToCopy": "Click to copy",
+  "common.copy.copied": "Copied",
+  "common.copy.notCopied": "Could not copy",
+
+  // @where Shared: a row's menu ("…" or right-click) and the status pill at the foot of the window after it
+  /** Menu item of a repository, or of a folder scanned for sessions. */
+  "common.menu.copyPath": "Copy path",
+  /** Status pill after "Copy path" (when the row's name is not said). */
+  "common.copy.pathCopied": "Copied the path",
+  "common.copy.pathNotCopied": "Could not copy the path",
+  /** Put between the items of a list in a sentence ("a, b, c"). */
+  "common.list.separator": ", ",
+
+  // @where Shared: an error box (one line: a red × and what failed, then the first line of why)
+  /** The red ×'s name for screen readers. */
+  "common.notice.error": "Error",
+  /** The toggle at the end of the error's line that opens the whole message. */
+  "common.notice.details": "Details",
+
+  // @where Shared: small things every page has
+  /** The (i) button's name for screen readers; its tooltip explains the thing next to it. */
+  "common.infoTip.label": "More about this",
+  /** The × button of a dialog or drawer, for screen readers; also the button that closes an operation's dialog once it ended. */
+  "common.dialog.close": "Close",
+  /** The red × in the status pill at the foot of the window when what it reports failed; for screen readers. */
+  "common.pill.failed": "Failed",
+  /** The × that closes a short notice line, for screen readers. */
+  "common.notice.dismiss": "Dismiss",
+  /** A dialog's button that closes it without doing anything. */
+  "common.dialog.cancel": "Cancel",
+  /** The name, for screen readers, of the "…" button at the end of a row that opens its menu. {{name}}: what the row is (a repository, a branch, a session's name). */
+  "common.row.actions": "Actions for {{name}}",
+
+  // @where The home page, when no repository is open
+  "app.home.noRepositories": "No repositories yet",
+  "app.home.noRepositoriesHelp":
+    "Add one to see its tasks: every branch, where it is checked out and what changed.",
+  "app.home.chooseRepository": "Choose a repository on the left",
+
+  // @where A path shown short; hovering shows it whole, a click copies it
+  /** The button's name for screen readers. {{path}}: the whole path. */
+  "paths.label.copyPath": "Copy {{path}}",
+
+  // @where The small floating buttons at the bottom right of a long page (tooltip and screen-reader name)
+  "scroll.ends.toTop": "Scroll to top",
+  "scroll.ends.toBottom": "Scroll to bottom",
+
+  // @where Adding a repository: the button (sidebar top, home page) and the line under it afterwards
+  /** The button, its tooltip and its screen-reader name. */
+  "repos.add.button": "Add repository",
+  /** The title of macOS's own folder picker that the button opens. */
+  "repos.add.pickerTitle": "Add a repository",
+  /** {{name}}: the repository's name (its folder's name). */
+  "repos.add.alreadyListed": "{{name}} is already in the list.",
+  /** {{name}}: the repository's name. Its notes: the notes and statuses written on its tasks. */
+  "repos.add.restored": "{{name}} was archived; it is restored, with its notes.",
+
+  // @where The sidebar on the left: the list of repositories, then links to the archive and Settings
+  /** The list's heading (small capitals) and the sidebar's name for screen readers. */
+  "repos.sidebar.repositories": "Repositories",
+  /** The list's name for screen readers. */
+  "repos.sidebar.list": "Repository list",
+  "repos.sidebar.couldNotArchive": "Could not archive",
+  "repos.sidebar.couldNotReadList": "Could not read the list",
+  /** Under the heading when the list is empty. */
+  "repos.sidebar.none": "No repositories yet.",
+
+  // @where A repository's row (sidebar, archive page): its menu, and a badge
+  /** Status pill after "Copy path". {{name}}: the repository's name. */
+  "repos.menu.pathCopied": "Copied the path of {{name}}",
+  "repos.menu.pathNotCopied": "Could not copy the path of {{name}}",
+  /** Menu item: move this repository to the archive (it can be restored). A verb. */
+  "repos.menu.archive": "Archive",
+  /** Menu item on the archive page: bring the repository back to the sidebar. */
+  "repos.menu.restore": "Restore",
+  /** Menu item on the archive page; opens a confirmation. */
+  "repos.menu.deletePermanently": "Delete permanently…",
+  /** Narrow: a small badge: the repository's folder is no longer on disk. */
+  "repos.row.missing": "missing",
+
+  // @where The archive page (link at the foot of the sidebar): archived repositories
+  /** The page's title and the sidebar's link to it: the archive, a noun. */
+  "repos.archive.title": "Archive",
+  "repos.archive.unreadable": "Could not read the archive",
+  "repos.archive.couldNotRestore": "Could not restore",
+  "repos.archive.empty": "Nothing is archived",
+  "repos.archive.emptyHelp":
+    "Archiving a repository (from its menu in the sidebar) takes it out of the list and stops reading it from git. Its notes are kept, and restoring it brings them back.",
+  /** The list's heading, followed by a count. */
+  "repos.archive.archived": "Archived",
+  /** Tooltip of the (i) next to the heading. */
+  "repos.archive.help":
+    "Archived repositories are not read from git. Restoring one brings back its notes; deleting one forgets its notes. Nothing on disk is touched either way.",
+  /** Under a repository's name. {{time}}: a relative time in the interface's language ("3 days ago", "just now"). */
+  "repos.archive.archivedAgo": "Archived {{time}}",
+
+  // @where The dialog that confirms deleting an archived repository for good
+  /** {{name}}: the repository's name. */
+  "repos.delete.title": "Delete {{name}} permanently?",
+  "repos.delete.body":
+    "gitool forgets {{name}}, and the notes and statuses written on its tasks are deleted with it. The repository folder on disk is not affected.",
+  "repos.delete.couldNotDelete": "Could not delete",
+  /** The dialog's red button. */
+  "repos.delete.confirm": "Delete permanently",
+
+  // @where The Settings page (link at the foot of the sidebar)
+  /** The page's title and the sidebar's link to it. */
+  "settings.page.title": "Settings",
+
+  // @where Settings page, Tools section: one row each for git, GitHub CLI and PATH
+  "settings.tools.title": "Tools",
+  /** Tooltip of the (i) next to the section's heading. */
+  "settings.tools.help":
+    "gitool runs your own git, with the PATH your login shell sets up, so your config, credentials and hooks apply.",
+  "settings.tools.unreadable": "Could not read the environment",
+
+  // @where Settings page, Tools section: the row of git or of GitHub CLI
+  /** Under the tool's name: it was looked for on PATH and not found. */
+  "settings.tool.notFound": "Not found on PATH.",
+  /** The same, for GitHub CLI (gh), which pull requests need. */
+  "settings.tool.notFoundGh":
+    "Not found on PATH. Pull requests need it: their state on task rows, and opening one.",
+  /** Under the tool's name: the person chose its path. */
+  "settings.tool.chosen": "Chosen by hand.",
+  /** Under the tool's name: it was found on PATH (the opposite of "Not found on PATH."). */
+  "settings.tool.found": "Found on PATH.",
+  /** Narrow: at the row's end, after a green dot: the tool runs. Lower case, one or two words. */
+  "settings.tool.works": "works",
+  /** The green dot's name for screen readers. */
+  "settings.tool.worksLabel": "Works",
+  /** Narrow: at the row's end, after a grey dot: the tool was not found on PATH. Lower case. */
+  "settings.tool.notFoundState": "not found",
+  "settings.tool.notFoundLabel": "Not found",
+  /** Narrow: at the row's end, after a red ×. Lower case. */
+  "settings.tool.cannotRunState": "cannot run",
+  "settings.tool.cannotRunLabel": "Cannot run",
+  /** Error box title; its line goes on with the tool's own error, in English. {{tool}}: git or GitHub CLI. */
+  "settings.tool.chosenUnusable": "The {{tool}} chosen cannot be used",
+  /** Error box title. {{tool}}: git or GitHub CLI. */
+  "settings.tool.cannotRun": "{{tool}} cannot run",
+  /** A fold under the row: a field to type the tool's path. */
+  "settings.tool.chooseByHand": "Choose by hand",
+  /** The path field's name for screen readers. {{tool}}: git or GitHub CLI. */
+  "settings.tool.pathOf": "Path of {{tool}}",
+  "settings.tool.usePath": "Use this path",
+  /** Button: stop using the chosen path and look the tool up on PATH again. */
+  "settings.tool.findOnPath": "Find on PATH",
+  /** Error box title when the typed path was refused. */
+  "settings.tool.notUsed": "Not used",
+
+  // @where Settings page, Tools section: the PATH row (where the programs gitool runs are looked up)
+  "settings.path.asking": "Asking your login shell again…",
+  "settings.path.notAsked": "Your login shell could not be asked.",
+  /** {{count}}: how many folders PATH has. */
+  "settings.path.folders_one": "{{count}} folder, where git and the programs git runs are found.",
+  "settings.path.folders_other":
+    "{{count}} folders, where git and the programs git runs are found.",
+  /** Narrow: a small badge at the row's end: where PATH came from. */
+  "settings.path.badgeLoginShell": "login shell",
+  /** Narrow: badge: PATH as remembered from an earlier launch. */
+  "settings.path.badgeRemembered": "remembered",
+  /** Narrow: badge: a fixed list of usual folders, used when the shell cannot be asked. */
+  "settings.path.badgeFallback": "fallback",
+  /** Narrow: badge: the PATH this process was started with. */
+  "settings.path.badgeInherited": "inherited",
+  /** A fold under the row. */
+  "settings.path.details": "Where it comes from, and its folders",
+  /** In the fold. <shell/>: the login shell's path, shown short (it copies on click). */
+  "settings.path.fallback": "A fixed list of the usual folders: <shell/> could not be asked.",
+  /** <shell/>: the login shell's path. */
+  "settings.path.rememberedAsking":
+    "The PATH <shell/> gave at an earlier launch, while it is asked again.",
+  "settings.path.rememberedNotAsked":
+    "The PATH <shell/> gave at an earlier launch, as it could not be asked this time.",
+  "settings.path.loginShell": "From your login shell, <shell/>, at this launch.",
+  "settings.path.inherited": "This process's own PATH.",
+  /** Error box title; the shell's own words follow, in English. */
+  "settings.path.shellSaid": "The shell said",
+
+  // @where Settings page, Watching section: whether changes made outside gitool (an editor, git in a terminal) are seen
+  "settings.watch.title": "Watching",
+  "settings.watch.name": "Changes made outside gitool",
+  /** Part of the summary below. */
+  "settings.watch.repositories_one": "{{count}} repository",
+  "settings.watch.repositories_other": "{{count}} repositories",
+  /** Part of the summary below. */
+  "settings.watch.folders_one": "{{count}} folder",
+  "settings.watch.folders_other": "{{count}} folders",
+  /** {{repositories}}: "3 repositories"; {{folders}}: "2 folders" (both from the entries above). */
+  "settings.watch.summary": "{{repositories}} in {{folders}}.",
+  /** The same, when some repositories are not watched. {{unwatched}}: how many repositories of the list are not watched (their folder is missing, or git cannot read it). */
+  "settings.watch.summaryUnwatched":
+    "{{repositories}} in {{folders}}; {{unwatched}} not watched (folder missing or unreadable).",
+  /** Narrow: at the row's end, after a yellow dot: how many problems the watcher had. */
+  "settings.watch.problems_one": "{{count}} problem",
+  "settings.watch.problems_other": "{{count}} problems",
+  /** The yellow dot's name for screen readers. */
+  "settings.watch.problemsLabel": "Problems",
+  /** Narrow: at the row's end, after a green dot: watching works. Lower case. */
+  "settings.watch.watching": "watching",
+  "settings.watch.watchingLabel": "Watching",
+  /** A fold under the row listing the watcher's latest errors (in English). */
+  "settings.watch.latestProblems": "The latest problems",
+
+  // @where The page shown in place of a repository's page when there is no git to run
+  "settings.gitMissing.title": "git is missing",
+  "settings.gitMissing.heading": "gitool cannot run git",
+  "settings.gitMissing.why": "Repositories are read with git, so their pages wait until it works.",
+  /** {{shell}}: the login shell's path. */
+  "settings.gitMissing.notFoundLoginShell":
+    "No git was found on the PATH from your login shell ({{shell}}).",
+  "settings.gitMissing.notFoundRemembered":
+    "No git was found on the PATH from your login shell ({{shell}}), as remembered from an earlier launch.",
+  "settings.gitMissing.notFoundFallback":
+    "No git was found on the PATH from the usual folders (your login shell could not be asked).",
+  "settings.gitMissing.notFoundInherited":
+    "No git was found on the PATH from this process's own environment.",
+  /** {{problem}}: git's or the check's own words, in English. */
+  "settings.gitMissing.foundBroken": "The git found does not work: {{problem}}.",
+  /** {{path}}: the git's path; {{problem}}: its own words, in English. */
+  "settings.gitMissing.pathBroken": "{{path}} does not work: {{problem}}.",
+  "settings.gitMissing.chosenBroken": "The git chosen in Settings cannot be used: {{problem}}.",
+  "settings.gitMissing.chosenPathBroken":
+    "The git chosen in Settings, {{path}}, cannot be used: {{problem}}.",
+  "settings.gitMissing.openSettings": "Open Settings",
+
+  // @where Times shown in rows and tooltips. Short forms sit in narrow columns (about 8 characters)
+  /** Narrow: a time less than a minute ago (rows have a narrow column for times). */
+  "time.relative.justNow": "just now",
+  /** Narrow: {{n}}: a number of years. Rows have a narrow column for it. */
+  "time.short.years": "{{n}} yr ago",
+  /** Narrow: {{n}}: a number of months (30 days). */
+  "time.short.months": "{{n}} mo ago",
+  /** Narrow: {{n}}: a number of weeks. */
+  "time.short.weeks": "{{n}} wk ago",
+  /** Narrow: {{n}}: a number of days. */
+  "time.short.days": "{{n}} d ago",
+  /** Narrow: {{n}}: a number of hours. */
+  "time.short.hours": "{{n}} h ago",
+  /** Narrow: {{n}}: a number of minutes. */
+  "time.short.minutes": "{{n}} min ago",
+  /** A full date and time in a tooltip. {{date}}: "Dec 6, 2026"; {{clock}}: "3:04 PM" (each already in the interface's language). */
+  "time.format.exact": "{{date}}, {{clock}}",
+  /** A short date and a 24-hour time. {{date}}: "Nov 20" (or "Nov 20, 2025"); {{clock}}: "10:41". */
+  "time.format.dateAndClock": "{{date}}, {{clock}}",
+
+  // @where Tasks (branches): how a checkout is named, and short descriptions of a branch's state, in task rows and tooltips
+  /** The repository's own folder, as a checkout's name (the other checkouts go by their folders' names). */
+  "tasks.location.main": "main checkout",
+  /** The same when the repository is bare (has no files checked out). */
+  "tasks.location.bare": "bare repository",
+  /** Uncommitted files of each kind, joined with " · ". {{n}}: how many files. Lower case, short. */
+  "tasks.counts.staged": "{{n}} staged",
+  "tasks.counts.unstaged": "{{n}} unstaged",
+  "tasks.counts.untracked": "{{n}} untracked",
+  "tasks.counts.conflicted": "{{n}} conflicted",
+  /** Narrow: no uncommitted changes (in the task row's narrow column for changes, and in tooltips). */
+  "tasks.counts.clean": "clean",
+  /** Against the base branch. {{ahead}}: how many commits the branch has that the base lacks; {{behind}}: how many the base has that the branch lacks. Lower case, short. */
+  "tasks.base.even": "even with base",
+  /** The branch's work is in the base already. */
+  "tasks.base.mergedBehind": "merged · {{behind}} behind",
+  "tasks.base.behind": "{{behind}} behind",
+  "tasks.base.ahead": "{{ahead}} ahead",
+  "tasks.base.aheadBehind": "{{ahead}} ahead, {{behind}} behind",
+  /** Against the branch's upstream on the remote. Lower case. */
+  "tasks.upstream.notPushed": "not pushed yet",
+  /** {{upstream}}: the remote branch it follows ("origin/main"), not its own name. */
+  "tasks.upstream.followsOther": "not pushed yet; follows {{upstream}} until its first push",
+  /** {{upstream}}: "origin/feature": the branch no longer exists on the remote. */
+  "tasks.upstream.gone": "{{upstream}} is gone from the remote",
+  /** {{ahead}}: how many commits there are to push; {{behind}}: how many to pull. */
+  "tasks.upstream.pushAndPull": "{{ahead}} to push, {{behind}} to pull",
+  "tasks.upstream.toPush": "{{ahead}} to push",
+  "tasks.upstream.toPull": "{{behind}} to pull",
+  "tasks.upstream.upToDate": "up to date",
+  /** A task's status, set by people (a select in the row's menu and the task's drawer). Short. */
+  "tasks.status.todo": "To do",
+  "tasks.status.inProgress": "In progress",
+  "tasks.status.inReview": "In review",
+  "tasks.status.blocked": "Blocked",
+  "tasks.status.done": "Done",
+  "tasks.status.none": "No status",
+  /** In place of a short commit hash, when a branch has no commit. */
+  "tasks.commit.none": "no commit",
+  /** The label of a task's status (in its menu, a submenu; in its drawer, a field's label). */
+  "tasks.status.title": "Status",
+
+  // @where A repository's page: the task list (one row per branch) and its top bar
+  /** The list's heading, followed by a count. */
+  "tasks.list.title": "Tasks",
+  /** Tooltip of the top bar's "Sessions" button. {{repository}}: the repository's name. */
+  "tasks.list.allSessions": "Every agent session of {{repository}}, by task and by checkout",
+  /** The top bar's refresh button: tooltip and screen-reader name. */
+  "tasks.list.refresh": "Refresh",
+  /** In the top bar, after the repository's name. {{base}}: the base branch ("origin/main"). Lower case. */
+  "tasks.list.comparedWith": "compared with {{base}}",
+  "tasks.list.noBase": "no base branch",
+  "tasks.list.notesUnreadable": "Could not read the notes on these tasks",
+  "tasks.list.empty": "No branches with commits yet",
+  "tasks.list.emptyHelp": "Tasks are branches: they show here once a branch has its first commit.",
+  /** Narrow: a small badge after a task's name (in the task list, and in a task page's top bar): the base branch's own local copy. */
+  "tasks.row.base": "base",
+  /** Narrow: a small badge after a task's name: the branch's work is in the base. */
+  "tasks.row.merged": "merged",
+
+  // @where A task row's menu ("…" or right-click), and the buttons of its drawer
+  "tasks.menu.openChanges": "Open changes",
+  /** Opens the task's drawer: its details, note and status. */
+  "tasks.menu.details": "Details and note…",
+  /** Opens the drawer listing the task's agent sessions. */
+  "tasks.menu.sessions": "Sessions…",
+  /** In a task row's menu and in the "…" menu of a task's page. */
+  "tasks.menu.copyBranch": "Copy branch name",
+  /** Status pill after "Copy branch name" (a task row's menu or a task page's). */
+  "tasks.menu.branchCopied": "Copied the branch name",
+  "tasks.menu.branchNotCopied": "Could not copy the branch name",
+
+  // @where A task row: where it is checked out and what changed (narrow columns at the row's end)
+  /** Narrow: in the task row's column for where it is checked out, when it is not. Lower case. */
+  "tasks.where.notCheckedOut": "not checked out",
+  /** Narrow: a small badge: the worktree's folder is no longer on disk. */
+  "tasks.where.missing": "missing",
+  /** A lock after a worktree that git keeps locked: its screen-reader name and tooltip. */
+  "tasks.where.locked": "Locked",
+  /** {{reason}}: the reason the worktree was locked with (as written by whoever locked it). */
+  "tasks.where.lockedWhy": "Locked: {{reason}}",
+  /** Narrow: in the row's narrow column for changes: `git status` failed for this checkout (the error is in the tooltip, in English). This is not the task's status (To do, Done…). */
+  "tasks.changes.statusFailed": "status failed",
+  /** Narrow: in that column: a bare repository has no files checked out. */
+  "tasks.changes.noWorkingTree": "no working tree",
+  /** The red ×'s screen-reader name (in a task row's column for changes, and before a task page's line naming the files with merge conflicts). */
+  "tasks.changes.conflictsLabel": "Conflicts",
+  /** Narrow: in that column: how many files have merge conflicts. */
+  "tasks.changes.conflicts_one": "{{count}} conflict",
+  "tasks.changes.conflicts_other": "{{count}} conflicts",
+  /** Narrow: in that column: how many files have uncommitted changes. */
+  "tasks.changes.files_one": "{{count}} change",
+  "tasks.changes.files_other": "{{count}} changes",
+
+  // @where A task's facts: in the card on hovering its name, and in its drawer (label on the left, value on the right)
+  "tasks.facts.changes": "Changes",
+  "tasks.facts.againstBase": "Against base",
+  "tasks.facts.upstream": "Upstream",
+  "tasks.facts.pullRequest": "Pull request",
+  "tasks.facts.lastCommit": "Last commit",
+  "tasks.facts.checkedOut": "Checked out",
+  /** The value of "Checked out" when it is not. */
+  "tasks.facts.nowhere": "nowhere",
+  /** After the session count. {{time}}: a relative time ("3 days ago"). */
+  "tasks.facts.lastActive": "the last active {{time}}",
+  /** The task's note (a line people write); also the drawer's field label. */
+  "tasks.facts.note": "Note",
+
+  // @where A task's drawer (from "Details and note…"): its status and note, then its facts
+  /** Under the branch's name. {{repository}}: the repository's name. */
+  "tasks.drawer.taskIn": "Task in {{repository}}",
+  "tasks.drawer.keptHere": "Notes and statuses are kept on this Mac only.",
+  /** The status select's screen-reader name. {{branch}}: the task. */
+  "tasks.note.statusOf": "Status of {{branch}}",
+  /** The note field's placeholder. */
+  "tasks.note.placeholder": "Add a note",
+  "tasks.note.noteOn": "Note on {{branch}}",
+  /** {{reason}}: why, in English. */
+  "tasks.note.notSaved": "Not saved: {{reason}}",
+
+  // @where Under the task list: sessions on no task of it, as links
+  "tasks.leftovers.also": "Also:",
+  "tasks.leftovers.noTask_one": "{{count}} session with no task",
+  "tasks.leftovers.noTask_other": "{{count}} sessions with no task",
+  "tasks.leftovers.gone_one": "{{count}} branch with sessions, now gone",
+  "tasks.leftovers.gone_other": "{{count}} branches with sessions, now gone",
+
+  // @where The task list's second section: checkouts on no branch of the list
+  "tasks.other.title": "Other checkouts",
+  /** Tooltip of the (i) next to the heading. */
+  "tasks.other.help":
+    "Checkouts that are not on a branch of the list: a detached HEAD, a bare repository, or a branch with no commits yet.",
+  /** Under the checkout's name. {{commit}}: a short commit hash. */
+  "tasks.other.detached": "detached at {{commit}}",
+  "tasks.other.bare": "bare",
+  /** {{branch}}: the branch checked out, which has no commit yet. */
+  "tasks.other.unborn": "on {{branch}}, no commits yet",
+
+  // @where A repository's page in place of its tasks, when it cannot be shown
+  /** {{name}}: the repository's name. */
+  "tasks.repository.missing": "{{name}} is missing",
+  /** <path/>: the repository's path, shown short (a click copies it). */
+  "tasks.repository.missingHelp":
+    "There is no folder at <path/> any more. Put it back, or archive the repository from its menu in the sidebar.",
+  "tasks.repository.archived": "{{name}} is archived",
+  /** <archive>…</archive>: a link to the archive page. */
+  "tasks.repository.archivedHelp":
+    "Restore it from the <archive>archive</archive> to see its tasks again.",
+  /** The page's title when the repository's name is not known. */
+  "tasks.repository.title": "Repository",
+  "tasks.repository.unreadable": "Could not read this repository",
+
+  // @where A task's page (a click on a task row): its top bar, the line of facts under it, and the tabs over its diffs (each tab's name followed by a count)
+  /** A tab: what the branch committed since it left the base, as one diff. {{base}}: the base branch ("origin/main"). */
+  "tasks.detail.committed": "Committed vs {{base}}",
+  /** A tab: the branch's list of commits (the Commits tab). */
+  "tasks.detail.commits": "Commits",
+  /** The page's title when it was for a checkout on no branch, and that checkout is not there any more. */
+  "tasks.detail.checkout": "Checkout",
+  /** The heading when the task or the checkout of the page is not there any more. */
+  "tasks.detail.notFound": "Not found",
+  /** {{repository}}: the repository's name. */
+  "tasks.detail.checkoutGone": "No checkout of {{repository}} is there any more.",
+  /** {{repository}}: the repository's name; {{branch}}: the branch the page was for. */
+  "tasks.detail.branchGone": "{{repository}} has no branch called {{branch}} any more.",
+  /** The top bar's button that opens the task's drawer (its details, note and status): its tooltip and screen-reader name. */
+  "tasks.detail.details": "Details and note",
+  /** The top bar's button that reads the task and its diff again: its tooltip and screen-reader name. */
+  "tasks.detail.reload": "Reload",
+  /** After where the task is checked out, when that checkout's HEAD is detached. <hash/>: the short commit hash. */
+  "tasks.detail.detachedAt": "detached at <hash/>",
+  /** In place of the task's note when it has none; a click opens the drawer to write one. */
+  "tasks.detail.addNote": "Add a note…",
+  /** The start of a red line; the files with merge conflicts follow it (no colon in English), separated as in a list. */
+  "tasks.detail.conflictsIn": "Merge conflicts in",
+  /** In place of the tabs when there is no diff to show. */
+  "tasks.detail.noDiffs": "Not checked out anywhere, and nothing committed apart from the base.",
+  /** The same, for a checkout with no files to show: a bare repository, or a worktree whose folder is gone. */
+  "tasks.detail.noWorkingTree": "This checkout has no working tree.",
+
+  // @where A task page's Commits tab: the list of commits (cards of rows, a page at a time)
+  /** A card's heading when the branch is compared with the base: its own commits. {{branch}}: the branch. A count follows. */
+  "commits.list.own": "On {{branch}}",
+  /** A card's heading when there is no base: the branch's whole history. */
+  "commits.list.history": "History of {{branch}}",
+  /** Stands for the base branch in the lines below when its name is not known. */
+  "commits.list.theBase": "the base",
+  "commits.list.noCommits": "{{branch}} has no commits.",
+  /** {{base}}: the base branch ("origin/main"). */
+  "commits.list.nothingOwn": "Nothing on {{branch}} that {{base}} does not have.",
+  /** The last row of a card. {{n}}: how many more it shows (50). */
+  "commits.list.more": "Show {{n}} more",
+  /** A second card: the history the branch shares with the base. */
+  "commits.list.shared": "Shared with {{base}}",
+  "commits.list.noShared": "{{branch}} shares no history with {{base}}.",
+  "commits.list.older": "Show older commits",
+  /** Button under the first card that opens the second. */
+  "commits.list.earlier": "Show earlier history, shared with {{base}}",
+  "commits.list.unreadable": "Could not list the commits",
+  "commits.list.branchUnreadable": "Could not read the branch",
+
+  // @where A commit's row in the Commits tab, the card on hovering its subject, and its menu
+  /** The row's "…" button, for screen readers. {{hash}}: the short commit hash. */
+  "commits.row.actions": "Actions for commit {{hash}}",
+  /** The subject's screen-reader name; a click shows the commit. {{subject}}: the commit's title line, free text: after a colon or in “”. */
+  "commits.row.showLabel": "Show commit {{hash}}: {{subject}}",
+  /** In place of the subject when the commit has no message (say "commit message" in full). */
+  "commits.row.noMessage": "(no message)",
+  /** The short hash's screen-reader name; a click copies the whole hash. {{id}}: the whole hash. */
+  "commits.hash.copyLabel": "Copy commit hash {{id}}",
+  /** Narrow: a small badge at a commit row's end: the commit is not on the remote yet. */
+  "commits.mark.unpushed": "not pushed",
+  /** Narrow: a small badge after a commit's subject: it is a merge commit. */
+  "commits.mark.merge": "merge",
+  /** Labels in the hover card (left column). */
+  "commits.card.author": "Author",
+  /** When the commit was written (its author time); also names that time in tooltips. */
+  "commits.card.written": "Written",
+  /** When it was committed, if later than written (rebased or amended). */
+  "commits.card.committed": "Committed",
+  /** The label of the hover card's line with the whole commit hash (the line under it is the parent's hash). */
+  "commits.card.commit": "Commit",
+  "commits.card.parent": "Parent",
+  "commits.card.parents": "Parents",
+  /** Tooltip of "not pushed" when the repository has no remote. */
+  "commits.unpushed.noRemote": "Not pushed: the repository has no remote",
+  /** {{target}}: the upstream branch ("origin/feature"). */
+  "commits.unpushed.upstream": "Not on {{target}} yet",
+  /** {{target}}: a remote ("origin"). */
+  "commits.unpushed.remote": "On no branch of {{target}} yet",
+  "commits.unpushed.anyRemote": "On no remote's branch yet",
+  /** Tooltip of "merge". {{n}}: how many parents the merge commit has; {{first}}: the first parent's short hash. */
+  "commits.merge.words": "A merge of {{n}} parents; its changes are shown against the first",
+  "commits.merge.wordsFirst":
+    "A merge of {{n}} parents; its changes are shown against the first, {{first}}",
+  /** Menu items. "Show changes" opens the commit. */
+  "commits.menu.showChanges": "Show changes",
+  "commits.menu.copyHash": "Copy commit hash",
+  "commits.menu.hashCopied": "Copied the commit hash",
+  "commits.menu.hashNotCopied": "Could not copy the commit hash",
+  "commits.menu.copyMessage": "Copy message",
+  "commits.menu.messageCopied": "Copied the commit message",
+  "commits.menu.messageNotCopied": "Could not copy the commit message",
+  "commits.menu.messageUnreadable": "Could not read the commit message",
+
+  // @where One commit, shown over the Commits tab: its title, author and time, its message folded, then its diff
+  /** The back button, to the list of the Commits tab (the tab's own name). */
+  "commits.view.back": "Commits",
+  /** The fold holding the whole commit message. */
+  "commits.view.message": "Message",
+  /** A tooltip line. {{time}}: a full date and time. */
+  "commits.view.committedAt": "Committed {{time}}",
+  /** After the author and time, for a commit with no parent: everything in it is shown as added. */
+  "commits.view.firstCommit": "the first commit, shown against nothing",
+  "commits.view.unreadable": "Could not read this commit",
+
+  // @where A diff (a task's tabs, a commit): the list of changed files on its left
+  /** The list's name for screen readers. */
+  "diff.list.label": "Changed files",
+  /** The list's heading until its files are known. */
+  "diff.list.title": "Files",
+  /** The list's heading. {{count}}: how many files changed. */
+  "diff.list.files_one": "{{count, number}} file",
+  "diff.list.files_other": "{{count, number}} files",
+  /** Narrow: after the heading while the diff loads. Lower case. */
+  "diff.list.loading": "loading…",
+  /** Narrow: at a file's row end, in place of its line counts: nothing in it changed. Lower case. */
+  "diff.list.unchanged": "unchanged",
+  /** Narrow: in that place: a binary file. Lower case. */
+  "diff.list.binary": "binary",
+  /** Narrow: in that place: too large to load by default (its header in the diff has a button that loads it). Lower case. */
+  "diff.list.notLoaded": "not loaded",
+  /** Narrow: in that place: the file has merge conflicts. Lower case. */
+  "diff.list.conflict": "conflict",
+
+  // @where A diff: what its area says when there is no diff to look at (loading, nothing to show), and the error boxes over it
+  "diff.status.loading": "Loading diff…",
+  "diff.status.noChanges": "No changes",
+  /** There are changed files, but none is left to show. */
+  "diff.status.nothingLeft": "No changes left to show",
+  /** Error box titles; the error follows, in English. */
+  "diff.status.couldNotLoad": "Could not load the diff",
+  "diff.status.couldNotRefresh": "Could not refresh the diff",
+  "diff.status.highlightFailed": "Syntax highlighting failed",
+  /** Workers: the background threads that colour the code. */
+  "diff.status.highlightFailedEverywhere":
+    "Syntax highlighting failed in every worker; highlighting on the main thread",
+  /** One line of the error box above (its details, among the browser's own words): a worker whose script did not load. {{type}}: the browser's name for what happened ("error"). */
+  "diff.status.workerNotStarted": "a highlighting worker could not start ({{type}})",
+
+  // @where A diff: the right of a file's header when it has no lines to count, and the button that loads a file over the size limit
+  "diff.note.emptyAdded": "Empty file added",
+  "diff.note.emptyDeleted": "Empty file deleted",
+  "diff.note.renamedOnly": "Renamed, contents unchanged",
+  "diff.note.noContentChanges": "No content changes",
+  /** Only the file's mode (its permissions) changed. {{old}}, {{now}}: the modes before and now ("100644", "100755"). */
+  "diff.note.mode": "Mode {{old}} → {{now}}",
+  "diff.note.binary": "Binary file",
+  "diff.note.conflict": "Merge conflict, not shown",
+  /** A file whose diff is larger than the size limit, so not loaded until asked. {{size}}: its size ("2.4 MB"); {{limit}}: the limit ("1 MB"). */
+  "diff.note.overLimitSized": "{{size}} diff, over the {{limit}} limit; not loaded",
+  "diff.note.notLoadedSized": "{{size}} diff, not loaded",
+  "diff.note.overLimit": "Diff over {{limit}}, not loaded",
+  "diff.note.notLoaded": "Not loaded",
+  /** The button that loads such a file, and what it says while it loads and after a failure. */
+  "diff.note.load": "Load diff",
+  "diff.note.loading": "Loading…",
+  "diff.note.retry": "Retry",
+  /** In red next to that button when loading failed because the file is no longer changed. */
+  "diff.note.gone": "git no longer reports changes in this file",
+
+  // @where The operations (fetch, pull, push, merge, open a PR; stage, unstage, commit): the button that runs one, in its dialog and in menus; also the dialog's title until its preview is read
+  "operations.verb.fetch": "Fetch",
+  "operations.verb.pull": "Pull",
+  "operations.verb.push": "Push",
+  "operations.verb.merge": "Merge",
+  "operations.verb.openPullRequest": "Open pull request",
+  "operations.verb.stage": "Stage",
+  "operations.verb.unstage": "Unstage",
+  "operations.verb.commit": "Commit",
+  /** The same button while the operation runs. */
+  "operations.running.fetch": "Fetching…",
+  "operations.running.pull": "Pulling…",
+  "operations.running.push": "Pushing…",
+  "operations.running.merge": "Merging…",
+  /** Opening a PR. */
+  "operations.running.openPullRequest": "Opening…",
+  "operations.running.stage": "Staging…",
+  "operations.running.unstage": "Unstaging…",
+  "operations.running.commit": "Committing…",
+
+  // @where A task's menu ("…" or right-click): the operations, each with a second line (what it would do, or why it cannot run, in the core's words), and its PR's items
+  /** Opens the merge's dialog when the branch it goes into is not known. */
+  "operations.menu.merge": "Merge…",
+  /** {{into}}: the local branch the task is merged into ("main"). */
+  "operations.menu.mergeInto": "Merge into {{into}}…",
+  "operations.menu.openPullRequest": "Open pull request…",
+  /** Narrow: an item's second line while what it would do is asked. */
+  "operations.menu.checking": "Checking…",
+  /** {{number}}: the PR's number. */
+  "operations.menu.openOnGitHub": "Open #{{number}} on GitHub",
+  /** Copies the PR's link. */
+  "operations.menu.copyLink": "Copy link",
+  /** Status pill after "Copy link". */
+  "operations.menu.linkCopied": "Copied the link",
+  "operations.menu.linkNotCopied": "Could not copy the link",
+
+  // @where A task's PR: the small mark after its name (its number and state), its tooltip, the task's facts, and what opening it says
+  /** A PR's state, after its number ("#12 · open"). Lower case. */
+  "operations.pullRequest.open": "open",
+  "operations.pullRequest.draft": "draft",
+  "operations.pullRequest.merged": "merged",
+  "operations.pullRequest.closed": "closed",
+  /** The mark's screen-reader name; a click opens it. {{number}}: the PR's number; {{state}}: its state, one of the four entries above. */
+  "operations.pullRequest.markLabel": "Pull request #{{number}}, {{state}}: open on GitHub",
+  /** The tooltip's last line. */
+  "operations.pullRequest.clickToOpen": "Click to open it on GitHub",
+  /** Status pill. {{number}}: the PR's number. */
+  "operations.pullRequest.opened": "Opened #{{number}} on GitHub",
+  /** Status pill. {{number}}: the PR's number; {{reason}}: why, in English. */
+  "operations.pullRequest.notOpened": "Could not open #{{number}}: {{reason}}",
+
+  // @where A repository's top bar: the Fetch button's tooltip and what fetching says, and a faint mark when its PRs cannot be read
+  /** Tooltip while it fetches. */
+  "operations.fetch.runningHelp": "Fetching every remote; click to stop",
+  "operations.fetch.never": "Fetch every remote. Not fetched yet",
+  /** {{time}}: a relative time ("3 h ago"); the full time is on a line below. */
+  "operations.fetch.last": "Fetch every remote. Last fetched {{time}}",
+  /** Status pill. {{reason}}: why, in English (the core's or git's words). */
+  "operations.fetch.notFetched": "Not fetched: {{reason}}",
+  /** Status pill after Fetch was clicked again to stop it. */
+  "operations.fetch.stopped": "Stopped fetching",
+  /** Narrow: a small faint mark, struck through: the repository's PRs could not be read. */
+  "operations.pullRequests.mark": "PRs",
+  /** The mark's screen-reader name. */
+  "operations.pullRequests.unreadableLabel": "Pull requests could not be read",
+  /** The mark's tooltip; the reason follows on the next line, in English. {{repository}}: the repository on GitHub ("owner/name"). */
+  "operations.pullRequests.unreadable": "Pull requests of {{repository}} could not be read:",
+
+  // @where An operation's dialog: what it would do (the core's words, in English) with the commands and their output a fold away, and what stands in the way
+  /** A fold's label: the one command it runs. */
+  "operations.dialog.command": "Command",
+  /** The same, for several commands. */
+  "operations.dialog.commands": "Commands",
+  /** Under a command: where it runs. <folder/>: the folder, shown short. */
+  "operations.dialog.runsIn": "in <folder/>",
+  /** After that and a "·", for a command that goes over the network. */
+  "operations.dialog.network": "uses the network",
+  /** A fold's label: what the commands printed. */
+  "operations.dialog.output": "Output",
+  /** In the output, for a command that did not run. {{reason}}: why, in the core's words (English). */
+  "operations.dialog.skipped": "skipped: {{reason}}",
+  "operations.dialog.copyOutput": "Copy output",
+  /** Status pill after "Copy output". */
+  "operations.dialog.outputCopied": "Copied the output",
+  "operations.dialog.outputNotCopied": "Could not copy the output",
+  /** Screen-reader names of the dots before lines in the core's words: why it cannot run now, a warning, a reason it was refused. */
+  "operations.dialog.blocker": "Not possible now",
+  "operations.dialog.warning": "Warning",
+  "operations.dialog.reason": "Reason",
+  /** Before the files a merge would conflict in. */
+  "operations.dialog.wouldConflict": "Would conflict in:",
+  /** Error box titles; the error follows, in English. */
+  "operations.dialog.unreadable": "Could not read the repository",
+  "operations.dialog.couldNotStart": "The run could not start",
+  /** The Cancel button after it was clicked, until the run stops. */
+  "operations.dialog.stopping": "Stopping…",
+  /** A button after a refusal because the repository changed since it was read: read it again. */
+  "operations.dialog.lookAgain": "Look again",
+  /** A button after a run that failed or was refused. */
+  "operations.dialog.tryAgain": "Try again",
+
+  // @where The dialog that opens a PR: its fields
+  "operations.form.title": "Title",
+  "operations.form.description": "Description",
+  /** The description field's placeholder. */
+  "operations.form.optional": "Optional",
+  /** The label of the field naming the branch the PR goes into. */
+  "operations.form.into": "Into",
+  /** A checkbox: open the PR as a draft. */
+  "operations.form.draft": "Draft",
+
+  // @where An operation's dialog after a run that did not go through: how it ended (a sentence in the core's words, then git's own) and what to do next
+  /** Screen-reader names of the dot before the sentence about how it ended. */
+  "operations.outcome.done": "done",
+  "operations.outcome.failed": "failed",
+  "operations.outcome.cancelled": "cancelled",
+  "operations.outcome.refused": "refused",
+  "operations.ending.restored": "The folder is as it was before.",
+  "operations.ending.notRestored":
+    "The folder could not be put back as it was; look at it in a terminal.",
+  /** Over a command to run once in a terminal (to sign in, say). <folder/>: the folder to run it in, shown short. */
+  "operations.ending.signInWhere": "Once in a terminal, in <folder/>",
+  "operations.ending.copyCommand": "Copy command",
+  /** Status pill after "Copy command". */
+  "operations.ending.commandCopied": "Copied the command",
+  "operations.ending.commandNotCopied": "Could not copy the command",
+  /** Under git's or gh's own words. {{tool}}: git or gh. */
+  "operations.ending.copySaid": "Copy what {{tool}} said",
+  /** Status pill after it. */
+  "operations.ending.saidCopied": "Copied what {{tool}} said",
+  "operations.ending.saidNotCopied": "Could not copy what {{tool}} said",
+
+  // @where Agent sessions: their sources' names and how a session without a title is named
+  /** macOS's own Terminal app, by name (the other terminals keep their names: Warp, iTerm2, Ghostty). */
+  "sessions.terminal.system": "Terminal",
+  /** A session's name when it has no title. {{source}}: Claude Code, Claude Code Desktop or Codex; {{folder}}: the folder's name; {{time}}: when it started ("Nov 20, 05:09"). */
+  "sessions.name.timed": "{{source}} in {{folder}}, {{time}}",
+  /** The same without a time. */
+  "sessions.name.untimed": "{{source}} in {{folder}}",
+  /** In place of {{folder}} above when the session's folder is not known. */
+  "sessions.name.unknownFolder": "an unknown folder",
+  /** "3 sessions" (on rows, in tooltips). */
+  "sessions.count.total_one": "{{count}} session",
+  "sessions.count.total_other": "{{count}} sessions",
+  /** Tooltip of a task row's session count. {{time}}: a short relative time ("3 h ago"). */
+  "sessions.count.withLast_one": "{{count}} session, the last active {{time}}",
+  "sessions.count.withLast_other": "{{count}} sessions, the last active {{time}}",
+  /** The count button's name for screen readers: a click lists them. */
+  "sessions.count.show_one": "{{count}} session; show them",
+  "sessions.count.show_other": "{{count}} sessions; show them",
+
+  // @where A session's row: its name (a click opens or copies), where it ran, small badges, when it was active
+  /** Tooltip line under the session's name: what a click on the name does. */
+  "sessions.title.clickToCopy": "Click to copy the resume command",
+  "sessions.open.hintClaudeDesktop": "Click to open in Claude Desktop",
+  /** "the Codex app": Codex's desktop app (it may be called ChatGPT on the Mac). */
+  "sessions.open.hintCodexApp": "Click to open in the Codex app",
+  "sessions.open.hintTerminal": "Click to resume in a terminal",
+  /** Where a session's folder would be named, when it has none. */
+  "sessions.folder.none": "no folder",
+  /** Narrow: a small badge after the folder: it is no longer on disk. */
+  "sessions.folder.goneBadge": "gone",
+  "sessions.folder.goneWhy": "The folder is not there any more; the resume command still names it.",
+  /** Narrow: a small badge after the folder: someone moved the session to this task by hand. Its tooltip says more. */
+  "sessions.flag.moved": "moved",
+  /** {{branch}}: the task (branch) it was moved to. "Put back" is the menu item "Put back where it was found". */
+  "sessions.flag.movedWhy": 'Moved to {{branch}} by hand; "Put back" in its menu undoes that.',
+  /** Narrow: a small badge: the session was deleted in Claude Code Desktop. */
+  "sessions.flag.deleted": "deleted",
+  /** Tooltip of the "deleted" badge. */
+  "sessions.flag.deletedWhy": "Deleted in Claude Code Desktop.",
+  /** Narrow: a small badge: the session was archived in Claude Code Desktop or Codex. */
+  "sessions.flag.archived": "archived",
+  /** Tooltip of the "archived" badge for a Codex session. */
+  "sessions.flag.archivedInCodex": "Archived in Codex.",
+  /** Tooltip of the "archived" badge for a Claude Code Desktop session. */
+  "sessions.flag.archivedInDesktop": "Archived in Claude Code Desktop.",
+  /** Narrow: a small badge: the agent deleted its own record (transcript) of the session; gitool still has the link. */
+  "sessions.flag.recordGone": "record gone",
+  "sessions.flag.recordGoneWhy":
+    "The agent has deleted its record of this session; gitool keeps the link.",
+  /** Narrow: shown in a row's time column when there is no time. */
+  "sessions.time.none": "no time",
+  /** Tooltip of a short time: what the time is, then the full time. {{what}}: "Last active", "Started", "Written"…; {{time}}: "Dec 6, 2026, 3:04 PM". */
+  "sessions.time.whatAndWhen": "{{what}} {{time}}",
+  /** What the time is, in a tooltip ("Last active Dec 6, 2026, 3:04 PM"): when the session was last active. */
+  "sessions.time.lastActive": "Last active",
+  /** A second tooltip line. {{time}}: a full date and time. */
+  "sessions.row.started": "started {{time}}",
+
+  // @where A session's menu (the row's "…" and right-click)
+  /** The name, for screen readers, of the "…" button at the end of a session's row. {{session}}: the session's name, free text (often Chinese): goes in “”. */
+  "sessions.row.actions": "Actions for {{session}}",
+  /** Opens the session where it was started: Claude Desktop, the Codex app or a terminal. */
+  "sessions.menu.openSession": "Open session",
+  "sessions.menu.copyResume": "Copy resume command",
+  "sessions.menu.resumeCopied": "Copied the resume command",
+  "sessions.menu.resumeNotCopied": "Could not copy the resume command",
+  /** Opens the session's folder in Finder. */
+  "sessions.menu.openFolder": "Open folder",
+  /** Status pill. {{folder}}: the folder's name. */
+  "sessions.menu.folderOpened": "Opened {{folder}}",
+  /** Status pill. {{session}}: the session's name, free text (often Chinese): goes in “”. */
+  "sessions.menu.folderNotOpened": "Could not open the folder of {{session}}",
+  /** The greyed-out item in place of "Open folder". */
+  "sessions.menu.folderGone": "Folder is gone",
+  "sessions.menu.copyId": "Copy session id",
+  "sessions.menu.idCopied": "Copied the session id",
+  "sessions.menu.idNotCopied": "Could not copy the session id",
+  /** Opens a dialog to bind the session to another task by hand. */
+  "sessions.menu.move": "Move to another task…",
+  /** Undoes a move by hand. */
+  "sessions.menu.putBack": "Put back where it was found",
+
+  /** Status pill after "Put back where it was found". */
+  "sessions.menu.putBackDone": "Put back: placed by its folders and branches again",
+
+  // @where The dialog that moves a session to another task by hand
+  "sessions.move.title": "Move to another task",
+  /** The field's placeholder and screen-reader name: type to narrow the list of branches. */
+  "sessions.move.find": "Find a branch",
+  /** The list's name for screen readers. */
+  "sessions.move.branches": "Branches",
+  /** Narrow: at the end of the branch the session is on now. One short word. */
+  "sessions.move.here": "here",
+  "sessions.move.noMatch": "No branch is called that.",
+  /** Under the list. {{n}}: how many more branches match than are shown. */
+  "sessions.move.more": "{{n}} more; type to narrow them down.",
+  /** Error box title. */
+  "sessions.move.failed": "Not moved",
+  "sessions.move.help": "It then shows under that task only, until it is put back from its menu.",
+  /** Status pill. {{session}}: the session's name, free text (often Chinese): goes in “”; {{branch}}: the task (branch). */
+  "sessions.move.done": "Moved {{session}} to {{branch}}",
+
+  // @where The sessions drawer (a task's sessions, opened from its row) and the repository's Sessions page
+  /** The drawer's and the page's title. */
+  "sessions.page.title": "Sessions",
+  /** The drawer's line under its title. {{name}}: the branch (it may be Chinese: set it apart, with a colon, say); {{repository}}: the repository's name. A count may follow (" · 3 sessions"). */
+  "sessions.drawer.ofTask": "Task {{name}} in {{repository}}",
+  /** The same for a checkout on no branch. {{name}}: the checkout's name ("main checkout" in the interface's language, or its folder): set it apart, as in the line above. */
+  "sessions.drawer.ofCheckout": "Checkout {{name}} in {{repository}}",
+  "sessions.drawer.empty": "No sessions here yet",
+  /** Button at the drawer's foot, to the repository's Sessions page. */
+  "sessions.drawer.all": "All sessions of {{repository}}",
+  "sessions.list.unreadable": "Could not read the sessions",
+  /** "Scan now" is the button in Settings' Agent sessions section. */
+  "sessions.list.emptyHelp":
+    "Sessions of Claude Code, Claude Code Desktop and Codex show here once a scan has found them (Settings has Scan now).",
+  /** Tooltip of the (i) in the page's top bar. A session moved by hand stays under the task it was moved to. */
+  "sessions.page.help":
+    "Sessions are matched to tasks by the folder they ran in and the branch they recorded, each time this is shown; a session moved by hand stays where it was put. What a session said is never read.",
+  /** The segmented control's name for screen readers: how the list is grouped. */
+  "sessions.page.listBy": "List the sessions",
+  /** The back arrow's screen-reader name, on the Sessions page and on a task's page: both go back to the repository's task list. */
+  "sessions.page.backLabel": "Back to the task list",
+  /** The same arrow's tooltip, on the Sessions page and on a task's page. It goes back to the list of tasks, not to one task (a task's page is a task already). */
+  "sessions.page.back": "Back to tasks",
+  /** The top bar's trail ("repository / Sessions" on the Sessions page, "repository / branch" on a task's page), for screen readers. */
+  "sessions.page.breadcrumb": "Breadcrumb",
+  /** Narrow: a choice in the segmented control at the top right of the Sessions page; two of the choices are followed by " · <count>". */
+  "sessions.views.byTask": "By task",
+  /** Narrow: a choice in that segmented control; also a group's heading: sessions that belong to no task. */
+  "sessions.views.noTask": "No task",
+  /** Narrow: a choice in that segmented control: branches that no longer exist, with sessions on them. */
+  "sessions.views.goneBranches": "Gone branches",
+  /** Narrow: a choice in that segmented control. */
+  "sessions.views.byCheckout": "By checkout",
+  /** Each view's empty state. */
+  "sessions.empty.tasks": "No sessions on a task of this repository yet",
+  "sessions.empty.none": "Every session here has a task",
+  "sessions.empty.gone": "No sessions on branches that are gone",
+  "sessions.empty.locations": "No sessions in a checkout of this repository yet",
+
+  // @where The Sessions page: the heads of the groups in its list
+  /** Narrow: a small badge after a branch's name: the branch no longer exists. */
+  "sessions.group.branchGone": "gone",
+  "sessions.group.branchGoneWhy": "No branch is called that any more.",
+  /** After a checkout's name. {{branch}}: the branch checked out there. */
+  "sessions.group.onBranch": "on {{branch}}",
+  /** Tooltip of the (i) after "No task". GitButler is a product name; its workspace branch is the branch named gitbutler/workspace. */
+  "sessions.group.noTaskWhy":
+    "Sessions that recorded no branch to go by: none at all, a detached checkout, or GitButler's workspace branch. Move one to a task from its menu.",
+  /** Heading of the group of sessions whose folder is in no checkout. */
+  "sessions.group.elsewhere": "In no checkout now",
+  "sessions.group.elsewhereWhy":
+    "Sessions whose folder is in no checkout git lists now: a worktree since removed, a folder since deleted, or a session moved here by hand from elsewhere.",
+  /** In a row listed by checkout, where its branches would be, when it worked on none. */
+  "sessions.row.noTask": "no task",
+
+  // @where Settings page, Agent sessions section: where sessions are read from, the scan, the terminal
+  "sessions.settings.title": "Agent sessions",
+  /** Tooltip of the (i) next to the section's heading. */
+  "sessions.settings.help":
+    "gitool reads the records Claude Code, Claude Code Desktop and Codex keep, to link each session to the task and checkout it worked in. It only reads them, and never what a session said.",
+  /** The scan row's name. */
+  "sessions.scan.title": "Last scan",
+  /** Under the row's name while a scan runs, and on its button. */
+  "sessions.scan.scanning": "Scanning…",
+  /** While a scan runs. {{count}}: how many files were looked at; {{read}}: how many of them were read; {{size}}: how much was read ("1.2 MB"). */
+  "sessions.scan.progress_one":
+    "Scanning… {{count, number}} file looked at, {{read}} read ({{size}}).",
+  "sessions.scan.progress_other":
+    "Scanning… {{count, number}} files looked at, {{read}} read ({{size}}).",
+  "sessions.scan.pending": "A scan is about to start.",
+  "sessions.scan.none": "No scan since gitool started.",
+  /** After a scan. <when/>: when it started, as a short time ("3 h ago", the full time on hover); {{count}}: how many sessions the index holds; {{added}}: how many sessions this scan added; {{duration}}: "340 ms" or "2.5 s". */
+  "sessions.scan.last_one":
+    "<when/>: {{count, number}} session in the index; this scan added {{added}} and took {{duration}}.",
+  "sessions.scan.last_other":
+    "<when/>: {{count, number}} sessions in the index; this scan added {{added}} and took {{duration}}.",
+  /** What the time above is, in its tooltip ("Started Dec 6, 2026, 3:04 PM"). */
+  "sessions.scan.started": "Started",
+  /** The row's button. */
+  "sessions.scan.now": "Scan now",
+  /** Error box title; the reason follows in English. */
+  "sessions.scan.stoppedEarly": "The last scan stopped early",
+  "sessions.scan.couldNotStart": "Could not start a scan",
+  /** A fold under the row: what the last scan read, a line per source. */
+  "sessions.scan.details": "What it read",
+  /** Parts of a source's line, joined with " · " after its name. */
+  "sessions.scan.folders_one": "{{count, number}} folder",
+  "sessions.scan.folders_other": "{{count, number}} folders",
+  /** {{folders}}: "2 folders" (above); {{missing}}: how many of those folders do not exist. */
+  "sessions.scan.foldersMissing": "{{folders}} ({{missing}} missing)",
+  "sessions.scan.files_one": "{{count, number}} file",
+  "sessions.scan.files_other": "{{count, number}} files",
+  /** {{files}}: "10 files" (above); {{read}}: how many files were read; {{unchanged}}: how many were the same as at the last scan, so not read again. */
+  "sessions.scan.filesRead": "{{files}}: {{read}} read, {{unchanged}} unchanged",
+  /** The same, when some files are gone since the last scan. {{gone}}: how many files no longer exist. */
+  "sessions.scan.filesGone": "{{files}}: {{read}} read, {{unchanged}} unchanged, {{gone}} gone",
+  /** {{size}}: how much was read ("1.2 MB"). */
+  "sessions.scan.bytesRead": "{{size}} read",
+  "sessions.scan.sessionsChanged_one": "{{count, number}} session added or changed",
+  "sessions.scan.sessionsChanged_other": "{{count, number}} sessions added or changed",
+  /** A second line: records the scan passed over. {{list}}: the kinds below, joined. */
+  "sessions.scan.passedOver": "Passed over: {{list}}",
+  /** Kinds of records passed over, each with how many. Counts only: nothing of the records is ever shown. */
+  "sessions.skipped.badLines_one": "{{count, number}} line that is not a record",
+  "sessions.skipped.badLines_other": "{{count, number}} lines that are not records",
+  "sessions.skipped.partialLines_one": "{{count, number}} line still being written",
+  "sessions.skipped.partialLines_other": "{{count, number}} lines still being written",
+  "sessions.skipped.oversizedLines_one": "{{count, number}} line over the size limit",
+  "sessions.skipped.oversizedLines_other": "{{count, number}} lines over the size limit",
+  /** Lines copied into a session's record from another session (a resumed session starts with the old one's lines). */
+  "sessions.skipped.foreignLines_one": "{{count, number}} line carried over from another session",
+  "sessions.skipped.foreignLines_other": "{{count, number}} lines carried over from other sessions",
+  /** Lines of a subagent's work inside a session. */
+  "sessions.skipped.sidechainLines_one": "{{count, number}} subagent line",
+  "sessions.skipped.sidechainLines_other": "{{count, number}} subagent lines",
+  "sessions.skipped.unrecognizedFiles_one": "{{count, number}} file with no session in it",
+  "sessions.skipped.unrecognizedFiles_other": "{{count, number}} files with no session in them",
+  "sessions.skipped.unreadableFiles_one": "{{count, number}} file that could not be read",
+  "sessions.skipped.unreadableFiles_other": "{{count, number}} files that could not be read",
+  "sessions.skipped.emptyFiles_one": "{{count, number}} empty file",
+  "sessions.skipped.emptyFiles_other": "{{count, number}} empty files",
+  /** Codex threads started by another thread (subagents); they are not listed. */
+  "sessions.skipped.childThreads_one": "{{count, number}} thread started by another (not shown)",
+  "sessions.skipped.childThreads_other": "{{count, number}} threads started by others (not shown)",
+  /** Desktop: Claude Code Desktop's short name, kept as it is. */
+  "sessions.skipped.recordsWithoutSessionId_one":
+    "{{count, number}} Desktop record with no session",
+  "sessions.skipped.recordsWithoutSessionId_other":
+    "{{count, number}} Desktop records with no session",
+  "sessions.skipped.unknownDeletions_one": "{{count, number}} deletion of a session never seen",
+  "sessions.skipped.unknownDeletions_other": "{{count, number}} deletions of sessions never seen",
+  /** The row listing the folders read. */
+  "sessions.roots.title": "Folders scanned",
+  "sessions.roots.custom": "Chosen here. A change counts from the next scan.",
+  "sessions.roots.defaults": "The defaults, found in your home folder.",
+  /** Button: go back to the default folders. */
+  "sessions.roots.useDefaults": "Use the defaults",
+  /** No folder is set to be scanned, so nothing will be scanned. */
+  "sessions.roots.none": "No folder: nothing is scanned.",
+  "sessions.roots.unreadable": "Could not read the folders scanned",
+  /** Error box title when the list of folders could not be changed. */
+  "sessions.roots.notChanged": "Not changed",
+  /** A folder's menu item. */
+  "sessions.roots.stop": "Stop scanning this folder",
+  /** Narrow: at a folder's row end, after a green dot: the folder exists. Lower case. */
+  "sessions.roots.found": "found",
+  "sessions.roots.foundLabel": "Found",
+  /** Narrow: after a grey dot: the folder does not exist. Lower case. */
+  "sessions.roots.missing": "not there",
+  "sessions.roots.missingLabel": "Not there",
+  /** A fold to add a folder by hand. */
+  "sessions.roots.add": "Add a folder",
+  /** The control choosing which agent's records the folder holds (Claude Code, Claude Code Desktop, Codex); for screen readers. */
+  "sessions.roots.whose": "Whose records",
+  /** The path field's name for screen readers. */
+  "sessions.roots.folder": "Folder to scan",
+  /** Button: pick the folder in a dialog. */
+  "sessions.roots.choose": "Choose…",
+  /** The title of macOS's own folder picker that "Choose…" opens. {{source}}: Claude Code, Claude Code Desktop or Codex (whose records the folder holds). */
+  "sessions.roots.pickerTitle": "Choose a {{source}} folder",
+  /** Button: add the typed folder. */
+  "sessions.roots.addButton": "Add",
+  "sessions.roots.notAdded": "Not added",
+  /** The row choosing the terminal app sessions started in a terminal resume in; also the select's screen-reader name. */
+  "sessions.terminal.row": "Terminal",
+  "sessions.terminal.help": "Where a session started in a terminal resumes when opened.",
+  /** The list of terminals (and which are installed) could not be read. {{reason}}: the system's words, in English. */
+  "sessions.terminal.unreadable": "Could not look: {{reason}}",
+  /** Narrow: after a terminal's name in the list, greyed out. */
+  "sessions.terminal.notInstalled": "not installed",
+  "sessions.terminal.notInstalledLabel": "Not installed",
+  /** {{terminal}}: the chosen terminal's name. */
+  "sessions.terminal.chosenMissing": "{{terminal}} is not installed: sessions will not open.",
+  /** {{reason}}: why, in English. */
+  "sessions.terminal.notChanged": "Not changed: {{reason}}",
+
+  // @where The status pill at the foot of the window after "Open session"
+  "sessions.open.handedToClaudeDesktop": "Handed the session to Claude Desktop",
+  "sessions.open.handedToCodexApp": "Handed the session to the Codex app",
+  /** {{terminal}}: the terminal app's name ("Warp", or Terminal in the interface's language). */
+  "sessions.open.handedToTerminal": "Handed the session to {{terminal}}",
+  "sessions.open.handedToATerminal": "Handed the session to a terminal",
+  /** {{reason}}: why, in the system's own words (English). */
+  "sessions.open.failedClaudeDesktop": "Could not open in Claude Desktop: {{reason}}",
+  "sessions.open.failedCodexApp": "Could not open in the Codex app: {{reason}}",
+  "sessions.open.failedTerminal": "Could not open in a terminal: {{reason}}",
+
+  // @where Settings page, Appearance section: one row per preference, each a small segmented control
+  "settings.appearance.title": "Appearance",
+  "settings.appearance.colorScheme": "Colour scheme",
+  /** Narrow: a choice in a small segmented control (with Light, Dark; or Reduced; or the two languages): follow the system's setting. */
+  "settings.appearance.system": "System",
+  /** Narrow: a choice in the Colour scheme segmented control. */
+  "settings.appearance.light": "Light",
+  /** Narrow: a choice in the Colour scheme segmented control. */
+  "settings.appearance.dark": "Dark",
+  "settings.appearance.motion": "Motion",
+  /** Narrow: a choice in the Motion segmented control: less animation. */
+  "settings.appearance.reduced": "Reduced",
+  "settings.appearance.motionHelp":
+    "Reduced: nothing slides or springs, as with the system's Reduce Motion.",
+  /** The row and its control. The other two choices are "English" and "简体中文", each always in its own language. */
+  "settings.appearance.language": "Language",
+} as const

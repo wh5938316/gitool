@@ -1,4 +1,6 @@
+import { t } from "@/i18n"
 import type { Operation } from "@/lib/bindings/Operation"
+import type { Outcome } from "@/lib/bindings/Outcome"
 import type { OutputLine } from "@/lib/bindings/OutputLine"
 import type { PullRequest } from "@/lib/bindings/PullRequest"
 import type { RunEvent } from "@/lib/bindings/RunEvent"
@@ -28,33 +30,45 @@ export function operationFor(kind: MenuKind, branch: string): Operation {
 
 type Kind = Operation["kind"]
 
-const VERBS: Record<Kind, string> = {
-  fetch: "Fetch",
-  pull: "Pull",
-  push: "Push",
-  merge: "Merge",
-  openPullRequest: "Open pull request",
-  stage: "Stage",
-  unstage: "Unstage",
-  commit: "Commit",
-}
+// Keys, not words: each is read in the interface's language when it is shown, so a component
+// calling these subscribes to the language itself (`useTranslation`).
+const VERBS = {
+  fetch: "operations.verb.fetch",
+  pull: "operations.verb.pull",
+  push: "operations.verb.push",
+  merge: "operations.verb.merge",
+  openPullRequest: "operations.verb.openPullRequest",
+  stage: "operations.verb.stage",
+  unstage: "operations.verb.unstage",
+  commit: "operations.verb.commit",
+} as const satisfies Record<Kind, string>
 
-const RUNNING: Record<Kind, string> = {
-  fetch: "Fetching…",
-  pull: "Pulling…",
-  push: "Pushing…",
-  merge: "Merging…",
-  openPullRequest: "Opening…",
-  stage: "Staging…",
-  unstage: "Unstaging…",
-  commit: "Committing…",
-}
+const RUNNING = {
+  fetch: "operations.running.fetch",
+  pull: "operations.running.pull",
+  push: "operations.running.push",
+  merge: "operations.running.merge",
+  openPullRequest: "operations.running.openPullRequest",
+  stage: "operations.running.stage",
+  unstage: "operations.running.unstage",
+  commit: "operations.running.commit",
+} as const satisfies Record<Kind, string>
 
 /** The word on the button that runs it. */
-export const verb = (operation: Operation): string => VERBS[operation.kind]
+export const verb = (operation: Operation): string => t(VERBS[operation.kind])
 
 /** What the button says while it runs. */
-export const runningLabel = (operation: Operation): string => RUNNING[operation.kind]
+export const runningLabel = (operation: Operation): string => t(RUNNING[operation.kind])
+
+const OUTCOMES = {
+  done: "operations.outcome.done",
+  failed: "operations.outcome.failed",
+  cancelled: "operations.outcome.cancelled",
+  refused: "operations.outcome.refused",
+} as const satisfies Record<Outcome["kind"], string>
+
+/** How a run ended, in a word (the name of the dot before its sentence, for screen readers). */
+export const outcomeLabel = (kind: Outcome["kind"]): string => t(OUTCOMES[kind])
 
 /**
  * The menu item's words, as the brief has them: every one asks before it runs, and those
@@ -62,8 +76,11 @@ export const runningLabel = (operation: Operation): string => RUNNING[operation.
  * base".
  */
 export function menuLabel(kind: MenuKind, into: string | undefined): string {
-  if (kind === "merge") return into === undefined ? "Merge…" : `Merge into ${into}…`
-  return kind === "openPullRequest" ? "Open pull request…" : VERBS[kind]
+  if (kind === "merge")
+    return into === undefined
+      ? t("operations.menu.merge")
+      : t("operations.menu.mergeInto", { into })
+  return kind === "openPullRequest" ? t("operations.menu.openPullRequest") : t(VERBS[kind])
 }
 
 /**
@@ -78,8 +95,15 @@ export function pushPull(upstream: Upstream | null): { ahead: number; behind: nu
   return { ahead: upstream.ahead, behind: upstream.behind }
 }
 
-/** A pull request's state in a word. */
-export const pullRequestState = (pull: PullRequest): string => pull.state
+const PULL_REQUEST_STATES = {
+  open: "operations.pullRequest.open",
+  draft: "operations.pullRequest.draft",
+  merged: "operations.pullRequest.merged",
+  closed: "operations.pullRequest.closed",
+} as const satisfies Record<PullRequest["state"], string>
+
+/** A pull request's state in a word, in the interface's language (GitHub's own word in English). */
+export const pullRequestState = (pull: PullRequest): string => t(PULL_REQUEST_STATES[pull.state])
 
 export const isOpen = (pull: PullRequest | null | undefined): pull is PullRequest =>
   pull !== null && pull !== undefined && (pull.state === "open" || pull.state === "draft")

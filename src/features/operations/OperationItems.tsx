@@ -1,4 +1,6 @@
+import type { TFunction } from "i18next"
 import { useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import {
   ArrowDownToLineIcon,
@@ -9,7 +11,7 @@ import {
   type IconComponent,
   LinkIcon,
 } from "@/components/icons"
-import { copyAndAnnounce } from "@/components/status-pill"
+import { copyAndSay } from "@/components/status-pill"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import {
   type MenuKind,
@@ -18,9 +20,8 @@ import {
   menuLabel,
   operationFor,
 } from "@/features/operations/model"
-import { openPullRequest } from "@/features/operations/PullRequestMark"
 import { useMenuPreviews } from "@/features/operations/queries"
-import { openOperation } from "@/features/operations/runner"
+import { openOperation, openPullRequest } from "@/features/operations/runner"
 import type { PreviewAnswer } from "@/lib/bindings/PreviewAnswer"
 import type { PullRequest } from "@/lib/bindings/PullRequest"
 import { cn } from "@/lib/utils"
@@ -33,8 +34,8 @@ const ICONS: Record<MenuKind, IconComponent> = {
 }
 
 /** The second line of an action: why it cannot run, or what it would do; "…" while asked. */
-function detailOf(answer: PreviewAnswer | undefined, pending: boolean) {
-  if (pending) return { available: undefined, text: "Checking…" }
+function detailOf(answer: PreviewAnswer | undefined, pending: boolean, t: TFunction) {
+  if (pending) return { available: undefined, text: t("operations.menu.checking") }
   if (answer === undefined) return { available: false, text: "" }
   if (answer.error !== null) return { available: false, text: answer.error }
   const preview = answer.preview
@@ -61,6 +62,7 @@ export function OperationItems(props: {
   /** Whether the repository is on GitHub; unknown (undefined) until its pull requests were asked. */
   onGitHub: boolean | undefined
 }) {
+  const { t } = useTranslation()
   const { repositoryId, branch } = props
   // Settled when the menu opens (it is mounted only while open): pull requests read while it
   // is open, or the repository turning out not to be on GitHub, neither add nor take away an
@@ -74,7 +76,7 @@ export function OperationItems(props: {
     <>
       {kinds.map((kind, index) => {
         const Icon = ICONS[kind]
-        const detail = detailOf(previews.data?.[index], previews.isPending)
+        const detail = detailOf(previews.data?.[index], previews.isPending, t)
         return (
           <DropdownMenuItem
             key={kind}
@@ -111,16 +113,20 @@ export function OperationItems(props: {
             }}
           >
             <ExternalLinkIcon />
-            Open #{open.number} on GitHub
+            {t("operations.menu.openOnGitHub", { number: open.number })}
           </DropdownMenuItem>
           <DropdownMenuItem
             data-action="pull-request-copy-link"
             onClick={() => {
-              void copyAndAnnounce(open.url, "the link")
+              void copyAndSay(
+                open.url,
+                t("operations.menu.linkCopied"),
+                t("operations.menu.linkNotCopied")
+              )
             }}
           >
             <LinkIcon />
-            Copy link
+            {t("operations.menu.copyLink")}
           </DropdownMenuItem>
         </>
       )}

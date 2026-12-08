@@ -1,23 +1,19 @@
 import type * as React from "react"
+import { useTranslation } from "react-i18next"
 
 import { CircleInfoIcon } from "@/components/icons"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 
 /** An explanation kept out of sight: an (i) that shows the sentence on hover or focus. */
-export function InfoTip({
-  children,
-  label = "More about this",
-}: {
-  children: React.ReactNode
-  label?: string
-}) {
+export function InfoTip({ children, label }: { children: React.ReactNode; label?: string }) {
+  const { t } = useTranslation()
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <button
             type="button"
-            aria-label={label}
+            aria-label={label ?? t("common.infoTip.label")}
             data-info-tip
             className="inline-flex size-4 items-center justify-center rounded-full text-faint outline-none hover:text-muted-foreground"
           />

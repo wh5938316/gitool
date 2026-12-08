@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { ChevronDownIcon } from "@/components/icons"
@@ -65,6 +66,7 @@ function CommitPart({
   now: number
   onOpen: (id: string) => void
 }) {
+  const { t } = useTranslation()
   const { query, commits, pushedTo } = pages
   const reading = query.data === undefined && !query.isError
   return (
@@ -73,7 +75,7 @@ function CommitPart({
       <ListCard data-commit-card-list={part}>
         {query.isError && query.data === undefined ? (
           <div className="p-3">
-            <ErrorNotice title="Could not list the commits" message={messageOf(query.error)} />
+            <ErrorNotice title={t("commits.list.unreadable")} message={messageOf(query.error)} />
           </div>
         ) : reading ? (
           expected === 0 ? (
@@ -139,6 +141,7 @@ export function CommitsTab({
   colorScheme,
   now,
 }: Props) {
+  const { t } = useTranslation()
   const listKey = useCommitListKey(repositoryId, plan, stamp)
   const key = listKey.data
   const shared = sharedRange(plan)
@@ -149,7 +152,11 @@ export function CommitsTab({
   const open = (id: string) => {
     onCommit(id)
   }
-  const ownLabel = plan.base === null ? `History of ${plan.branch}` : `On ${plan.branch}`
+  const ownLabel =
+    plan.base === null
+      ? t("commits.list.history", { branch: plan.branch })
+      : t("commits.list.own", { branch: plan.branch })
+  const base = plan.baseName ?? t("commits.list.theBase")
   // A commit opened from the list is shown at once from its row, marks and all.
   const opened = commit === undefined ? undefined : (find(own, commit) ?? find(earlier, commit))
 
@@ -165,7 +172,10 @@ export function CommitsTab({
           data-list-key={key ?? ""}
         >
           {listKey.isError && key === undefined ? (
-            <ErrorNotice title="Could not read the branch" message={messageOf(listKey.error)} />
+            <ErrorNotice
+              title={t("commits.list.branchUnreadable")}
+              message={messageOf(listKey.error)}
+            />
           ) : (
             <>
               <CommitPart
@@ -177,10 +187,10 @@ export function CommitsTab({
                 expected={plan.ownCount}
                 empty={
                   plan.base === null
-                    ? `${plan.branch} has no commits.`
-                    : `Nothing on ${plan.branch} that ${plan.baseName ?? "the base"} does not have.`
+                    ? t("commits.list.noCommits", { branch: plan.branch })
+                    : t("commits.list.nothingOwn", { branch: plan.branch, base })
                 }
-                moreLabel={`Show ${PAGE} more`}
+                moreLabel={t("commits.list.more", { n: PAGE })}
                 now={now}
                 onOpen={open}
               />
@@ -189,12 +199,12 @@ export function CommitsTab({
                   <CommitPart
                     key="shared"
                     part="shared"
-                    label={`Shared with ${plan.baseName ?? "the base"}`}
+                    label={t("commits.list.shared", { base })}
                     pages={earlier}
                     plan={plan}
                     expected={null}
-                    empty={`${plan.branch} shares no history with ${plan.baseName ?? "the base"}.`}
-                    moreLabel="Show older commits"
+                    empty={t("commits.list.noShared", { branch: plan.branch, base })}
+                    moreLabel={t("commits.list.older")}
                     now={now}
                     onOpen={open}
                   />
@@ -210,7 +220,7 @@ export function CommitsTab({
                       className="mp-press flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-ctl outline-none hover:bg-pill hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
                     >
                       <ChevronDownIcon className="size-3" />
-                      Show earlier history, shared with {plan.baseName ?? "the base"}
+                      {t("commits.list.earlier", { base })}
                     </button>
                   </div>
                 ))}

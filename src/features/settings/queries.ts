@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { queryKeys } from "@/features/repos/query"
+import { t } from "@/i18n"
 import { backend } from "@/lib/backend"
 import type { PathSource } from "@/lib/bindings/PathSource"
 import type { Tool } from "@/lib/bindings/Tool"
@@ -62,11 +63,12 @@ export function useSetToolPath() {
 /** Whether a tool can be run. */
 export const usable = (tool: ToolStatus) => tool.path !== null && tool.problem === null
 
-/** "your login shell (/bin/zsh)", for sentences about where PATH came from. */
-export function describeSource(source: PathSource): string {
-  if (source.kind === "loginShell") return `your login shell (${source.shell})`
+/** "No git was found on the PATH from your login shell (/bin/zsh).", by where PATH came from. */
+export function noGitOnPath(source: PathSource): string {
+  if (source.kind === "loginShell")
+    return t("settings.gitMissing.notFoundLoginShell", { shell: source.shell })
   if (source.kind === "remembered")
-    return `your login shell (${source.shell}), as remembered from an earlier launch`
-  if (source.kind === "fallback") return "the usual folders (your login shell could not be asked)"
-  return "this process's own environment"
+    return t("settings.gitMissing.notFoundRemembered", { shell: source.shell })
+  if (source.kind === "fallback") return t("settings.gitMissing.notFoundFallback")
+  return t("settings.gitMissing.notFoundInherited")
 }

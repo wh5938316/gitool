@@ -1,4 +1,5 @@
 import { cn } from "cn"
+import { useTranslation } from "react-i18next"
 
 import { Dot } from "@/components/status"
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -28,6 +29,7 @@ export function ErrorNotice({
   pathForm?: PathForm
   className?: string
 } & Omit<React.ComponentProps<"div">, "title">) {
+  const { t } = useTranslation()
   const text = message?.trim() ?? ""
   const summary = firstLine(text)
   return (
@@ -42,7 +44,7 @@ export function ErrorNotice({
       }
     >
       <div className="flex min-h-9 min-w-0 items-center gap-2 py-1.5 pr-1.5 pl-3">
-        <Dot tone="err" label="Error" />
+        <Dot tone="err" label={t("common.notice.error")} />
         <p className="flex min-w-0 flex-1 items-baseline gap-1.5 text-xs">
           <span className="shrink-0 font-medium text-fg">{title}</span>
           {summary !== "" && (
@@ -52,7 +54,11 @@ export function ErrorNotice({
           )}
         </p>
         {text !== "" && (
-          <CollapsibleTrigger data-error-details-toggle placement="end" label="Details" />
+          <CollapsibleTrigger
+            data-error-details-toggle
+            placement="end"
+            label={t("common.notice.details")}
+          />
         )}
       </div>
       {text !== "" && (

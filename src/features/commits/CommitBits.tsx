@@ -1,9 +1,10 @@
 import type * as React from "react"
+import { useTranslation } from "react-i18next"
 
 import { ArrowUpFromLineIcon, CloneIcon, CodeMergeIcon, FileContentIcon } from "@/components/icons"
 import { ROW } from "@/components/page"
 import { MenuRow } from "@/components/row-menu"
-import { announce, copyAndAnnounce } from "@/components/status-pill"
+import { announce, copyAndSay } from "@/components/status-pill"
 import { Badge } from "@/components/ui/badge"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
@@ -26,6 +27,7 @@ import { cn } from "@/lib/utils"
 
 /** The short id; a click copies the whole one and says so at the foot of the window. */
 export function HashButton({ id, className }: { id: string; className?: string }) {
+  const { t } = useTranslation()
   return (
     <Tooltip>
       <TooltipTrigger
@@ -33,9 +35,9 @@ export function HashButton({ id, className }: { id: string; className?: string }
           <button
             type="button"
             data-commit-hash={id}
-            aria-label={`Copy commit hash ${id}`}
+            aria-label={t("commits.hash.copyLabel", { id })}
             onClick={() => {
-              void copyAndAnnounce(id, "the commit hash")
+              void copyAndSay(id, t("commits.menu.hashCopied"), t("commits.menu.hashNotCopied"))
             }}
             className={cn(
               "mp-press h-6 shrink-0 rounded-md px-1.5 font-mono text-cap text-fg-2 tabular-nums outline-none hover:bg-pill hover:text-fg",
@@ -48,7 +50,7 @@ export function HashButton({ id, className }: { id: string; className?: string }
       </TooltipTrigger>
       <TooltipContent className="flex-col items-start gap-0.5">
         <span className="font-mono">{id}</span>
-        <span className="opacity-70">Click to copy</span>
+        <span className="opacity-70">{t("common.copy.clickToCopy")}</span>
       </TooltipContent>
     </Tooltip>
   )
@@ -56,11 +58,12 @@ export function HashButton({ id, className }: { id: string; className?: string }
 
 /** "Not pushed": where it is not, on hover. */
 export function UnpushedMark({ target }: { target: PushTarget | null }) {
+  const { t } = useTranslation()
   return (
     <Tooltip>
       <TooltipTrigger render={<Badge variant="warn" data-commit-mark="unpushed" />}>
         <ArrowUpFromLineIcon />
-        not pushed
+        {t("commits.mark.unpushed")}
       </TooltipTrigger>
       <TooltipContent>{unpushedWords(target)}</TooltipContent>
     </Tooltip>
@@ -69,11 +72,12 @@ export function UnpushedMark({ target }: { target: PushTarget | null }) {
 
 /** "Merge": how its changes are shown, on hover. */
 export function MergeMark({ commit }: { commit: CommitSummary }) {
+  const { t } = useTranslation()
   return (
     <Tooltip>
       <TooltipTrigger render={<Badge variant="secondary" data-commit-mark="merge" />}>
         <CodeMergeIcon />
-        merge
+        {t("commits.mark.merge")}
       </TooltipTrigger>
       <TooltipContent className="max-w-80 whitespace-normal">{mergeWords(commit)}</TooltipContent>
     </Tooltip>
@@ -82,6 +86,7 @@ export function MergeMark({ commit }: { commit: CommitSummary }) {
 
 /** What the hover card on a commit's subject holds. */
 function CommitCard({ commit }: { commit: CommitSummary }) {
+  const { t } = useTranslation()
   const rewritten = commit.commitTime !== commit.authorTime
   return (
     <>
@@ -92,24 +97,24 @@ function CommitCard({ commit }: { commit: CommitSummary }) {
         {previewMessage(commit)}
       </p>
       <dl className="mt-2.5 grid grid-cols-[fit-content(5.5rem)_1fr] gap-x-3 gap-y-1 border-t border-line-2 pt-2.5 text-cap">
-        <dt className="text-muted-foreground">Author</dt>
+        <dt className="text-muted-foreground">{t("commits.card.author")}</dt>
         <dd className="min-w-0 [overflow-wrap:anywhere] text-fg-2" data-commit-card-author>
           {commit.authorName} &lt;{commit.authorEmail}&gt;
         </dd>
-        <dt className="text-muted-foreground">Written</dt>
+        <dt className="text-muted-foreground">{t("commits.card.written")}</dt>
         <dd className="text-fg-2 tabular-nums">{exactTime(commit.authorTime * 1000)}</dd>
         {rewritten && (
           <>
-            <dt className="text-muted-foreground">Committed</dt>
+            <dt className="text-muted-foreground">{t("commits.card.committed")}</dt>
             <dd className="text-fg-2 tabular-nums">{exactTime(commit.commitTime * 1000)}</dd>
           </>
         )}
-        <dt className="text-muted-foreground">Commit</dt>
+        <dt className="text-muted-foreground">{t("commits.card.commit")}</dt>
         <dd className="font-mono break-all text-fg-2">{commit.id}</dd>
         {commit.parents.length > 0 && (
           <>
             <dt className="text-muted-foreground">
-              {commit.parents.length === 1 ? "Parent" : "Parents"}
+              {commit.parents.length === 1 ? t("commits.card.parent") : t("commits.card.parents")}
             </dt>
             <dd className="font-mono text-fg-2">{commit.parents.map(shortHash).join(", ")}</dd>
           </>
@@ -119,25 +124,45 @@ function CommitCard({ commit }: { commit: CommitSummary }) {
   )
 }
 
-/** Copies a commit's whole message (asked for: a row knows only its start). */
-function copyMessage(repo: string, id: string) {
+/**
+ * Copies a commit's whole message (asked for: a row knows only its start), saying how it went
+ * in the sentences given.
+ */
+function copyMessage(
+  repo: string,
+  id: string,
+  said: { copied: string; notCopied: string; unreadable: string }
+) {
   backend.commitDetails(repo, id, null).then(
-    (details) => copyAndAnnounce(details.message.trimEnd(), "the commit message"),
+    (details) => copyAndSay(details.message.trimEnd(), said.copied, said.notCopied),
     () => {
-      announce("Could not read the commit message", true)
+      announce(said.unreadable, true)
     }
   )
 }
 
 /** The actions on a commit: never anything that changes the repository. */
 export function commitMenuItems(repo: string, commit: CommitSummary, onOpen?: () => void) {
+  return <CommitMenuItems repo={repo} commit={commit} onOpen={onOpen} />
+}
+
+function CommitMenuItems({
+  repo,
+  commit,
+  onOpen,
+}: {
+  repo: string
+  commit: CommitSummary
+  onOpen: (() => void) | undefined
+}) {
+  const { t } = useTranslation()
   return (
     <>
       {onOpen !== undefined && (
         <>
           <DropdownMenuItem data-action="commit-open" onClick={onOpen}>
             <FileContentIcon />
-            Show changes
+            {t("commits.menu.showChanges")}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
         </>
@@ -145,20 +170,24 @@ export function commitMenuItems(repo: string, commit: CommitSummary, onOpen?: ()
       <DropdownMenuItem
         data-action="copy-commit-hash"
         onClick={() => {
-          void copyAndAnnounce(commit.id, "the commit hash")
+          void copyAndSay(commit.id, t("commits.menu.hashCopied"), t("commits.menu.hashNotCopied"))
         }}
       >
         <CloneIcon />
-        Copy commit hash
+        {t("commits.menu.copyHash")}
       </DropdownMenuItem>
       <DropdownMenuItem
         data-action="copy-commit-message"
         onClick={() => {
-          copyMessage(repo, commit.id)
+          copyMessage(repo, commit.id, {
+            copied: t("commits.menu.messageCopied"),
+            notCopied: t("commits.menu.messageNotCopied"),
+            unreadable: t("commits.menu.messageUnreadable"),
+          })
         }}
       >
         <CloneIcon />
-        Copy message
+        {t("commits.menu.copyMessage")}
       </DropdownMenuItem>
     </>
   )
@@ -166,6 +195,7 @@ export function commitMenuItems(repo: string, commit: CommitSummary, onOpen?: ()
 
 /** Which way the author and the time are read out under a row's subject. */
 function Byline({ commit, now }: { commit: CommitSummary; now: number }) {
+  const { t } = useTranslation()
   return (
     <div className="mt-px flex min-w-0 items-center gap-1.5 text-cap text-muted-foreground">
       <span className="min-w-0 truncate" data-commit-author>
@@ -174,7 +204,7 @@ function Byline({ commit, now }: { commit: CommitSummary; now: number }) {
       <span aria-hidden className="text-faint">
         ·
       </span>
-      <TimeAgo ms={commit.authorTime * 1000} now={now} what="Written" />
+      <TimeAgo ms={commit.authorTime * 1000} now={now} what={t("commits.card.written")} />
     </div>
   )
 }
@@ -193,12 +223,13 @@ export function CommitRow({
   now: number
   onOpen: (id: string) => void
 }) {
+  const { t } = useTranslation()
   const open = () => {
     onOpen(commit.id)
   }
   return (
     <MenuRow
-      label={`Actions for commit ${shortHash(commit.id)}`}
+      label={t("commits.row.actions", { hash: shortHash(commit.id) })}
       items={commitMenuItems(repo, commit, open)}
       render={
         <div
@@ -219,14 +250,17 @@ export function CommitRow({
                 <button
                   type="button"
                   data-commit-link={commit.id}
-                  aria-label={`Show commit ${shortHash(commit.id)}: ${commit.subject}`}
+                  aria-label={t("commits.row.showLabel", {
+                    hash: shortHash(commit.id),
+                    subject: commit.subject,
+                  })}
                   onClick={open}
                   className="min-w-0 truncate rounded-xs text-left font-medium tracking-[-0.005em] text-fg decoration-faint underline-offset-[3px] outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tint"
                 />
               }
             >
               {commit.subject === "" ? (
-                <span className="text-faint">(no message)</span>
+                <span className="text-faint">{t("commits.row.noMessage")}</span>
               ) : (
                 commit.subject
               )}

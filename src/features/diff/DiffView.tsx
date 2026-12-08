@@ -1,5 +1,6 @@
 import type { CodeViewItem } from "@pierre/diffs"
 import { CodeView, type CodeViewReactOptions } from "@pierre/diffs/react"
+import type * as React from "react"
 import {
   type Ref,
   memo,
@@ -18,8 +19,31 @@ import { DiffSession, type DiffViewHandle } from "@/features/diff/session"
 import { type DiffSource, loaderFor, sourceKey } from "@/features/diff/source"
 import { cn } from "@/lib/utils"
 
+/**
+ * What the Uncommitted diff adds to the view (features/staging): its own list beside the diff,
+ * CSS for the ticks on the rows, and what a click on a line number does. Fixed for the view's
+ * life: the viewer's options are made once from it, since new options would draw every item
+ * again.
+ */
+export type DiffStaging = {
+  /** Drawn instead of the plain file list. */
+  renderFileList: (session: DiffSession) => React.ReactNode
+  /** Joined to the viewer's own CSS inside its shadow root. */
+  css: string
+  /** A click on a line number (`onLineNumberClick`); without it a number does nothing. */
+  onLineNumberClick?: NonNullable<CodeViewReactOptions<undefined, undefined>["onLineNumberClick"]>
+  /** Told about the session once it exists; returns what to do when it goes. */
+  attach: (session: DiffSession) => () => void
+  /** Before a file's name in its header: the file's own tick. */
+  renderHeaderPrefix?: (item: CodeViewItem<undefined>) => React.ReactNode
+  /** Before the line counts at the right of a file's header: its permission change's tick. */
+  renderHeaderMetadata?: (item: CodeViewItem<undefined>) => React.ReactNode
+}
+
 export type DiffViewProps = {
   source: DiffSource
+  /** The Uncommitted diff's ticks and list; see `DiffStaging`. */
+  staging?: DiffStaging
   /**
    * A file whose patch is larger than this many bytes arrives as its header, with a
    * button that loads the rest. `null` loads every file whole.
@@ -38,6 +62,7 @@ export type DiffViewProps = {
  */
 export function DiffView({
   source,
+  staging,
   maxFileBytes = DEFAULT_MAX_FILE_BYTES,
   colorScheme,
   className,
@@ -50,6 +75,7 @@ export function DiffView({
     <DiffViewSession
       key={`${sourceKey(source)}|${limit ?? "none"}`}
       source={source}
+      staging={staging}
       maxFileBytes={limit}
       colorScheme={colorScheme}
       className={className}
@@ -60,6 +86,7 @@ export function DiffView({
 
 function DiffViewSession({
   source,
+  staging,
   maxFileBytes,
   colorScheme,
   className,
@@ -74,12 +101,19 @@ function DiffViewSession({
       session.dispose()
     }
   }, [session])
+  // Staging is fixed for the view's life, as the viewer's options made from it are.
+  const [fixedStaging] = useState(staging)
+  useEffect(() => fixedStaging?.attach(session), [session, fixedStaging])
 
   return (
     <div className={cn("flex min-h-0 min-w-0 bg-card", className)}>
-      <FileList session={session} />
+      {fixedStaging === undefined ? (
+        <FileList session={session} />
+      ) : (
+        fixedStaging.renderFileList(session)
+      )}
       <div className="relative min-w-0 flex-1">
-        <DiffCode session={session} colorScheme={colorScheme} />
+        <DiffCode session={session} colorScheme={colorScheme} staging={fixedStaging} />
         <DiffStatus session={session} />
       </div>
     </div>
@@ -105,9 +139,11 @@ const VIEWER_CSS = `[data-deletions-count],[data-additions-count]{display:none}
 const DiffCode = memo(function DiffCode({
   session,
   colorScheme,
+  staging,
 }: {
   session: DiffSession
   colorScheme: "light" | "dark" | undefined
+  staging: DiffStaging | undefined
 }) {
   const options = useMemo<CodeViewReactOptions<undefined, undefined>>(
     () => ({
@@ -116,13 +152,24 @@ const DiffCode = memo(function DiffCode({
       preferredHighlighter: "highlights",
       theme: DIFF_THEME,
       themeType: colorScheme ?? "system",
-      unsafeCSS: VIEWER_CSS,
+      unsafeCSS: staging === undefined ? VIEWER_CSS : `${VIEWER_CSS}\n${staging.css}`,
+      ...(staging?.onLineNumberClick === undefined
+        ? {}
+        : { onLineNumberClick: staging.onLineNumberClick }),
     }),
-    [colorScheme]
+    [colorScheme, staging]
   )
   const renderHeaderMetadata = useCallback(
-    (item: CodeViewItem<undefined>) => <FileHeaderNote session={session} item={item} />,
-    [session]
+    (item: CodeViewItem<undefined>) =>
+      staging?.renderHeaderMetadata === undefined ? (
+        <FileHeaderNote session={session} item={item} />
+      ) : (
+        <span className="flex items-center gap-3">
+          {staging.renderHeaderMetadata(item)}
+          <FileHeaderNote session={session} item={item} />
+        </span>
+      ),
+    [session, staging]
   )
   return (
     <CodeView
@@ -133,6 +180,9 @@ const DiffCode = memo(function DiffCode({
       style={SCROLLER_STYLE}
       onScroll={session.onScroll}
       renderHeaderMetadata={renderHeaderMetadata}
+      {...(staging?.renderHeaderPrefix === undefined
+        ? {}
+        : { renderHeaderPrefix: staging.renderHeaderPrefix })}
     />
   )
 })

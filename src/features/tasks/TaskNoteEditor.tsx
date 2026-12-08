@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import { Textarea } from "@/components/ui/input"
 import {
@@ -10,15 +11,21 @@ import {
 } from "@/components/ui/select"
 import { messageOf } from "@/features/diff/load"
 import { useSetTaskNote } from "@/features/repos/queries"
-import { TASK_STATUSES } from "@/features/tasks/model"
+import { TASK_STATUSES, statusLabel } from "@/features/tasks/model"
 import { StatusMark } from "@/features/tasks/StatusMark"
 import type { TaskNote } from "@/lib/bindings/TaskNote"
 import type { TaskStatus } from "@/lib/bindings/TaskStatus"
 import { cn } from "@/lib/utils"
 
 const NO_STATUS = "none"
+/** Each label in the interface's language when it is read. */
 const STATUS_ITEMS: ReadonlyArray<{ value: TaskStatus | typeof NO_STATUS; label: string }> = [
-  { value: NO_STATUS, label: "No status" },
+  {
+    value: NO_STATUS,
+    get label() {
+      return statusLabel(null)
+    },
+  },
   ...TASK_STATUSES,
 ]
 
@@ -34,6 +41,7 @@ type EditorProps = {
 
 /** A task's status, saved as soon as it is picked; each status with its mark. */
 export function TaskStatusSelect({ repositoryId, branch, note, className }: EditorProps) {
+  const { t } = useTranslation()
   const save = useSetTaskNote(repositoryId, branch)
   return (
     <div className={cn("flex min-w-0 flex-col gap-1", className)}>
@@ -45,7 +53,7 @@ export function TaskStatusSelect({ repositoryId, branch, note, className }: Edit
         }}
       >
         <SelectTrigger
-          aria-label={`Status of ${branch}`}
+          aria-label={t("tasks.note.statusOf", { branch })}
           data-note-status={branch}
           aria-invalid={save.isError || undefined}
           className="w-44"
@@ -54,7 +62,7 @@ export function TaskStatusSelect({ repositoryId, branch, note, className }: Edit
             {(value: string) => (
               <>
                 <StatusMark status={statusOf(value)} />
-                {STATUS_ITEMS.find((item) => item.value === value)?.label ?? "No status"}
+                {STATUS_ITEMS.find((item) => item.value === value)?.label ?? statusLabel(null)}
               </>
             )}
           </SelectValue>
@@ -70,7 +78,7 @@ export function TaskStatusSelect({ repositoryId, branch, note, className }: Edit
       </Select>
       {save.isError && (
         <span role="alert" className="text-cap text-err">
-          Not saved: {messageOf(save.error)}
+          {t("tasks.note.notSaved", { reason: messageOf(save.error) })}
         </span>
       )}
     </div>
@@ -82,6 +90,7 @@ export function TaskStatusSelect({ repositoryId, branch, note, className }: Edit
  * on Escape. One line of text, but wrapped, so a long note is read whole.
  */
 export function TaskDescriptionInput({ repositoryId, branch, note, className }: EditorProps) {
+  const { t } = useTranslation()
   const save = useSetTaskNote(repositoryId, branch)
   const stored = note?.description ?? ""
   // Undefined while not editing, so a refetched note shows as soon as it arrives.
@@ -107,8 +116,8 @@ export function TaskDescriptionInput({ repositoryId, branch, note, className }: 
       <Textarea
         rows={1}
         value={draft ?? stored}
-        placeholder="Add a note"
-        aria-label={`Note on ${branch}`}
+        placeholder={t("tasks.note.placeholder")}
+        aria-label={t("tasks.note.noteOn", { branch })}
         data-note-description={branch}
         aria-invalid={save.isError || undefined}
         onChange={(event) => setDraft(event.target.value)}
@@ -128,7 +137,7 @@ export function TaskDescriptionInput({ repositoryId, branch, note, className }: 
       />
       {save.isError && (
         <span role="alert" className="text-cap text-err">
-          Not saved: {messageOf(save.error)}
+          {t("tasks.note.notSaved", { reason: messageOf(save.error) })}
         </span>
       )}
     </div>

@@ -11,6 +11,8 @@ import { PageEvents, earlyEvents } from "@/bench/page-events"
 import { type SessionsArgs, runSessionsCheck } from "@/bench/sessions-check"
 import { type SessionsUiArgs, runSessionsUiCheck } from "@/bench/sessions-ui-check"
 import { type ShotsArgs, runShotsCheck } from "@/bench/shots-check"
+import { runShotsInLanguage } from "@/bench/shots-language"
+import { type StagingArgs, runStagingCheck } from "@/bench/staging-check"
 import { type TasksArgs, runTasksCheck } from "@/bench/tasks-check"
 import { type ToolsArgs, runToolsCheck } from "@/bench/tools-check"
 import { type UiArgs, runUiCheck } from "@/bench/ui-check"
@@ -163,7 +165,11 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // Pictures of every page and state, both schemes (bench/shots.mjs).
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the runner's own arguments
       const args = asRecord(config.args) as ShotsArgs
-      await backend.selftestReport(await runShotsCheck(router, queryClient, args))
+      await backend.selftestReport(
+        await runShotsInLanguage(asRecord(config.args), () =>
+          runShotsCheck(router, queryClient, args)
+        )
+      )
     } else if (config.mode === "ui") {
       // The interface holding still, its motion and its keys (bench/ui-selftest.mjs).
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
@@ -217,6 +223,12 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const args = asRecord(config.args) as CommitsArgs
       await backend.selftestReport(await runCommitsCheck(router, queryClient, args))
+    } else if (config.mode === "staging") {
+      // Ticking lines, runs and files and committing on screen (bench/staging-selftest.mjs),
+      // against bench/make-staging-sample.mjs's repository; the runner checks the index.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
+      const args = asRecord(config.args) as StagingArgs
+      await backend.selftestReport(await runStagingCheck(router, queryClient, args))
     } else {
       await backend.selftestReport({
         check: config.mode,

@@ -1,4 +1,5 @@
 import { cn } from "cn"
+import { useTranslation } from "react-i18next"
 
 import { statusLabel } from "@/features/tasks/model"
 import type { TaskStatus } from "@/lib/bindings/TaskStatus"
@@ -16,6 +17,7 @@ export function StatusMark({
   status: TaskStatus | null
   className?: string
 }) {
+  useTranslation()
   const label = statusLabel(status)
   return (
     <svg

@@ -1,6 +1,7 @@
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
 import type * as React from "react"
+import { useTranslation } from "react-i18next"
 
 import { XmarkIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
@@ -19,6 +20,7 @@ function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
 }
 
 function SheetContent({ className, children, ...props }: SheetPrimitive.Popup.Props) {
+  const { t } = useTranslation()
   return (
     <SheetPrimitive.Portal>
       <SheetPrimitive.Backdrop data-slot="sheet-overlay" className={VEIL} />
@@ -37,7 +39,7 @@ function SheetContent({ className, children, ...props }: SheetPrimitive.Popup.Pr
           render={<Button variant="ghost" size="icon" className="absolute top-[11px] right-3" />}
         >
           <XmarkIcon />
-          <span className="sr-only">Close</span>
+          <span className="sr-only">{t("common.dialog.close")}</span>
         </SheetPrimitive.Close>
       </SheetPrimitive.Popup>
     </SheetPrimitive.Portal>
@@ -57,11 +59,20 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/**
+ * A drawer's scrolling body. The room for the scroll bar is always there (the thin bar's own,
+ * `overflow-y: scroll`, its track clear and with no thumb while nothing overflows), so its
+ * content is as wide when it scrolls as when it does not; the right padding is the left's less
+ * that room, so content sits where it would without a bar.
+ */
 function SheetBody({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-body"
-      className={cn("flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-[18px] py-4", className)}
+      className={cn(
+        "flex min-h-0 flex-1 flex-col gap-4 overflow-y-scroll py-4 pr-[10px] pl-[18px]",
+        className
+      )}
       {...props}
     />
   )

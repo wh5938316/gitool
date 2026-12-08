@@ -11,6 +11,7 @@ import { setPreference } from "@/features/appearance/preferences"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
 import { replaceSessionOpener } from "@/features/sessions/open-session"
+import { shownStaging } from "@/features/staging/UncommittedView"
 import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
@@ -33,7 +34,7 @@ export type ShotsArgs = {
    * and bench/make-operations-sample.mjs: the actions' menus, dialogs and marks. `commits`:
    * a database of its own and bench/make-commits-sample.mjs: the Commits tab.
    */
-  phase: "main" | "states" | "git-missing" | "sessions" | "operations" | "commits"
+  phase: "main" | "states" | "git-missing" | "sessions" | "operations" | "commits" | "staging"
   /** Empty synthetic session folders, in use from the start of the first three phases. */
   sessionRoots: Array<SessionRoot>
   /** `sessions`: bench/make-sessions-sample.mjs's manifest, and the synthetic home folder. */
@@ -61,7 +62,14 @@ export type ShotsArgs = {
   operations?: { app: string; hub: string; gh: string; brokenGh: string }
   /** `commits`: bench/make-commits-sample.mjs's manifest. */
   commits?: CommitsArgs
+  /**
+   * `staging`: two copies of bench/make-staging-sample.mjs's sample, one per scheme (the
+   * pictures tick, commit and so change it).
+   */
+  staging?: { light: StagingSample; dark: StagingSample }
 }
+
+type StagingSample = { app: string; detached: string }
 
 type Shot = { file: string; scheme: string; page: string; state: string }
 type Report = Record<string, unknown>
@@ -395,26 +403,11 @@ async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) 
     detailDiffView.get()?.probe.loaded() ?? Promise.resolve(),
     30_000
   )
-  await waitFor("the diff's lines", () => one("[data-file-row]") !== null)
+  await waitFor("the staging list", () => one("[data-stage-row]") !== null)
   await sleep(800)
-  await snap("detail", "unstaged")
+  await snap("detail", "uncommitted")
 
-  log(`${scheme}: the staged tab (the segmented control's thumb under its middle option)`)
-  const unstaged = detailDiffView.get()
-  press(await element("the staged tab", '[data-tab="staged"]'))
-  await waitFor(
-    "the staged diff",
-    () => detailDiffView.get() !== unstaged && detailDiffView.get() !== null
-  )
-  await within(
-    "the staged diff to load",
-    detailDiffView.get()?.probe.loaded() ?? Promise.resolve(),
-    30_000
-  )
-  await sleep(800)
-  await snap("detail", "staged")
-
-  log(`${scheme}: the committed tab`)
+  log(`${scheme}: the committed tab (the segmented control's thumb under its middle option)`)
   const before = detailDiffView.get()
   press(await element("the committed tab", '[data-tab="committed"]'))
   await waitFor(
@@ -1200,6 +1193,190 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
   }
 }
 
+/** Types into a text box so that React hears it, as tasks-check does. */
+function typeInto(input: HTMLTextAreaElement, value: string) {
+  input.focus()
+  input.select()
+  document.execCommand("insertText", false, value)
+  if (input.value !== value) {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+}
+
+/** Opens a checkout's Uncommitted tab and waits for its list and diff. */
+async function uncommittedOf(router: AnyRouter, repo: number, search: Record<string, string>) {
+  const previous = detailDiffView.get()
+  await go(
+    router,
+    "/repos/$repoId/task",
+    { repoId: String(repo) },
+    { ...search, tab: "uncommitted" }
+  )
+  await waitFor(
+    "the Uncommitted diff",
+    () => detailDiffView.get() !== null && detailDiffView.get() !== previous
+  )
+  await within(
+    "the diff to load",
+    detailDiffView.get()?.probe.loaded() ?? Promise.resolve(),
+    WAIT_MS
+  )
+  await element("the staging list", "[data-stage-row]")
+}
+
+async function stagingPhase(router: AnyRouter, queryClient: QueryClient, args: ShotsArgs) {
+  if (args.staging === undefined) throw new Error("no staging sample")
+  for (const next of ["light", "dark"] as const) {
+    await drawIn(next)
+    const sample = args.staging[next]
+    const repo = (await within("adding the sample", backend.repoAdd(sample.app), WAIT_MS))
+      .repository.id
+    // Added behind the page's back: the sidebar lists it once its list is read again.
+    await queryClient.invalidateQueries({ queryKey: queryKeys.repositories })
+    log(`${scheme}: the Uncommitted list`)
+    await uncommittedOf(router, repo, { branch: "main" })
+    await sleep(600)
+    await snap("staging", "list")
+
+    log(`${scheme}: a run ticked by its strip, and one line of another by its number`)
+    const staging = shownStaging.current
+    if (staging === null) throw new Error("no Uncommitted view")
+    staging.revealLine("lines.txt", { side: "deletions", lineNumber: 5 })
+    await sleep(300)
+    staging.toggleRun("lines.txt", { side: "deletions", lineNumber: 5 })
+    staging.toggleLine("lines.txt", { side: "deletions", lineNumber: 15 })
+    await waitFor(
+      "lines.txt to be partly staged, both ticks in",
+      () =>
+        one('[data-stage-row="lines.txt"]')?.dataset["staged"] === "partly" &&
+        staging.pending.get().size === 0
+    )
+    await sleep(400)
+    await snap("staging", "run-and-line-ticked")
+
+    // The button down on new line 16 and moved over new line 17: both drawn as the drag will
+    // make them; then the window loses focus, which drops the drag (nothing is sent).
+    log(`${scheme}: lines dragged over, before the button comes up`)
+    const lines = detailDiffView
+      .get()
+      ?.probe.renderedItems()
+      .find((item) => item.id === "diff:lines.txt")?.element.shadowRoot
+    const cellOf = (number: number) =>
+      lines?.querySelector(`[data-column-number="${number}"][data-line-type="change-addition"]`)
+    const fromCell = cellOf(16)
+    const toCell = cellOf(17)
+    if (fromCell === null || fromCell === undefined || toCell === null || toCell === undefined)
+      throw new Error("lines 16 and 17 of lines.txt are not drawn")
+    for (const [kind, target] of [
+      ["pointerdown", fromCell],
+      ["pointerover", toCell],
+    ] as const) {
+      const box = target.getBoundingClientRect()
+      target.dispatchEvent(
+        new PointerEvent(kind, {
+          bubbles: true,
+          composed: true,
+          button: 0,
+          buttons: 1,
+          clientX: box.left + box.width / 2,
+          clientY: box.top + box.height / 2,
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+        })
+      )
+    }
+    await sleep(200)
+    await snap("staging", "drag-preview")
+    window.dispatchEvent(new Event("blur"))
+    await sleep(100)
+
+    log(`${scheme}: a permission change apart, in the file's header`)
+    staging.revealKey("both.sh")
+    await element("both.sh's permission change", '[data-stage-header-mode="both.sh"]')
+    await sleep(400)
+    await snap("staging", "header-ticks")
+
+    log(`${scheme}: a range of runs across files, with Shift`)
+    staging.clickRun("lines.txt", { side: "deletions", lineNumber: 30 })
+    staging.clickRun("trail.txt", { side: "deletions", lineNumber: 10 }, true)
+    await waitFor(
+      "the range to be staged",
+      () =>
+        one('[data-stage-row="logo.png"]')?.dataset["staged"] === "all" &&
+        staging.pending.get().size === 0
+    )
+    staging.revealLine("trail.txt", { side: "deletions", lineNumber: 10 })
+    await sleep(400)
+    await snap("staging", "range-ticked")
+
+    log(`${scheme}: files read only whole, one run each in the diff`)
+    staging.revealKey("twin.txt")
+    await waitFor(
+      "twin.txt in the diff",
+      () =>
+        detailDiffView
+          .get()
+          ?.probe.renderedItems()
+          .some((item) => item.id === "diff:twin.txt") === true
+    )
+    await sleep(400)
+    await snap("staging", "whole-files")
+
+    log(`${scheme}: a staged change the files no longer show`)
+    hover(
+      await element("the hidden change's words", '[data-stage-hidden="hidden.txt"] [data-info-tip]')
+    )
+    await element("its tooltip", "[data-slot=tooltip-content]")
+    await snap("staging", "hidden-change")
+    leave(
+      await element("the hidden change's words", '[data-stage-hidden="hidden.txt"] [data-info-tip]')
+    )
+    await closePopups()
+
+    log(`${scheme}: the commit's dialog, while it is read and ready`)
+    const held = holdPreviews()
+    try {
+      press(await element("Commit…", '[data-action="commit"]'))
+      await element("the dialog while it is read", '[data-dialog="operation"][data-reading="true"]')
+      await snap("staging", "commit-reading")
+    } finally {
+      held.release()
+    }
+    await element("the dialog ready", '[data-dialog="operation"][data-reading="false"]')
+    const field = one('[data-field="message"]')
+    if (field instanceof HTMLTextAreaElement)
+      typeInto(field, "Keep the sample's lines in step\n\nTicked from the pictures.")
+    press(await element("the staged files' fold", '[data-fold-toggle="staged-files"]'))
+    await sleep(300)
+    await snap("staging", "commit")
+    press(await element("Commit", '[data-action="operation-confirm"]'))
+    await waitFor("the commit to be made", () => one('[data-dialog="operation"]') === null, 30_000)
+    await element("the status pill", "[data-status-pill]")
+    await snap("staging", "committed")
+
+    log(`${scheme}: a checkout in a merge`)
+    await uncommittedOf(router, repo, { branch: "fix/merge" })
+    await element("what stands in the way", "[data-stage-blockers]")
+    await snap("staging", "blocked")
+
+    log(`${scheme}: a detached HEAD`)
+    await uncommittedOf(router, repo, { location: sample.detached })
+    const box = one('[data-stage-row="detached.txt"] input[type="checkbox"]')
+    box?.click()
+    await waitFor(
+      "detached.txt to be staged",
+      () => one('[data-stage-row="detached.txt"]')?.dataset["staged"] === "all"
+    )
+    press(await element("Commit…", '[data-action="commit"]'))
+    await element("the dialog ready", '[data-dialog="operation"][data-reading="false"]')
+    await snap("staging", "detached-commit")
+    press(await element("Cancel", '[data-action="operation-cancel"]'))
+    await waitFor("the dialog to close", () => one('[data-dialog="operation"]') === null)
+  }
+}
+
 export async function runShotsCheck(
   router: AnyRouter,
   queryClient: QueryClient,
@@ -1214,6 +1391,7 @@ export async function runShotsCheck(
     sessions: 80,
     operations: 120,
     commits: 160,
+    staging: 200,
   }[args.phase]
   counters.light = first
   counters.dark = first
@@ -1227,6 +1405,7 @@ export async function runShotsCheck(
     else if (args.phase === "git-missing") await gitMissingPhase(router, args)
     else if (args.phase === "operations") await operationsPhase(router, queryClient, args)
     else if (args.phase === "commits") await commitsPhase(router, queryClient, args)
+    else if (args.phase === "staging") await stagingPhase(router, queryClient, args)
     else await sessionsPhase(router, queryClient, args)
   }
   // No named checks: a picture is taken or the phase stops.

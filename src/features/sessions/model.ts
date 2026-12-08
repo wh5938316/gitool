@@ -1,5 +1,6 @@
 import { lastPart } from "@/features/paths/short-path"
 import { locationLabel } from "@/features/tasks/model"
+import { perLanguage, t } from "@/i18n"
 import type { Location } from "@/lib/bindings/Location"
 import type { OpenWith } from "@/lib/bindings/OpenWith"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
@@ -9,6 +10,7 @@ import type { SessionGroup } from "@/lib/bindings/SessionGroup"
 import type { SessionInfo } from "@/lib/bindings/SessionInfo"
 import type { SessionOpened } from "@/lib/bindings/SessionOpened"
 import type { SessionSource } from "@/lib/bindings/SessionSource"
+import type { TerminalApp } from "@/lib/bindings/TerminalApp"
 
 /**
  * What the session pages show, worked out from what the backend answered. A session is only
@@ -25,29 +27,38 @@ export const SOURCES: Record<SessionSource, { name: string }> = {
 export const SOURCE_ORDER: ReadonlyArray<SessionSource> = ["claudeCode", "claudeDesktop", "codex"]
 
 /**
- * Where "Open session" opens a session, as the status pill names it. The Codex app may be
- * called ChatGPT on the machine (its desktop app keeps `codex://`), so "the Codex app" is what
- * cannot be wrong.
+ * A terminal by name: macOS's own Terminal in the interface's language (终端 in Chinese),
+ * any other by the name the backend gives ("Warp").
  */
-const OPENS_IN: Record<OpenWith, string> = {
-  claudeDesktop: "Claude Desktop",
-  codexApp: "the Codex app",
-  terminal: "a terminal",
-}
+export const terminalName = (terminal: TerminalApp | null, name: string | null) =>
+  terminal === "terminal" ? t("sessions.terminal.system") : name
 
 /**
  * What a session's name says a click on it will do, when it opens the session. A terminal
  * session's says no terminal's name: the one chosen in Settings may change while it shows.
+ * The Codex app may be called ChatGPT on the machine (its desktop app keeps `codex://`), so
+ * "the Codex app" is what cannot be wrong.
  */
 export const openHint = (target: OpenWith) =>
-  target === "terminal" ? "Click to resume in a terminal" : `Click to open in ${OPENS_IN[target]}`
+  target === "terminal"
+    ? t("sessions.open.hintTerminal")
+    : target === "codexApp"
+      ? t("sessions.open.hintCodexApp")
+      : t("sessions.open.hintClaudeDesktop")
 
 /**
  * What the status pill says once "Open session" has handed the session over: to the app, or
  * to the terminal by its name ("Warp").
  */
-export const openedText = (opened: Pick<SessionOpened, "opensWith" | "terminalName">) =>
-  `Handed the session to ${opened.terminalName ?? OPENS_IN[opened.opensWith]}`
+export const openedText = (
+  opened: Pick<SessionOpened, "opensWith" | "terminalName"> & { terminal?: TerminalApp | null }
+) => {
+  const terminal = terminalName(opened.terminal ?? null, opened.terminalName)
+  if (terminal !== null) return t("sessions.open.handedToTerminal", { terminal })
+  if (opened.opensWith === "terminal") return t("sessions.open.handedToATerminal")
+  if (opened.opensWith === "codexApp") return t("sessions.open.handedToCodexApp")
+  return t("sessions.open.handedToClaudeDesktop")
+}
 
 /**
  * Whether "Open session" can be done now: not when the agent deleted the session's record,
@@ -59,56 +70,70 @@ export const canOpenNow = (info: SessionInfo) =>
   !info.recordMissing &&
   !(info.opensWith === "terminal" && !info.directoryExists)
 
-/** What the status pill says when "Open session" failed, with the backend's words. */
+/** What the status pill says when "Open session" failed, with the backend's words (English). */
 export const notOpenedText = (target: OpenWith, reason: string) =>
-  `Could not open in ${OPENS_IN[target]}: ${reason}`
+  target === "terminal"
+    ? t("sessions.open.failedTerminal", { reason })
+    : target === "codexApp"
+      ? t("sessions.open.failedCodexApp", { reason })
+      : t("sessions.open.failedClaudeDesktop", { reason })
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
-const SHORT_UNITS: ReadonlyArray<[string, number]> = [
-  ["yr", 365 * DAY],
-  ["mo", 30 * DAY],
-  ["wk", 7 * DAY],
-  ["d", DAY],
-  ["h", HOUR],
-  ["min", MINUTE],
-]
+const SHORT_UNITS = [
+  ["time.short.years", 365 * DAY],
+  ["time.short.months", 30 * DAY],
+  ["time.short.weeks", 7 * DAY],
+  ["time.short.days", DAY],
+  ["time.short.hours", HOUR],
+  ["time.short.minutes", MINUTE],
+] as const
 
 /** "3 h ago" for a time in milliseconds since 1970, measured from `nowMs`; short for rows. */
 export function shortAgo(ms: number, nowMs: number): string {
   const elapsed = nowMs - ms
-  if (elapsed < MINUTE) return "just now"
+  if (elapsed < MINUTE) return t("time.relative.justNow")
   for (const [unit, size] of SHORT_UNITS)
-    if (elapsed >= size) return `${Math.floor(elapsed / size)} ${unit} ago`
-  return "just now"
+    if (elapsed >= size) return t(unit, { n: Math.floor(elapsed / size) })
+  return t("time.relative.justNow")
 }
 
 // A date and a time formatted apart and joined here: how ICU joins them ("at" or a comma)
 // differs between versions, and a name made from them should read the same everywhere.
-const fullDate = new Intl.DateTimeFormat("en", { dateStyle: "medium" })
-const fullTime = new Intl.DateTimeFormat("en", { timeStyle: "short" })
-const shortDate = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" })
-const shortDateWithYear = new Intl.DateTimeFormat("en", {
-  year: "numeric",
-  month: "short",
-  day: "numeric",
-})
-const clock = new Intl.DateTimeFormat("en", {
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-})
+// Each in the interface's language (English as it always was: "en").
+const fullDate = perLanguage(
+  "en",
+  (locale) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" })
+)
+const fullTime = perLanguage(
+  "en",
+  (locale) => new Intl.DateTimeFormat(locale, { timeStyle: "short" })
+)
+const shortDate = perLanguage(
+  "en",
+  (locale) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" })
+)
+const shortDateWithYear = perLanguage(
+  "en",
+  (locale) => new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric" })
+)
+const clock = perLanguage(
+  "en",
+  (locale) =>
+    new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+)
 
 /** The time in full, for a tooltip: "Dec 6, 2026, 3:04 PM". */
-export const exactTime = (ms: number) => `${fullDate.format(ms)}, ${fullTime.format(ms)}`
+export const exactTime = (ms: number) =>
+  t("time.format.exact", { date: fullDate().format(ms), clock: fullTime().format(ms) })
 
 const yearOf = (time: number) => new Date(time).getFullYear()
 
 /** "Nov 20, 10:41", with the year when it is not this one. */
 export function shortDateTime(ms: number, nowMs: number): string {
-  const date = (yearOf(ms) === yearOf(nowMs) ? shortDate : shortDateWithYear).format(ms)
-  return `${date}, ${clock.format(ms)}`
+  const date = (yearOf(ms) === yearOf(nowMs) ? shortDate : shortDateWithYear)().format(ms)
+  return t("time.format.dateAndClock", { date, clock: clock().format(ms) })
 }
 
 /**
@@ -117,10 +142,12 @@ export function shortDateTime(ms: number, nowMs: number): string {
  */
 export function sessionName(info: SessionInfo, nowMs: number): string {
   if (info.title !== null && info.title.trim() !== "") return info.title
-  const folder = info.directory === "" ? "an unknown folder" : lastPart(info.directory)
-  const time = info.startedAt ?? info.lastActiveAt
-  const when = time === null ? "" : `, ${shortDateTime(time, nowMs)}`
-  return `${SOURCES[info.source].name} in ${folder}${when}`
+  const folder = info.directory === "" ? t("sessions.name.unknownFolder") : lastPart(info.directory)
+  const source = SOURCES[info.source].name
+  const started = info.startedAt ?? info.lastActiveAt
+  return started === null
+    ? t("sessions.name.untimed", { source, folder })
+    : t("sessions.name.timed", { source, folder, time: shortDateTime(started, nowMs) })
 }
 
 /** The checkout `directory` is in: the one whose path is its longest prefix. */
@@ -142,7 +169,7 @@ export function locationOf(
  * ("main checkout", a worktree's folder), any other by its last part. Whole on hover.
  */
 export function folderLabel(directory: string, locations: ReadonlyArray<Location>): string {
-  if (directory === "") return "no folder"
+  if (directory === "") return t("sessions.folder.none")
   const location = locationOf(directory, locations)
   return location !== undefined && location.path === directory
     ? locationLabel(location)
@@ -157,22 +184,29 @@ export function sessionFlags(
   if (info.binding !== null)
     flags.push({
       flag: "moved",
-      label: "moved",
-      why: `Moved to ${info.binding.branch} by hand; "Put back" in its menu undoes that.`,
+      label: t("sessions.flag.moved"),
+      why: t("sessions.flag.movedWhy", { branch: info.binding.branch }),
     })
   if (info.deletedInApp)
-    flags.push({ flag: "deleted", label: "deleted", why: "Deleted in Claude Code Desktop." })
+    flags.push({
+      flag: "deleted",
+      label: t("sessions.flag.deleted"),
+      why: t("sessions.flag.deletedWhy"),
+    })
   if (info.archived)
     flags.push({
       flag: "archived",
-      label: "archived",
-      why: `Archived in ${info.source === "codex" ? "Codex" : "Claude Code Desktop"}.`,
+      label: t("sessions.flag.archived"),
+      why:
+        info.source === "codex"
+          ? t("sessions.flag.archivedInCodex")
+          : t("sessions.flag.archivedInDesktop"),
     })
   if (info.recordMissing)
     flags.push({
       flag: "record-gone",
-      label: "record gone",
-      why: "The agent has deleted its record of this session; gitool keeps the link.",
+      label: t("sessions.flag.recordGone"),
+      why: t("sessions.flag.recordGoneWhy"),
     })
   return flags
 }
@@ -334,4 +368,4 @@ export function groupFor(
 export type SessionTarget = { kind: "task"; branch: string } | { kind: "location"; path: string }
 
 /** "3 sessions", "1 session". */
-export const sessionCount = (count: number) => `${count} ${count === 1 ? "session" : "sessions"}`
+export const sessionCount = (count: number) => t("sessions.count.total", { count })

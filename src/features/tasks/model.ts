@@ -1,3 +1,4 @@
+import { perLanguage, t } from "@/i18n"
 import type { BaseComparison } from "@/lib/bindings/BaseComparison"
 import type { Branch } from "@/lib/bindings/Branch"
 import type { Location } from "@/lib/bindings/Location"
@@ -72,31 +73,35 @@ export function findTask(
  * (a worktree inside the main checkout too); the whole path is one hover away.
  */
 export function locationLabel(location: Location): string {
-  if (location.isMain) return location.bare ? "bare repository" : "main checkout"
+  if (location.isMain) return location.bare ? t("tasks.location.bare") : t("tasks.location.main")
   const parts = location.path.split("/").filter((part) => part !== "")
   return parts.at(-1) ?? location.path
 }
 
 export type CountPart = { kind: keyof StatusCounts; count: number; label: string }
 
-const COUNT_WORDS: Record<keyof StatusCounts, string> = {
-  staged: "staged",
-  unstaged: "unstaged",
-  untracked: "untracked",
-  conflicted: "conflicted",
-}
+const COUNT_WORDS = {
+  staged: "tasks.counts.staged",
+  unstaged: "tasks.counts.unstaged",
+  untracked: "tasks.counts.untracked",
+  conflicted: "tasks.counts.conflicted",
+} as const satisfies Record<keyof StatusCounts, string>
 
 /** The non-zero parts of a location's counts, in a fixed order. */
 export function countParts(counts: StatusCounts): Array<CountPart> {
   return (["conflicted", "staged", "unstaged", "untracked"] as const)
     .filter((kind) => counts[kind] > 0)
-    .map((kind) => ({ kind, count: counts[kind], label: `${counts[kind]} ${COUNT_WORDS[kind]}` }))
+    .map((kind) => ({
+      kind,
+      count: counts[kind],
+      label: t(COUNT_WORDS[kind], { n: counts[kind] }),
+    }))
 }
 
 /** "2 staged · 1 unstaged · 3 untracked", or "clean". */
 export function describeCounts(counts: StatusCounts): string {
   const parts = countParts(counts)
-  return parts.length === 0 ? "clean" : parts.map((part) => part.label).join(" · ")
+  return parts.length === 0 ? t("tasks.counts.clean") : parts.map((part) => part.label).join(" · ")
 }
 
 /** How many files have uncommitted changes of any kind. */
@@ -119,10 +124,12 @@ export function hasChanges(counts: StatusCounts | null): boolean {
 export function describeAgainstBase(comparison: BaseComparison | null): string {
   if (comparison === null) return ""
   const { ahead, behind } = comparison
-  if (ahead === 0 && behind === 0) return "even with base"
-  if (comparison.merged) return `merged · ${behind} behind`
-  if (ahead === 0) return `${behind} behind`
-  return behind === 0 ? `${ahead} ahead` : `${ahead} ahead, ${behind} behind`
+  if (ahead === 0 && behind === 0) return t("tasks.base.even")
+  if (comparison.merged) return t("tasks.base.mergedBehind", { behind })
+  if (ahead === 0) return t("tasks.base.behind", { behind })
+  return behind === 0
+    ? t("tasks.base.ahead", { ahead })
+    : t("tasks.base.aheadBehind", { ahead, behind })
 }
 
 /**
@@ -131,17 +138,20 @@ export function describeAgainstBase(comparison: BaseComparison | null): string {
  */
 export function describeUpstream(branch: Branch): string {
   const { upstream } = branch
-  if (upstream === null) return "not pushed yet"
-  if (!upstream.ownName) return `not pushed yet; follows ${upstream.name} until its first push`
-  if (upstream.gone) return `${upstream.name} is gone from the remote`
-  const parts = [
-    upstream.ahead > 0 ? `${upstream.ahead} to push` : "",
-    upstream.behind > 0 ? `${upstream.behind} to pull` : "",
-  ].filter((part) => part !== "")
-  return parts.length === 0 ? "up to date" : parts.join(", ")
+  if (upstream === null) return t("tasks.upstream.notPushed")
+  if (!upstream.ownName) return t("tasks.upstream.followsOther", { upstream: upstream.name })
+  if (upstream.gone) return t("tasks.upstream.gone", { upstream: upstream.name })
+  const { ahead, behind } = upstream
+  if (ahead > 0 && behind > 0) return t("tasks.upstream.pushAndPull", { ahead, behind })
+  if (ahead > 0) return t("tasks.upstream.toPush", { ahead })
+  if (behind > 0) return t("tasks.upstream.toPull", { behind })
+  return t("tasks.upstream.upToDate")
 }
 
-const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" })
+const relative = perLanguage(
+  "en",
+  (locale) => new Intl.RelativeTimeFormat(locale, { numeric: "auto" })
+)
 const UNITS: ReadonlyArray<[Intl.RelativeTimeFormatUnit, number]> = [
   ["year", 365 * 24 * 3600],
   ["month", 30 * 24 * 3600],
@@ -155,22 +165,31 @@ const UNITS: ReadonlyArray<[Intl.RelativeTimeFormatUnit, number]> = [
 export function relativeTime(seconds: number, nowMs: number): string {
   const elapsed = nowMs / 1000 - seconds
   for (const [unit, size] of UNITS) {
-    if (Math.abs(elapsed) >= size) return relative.format(-Math.trunc(elapsed / size), unit)
+    if (Math.abs(elapsed) >= size) return relative().format(-Math.trunc(elapsed / size), unit)
   }
-  return "just now"
+  return t("time.relative.justNow")
 }
 
-export const TASK_STATUSES: ReadonlyArray<{ value: TaskStatus; label: string }> = [
-  { value: "todo", label: "To do" },
-  { value: "inProgress", label: "In progress" },
-  { value: "inReview", label: "In review" },
-  { value: "blocked", label: "Blocked" },
-  { value: "done", label: "Done" },
-]
+/** The statuses a task can have, each label in the interface's language when it is read. */
+export const TASK_STATUSES: ReadonlyArray<{ value: TaskStatus; label: string }> = (
+  [
+    { value: "todo", key: "tasks.status.todo" },
+    { value: "inProgress", key: "tasks.status.inProgress" },
+    { value: "inReview", key: "tasks.status.inReview" },
+    { value: "blocked", key: "tasks.status.blocked" },
+    { value: "done", key: "tasks.status.done" },
+  ] as const
+).map(({ value, key }) => ({
+  value,
+  get label() {
+    return t(key)
+  },
+}))
 
 export function statusLabel(status: TaskStatus | null): string {
-  return TASK_STATUSES.find((entry) => entry.value === status)?.label ?? "No status"
+  return TASK_STATUSES.find((entry) => entry.value === status)?.label ?? t("tasks.status.none")
 }
 
 /** A short form of a commit id. */
-export const shortId = (id: string | null) => (id === null ? "no commit" : id.slice(0, 7))
+export const shortId = (id: string | null) =>
+  id === null ? t("tasks.commit.none") : id.slice(0, 7)

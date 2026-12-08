@@ -332,28 +332,40 @@ const manifest = {
         },
       }
     : {}),
-  // What each kind of diff must list: "<status> <path>" (renames: "<from> -> <to>").
+  // What each kind of diff must list: "<status> <path>" (renames: "<from> -> <to>"). A
+  // checkout's Uncommitted diff is HEAD against its files, staged or not, untracked ones
+  // included, and finds no renames (a moved file is a deletion and an addition).
   diffs: {
-    unstaged: {
+    uncommitted: {
       location: wt("login"),
       files: [
         "modified src/app.ts",
+        "added src/login.ts",
         "added assets/logo.png",
         "added src/login/form.tsx",
         "added src/login/style.css",
       ],
       binary: ["assets/logo.png"],
     },
-    staged: {
+    uncommittedMain: {
       location: repo,
-      files: ["modified README.md", "renamed rename-me.txt -> renamed.txt"],
+      files: [
+        "modified README.md",
+        "deleted rename-me.txt",
+        "added renamed.txt",
+        "modified src/app.ts",
+        "added notes/todo 1.md",
+        "added 新文件.txt",
+      ],
     },
-    stagedOverLimit: {
+    uncommittedOverLimit: {
       location: wt("rename"),
       files: [
-        "renamed data/big.json -> data/large.json",
+        "deleted data/big.json",
+        "added data/large.json",
         "modified docs/guide.md",
-        "renamed src/util.ts -> src/utils/index.ts",
+        "deleted src/util.ts",
+        "added src/utils/index.ts",
       ],
       tooLarge: "data/large.json",
     },

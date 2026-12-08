@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router"
 import type * as React from "react"
 import { useMemo, useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { ArrowLeftIcon, ChatBotIcon, CodeBranchIcon, FolderIcon } from "@/components/icons"
@@ -41,12 +42,6 @@ import type { Location } from "@/lib/bindings/Location"
 import type { SessionInfo } from "@/lib/bindings/SessionInfo"
 import { cn } from "@/lib/utils"
 
-const WHY: Partial<Record<GroupItem["group"], string>> = {
-  none: "Sessions that recorded no branch to go by: none at all, a detached checkout, or GitButler's workspace branch. Move one to a task from its menu.",
-  elsewhere:
-    "Sessions whose folder is in no checkout git lists now: a worktree since removed, a folder since deleted, or a session moved here by hand from elsewhere.",
-}
-
 /** A group's head: the task (to its page), the gone branch, or the checkout; count and time. */
 function GroupHead({
   item,
@@ -63,6 +58,7 @@ function GroupHead({
   style: React.CSSProperties
   first: boolean
 }) {
+  const { t } = useTranslation()
   const location =
     item.group === "location"
       ? locations.find((candidate) => candidate.path === item.groupKey)
@@ -99,9 +95,9 @@ function GroupHead({
             <span className="min-w-0 truncate text-fg-2">{item.groupKey}</span>
             <Tooltip>
               <TooltipTrigger render={<Badge variant="secondary" data-badge="branch-gone" />}>
-                gone
+                {t("sessions.group.branchGone")}
               </TooltipTrigger>
-              <TooltipContent>No branch is called that any more.</TooltipContent>
+              <TooltipContent>{t("sessions.group.branchGoneWhy")}</TooltipContent>
             </Tooltip>
           </>
         ) : item.group === "location" ? (
@@ -112,14 +108,20 @@ function GroupHead({
             />
             {location?.branch !== null && location?.branch !== undefined && (
               <span className="min-w-0 truncate font-normal text-muted-foreground">
-                on {location.branch}
+                {t("sessions.group.onBranch", { branch: location.branch })}
               </span>
             )}
           </>
         ) : (
           <>
-            <span>{item.group === "none" ? "No task" : "In no checkout now"}</span>
-            <InfoTip>{WHY[item.group]}</InfoTip>
+            <span>
+              {item.group === "none" ? t("sessions.views.noTask") : t("sessions.group.elsewhere")}
+            </span>
+            <InfoTip>
+              {item.group === "none"
+                ? t("sessions.group.noTaskWhy")
+                : t("sessions.group.elsewhereWhy")}
+            </InfoTip>
           </>
         )}
       </span>
@@ -137,7 +139,9 @@ function GroupHead({
 
 /** The branches a session worked on, for a row listed by checkout. */
 function Branches({ names }: { names: ReadonlyArray<string> | undefined }) {
-  if (names === undefined || names.length === 0) return <span className="text-faint">no task</span>
+  const { t } = useTranslation()
+  if (names === undefined || names.length === 0)
+    return <span className="text-faint">{t("sessions.row.noTask")}</span>
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="min-w-0 truncate" data-session-branches />}>
@@ -164,6 +168,7 @@ export function RepositorySessionsPage({
   view: SessionView
   onView: (view: SessionView) => void
 }) {
+  const { t } = useTranslation()
   const overview = useOverview(repositoryId)
   const now = useNow()
   const shape = overview.data === undefined ? undefined : shapeKey(overview.data)
@@ -203,10 +208,13 @@ export function RepositorySessionsPage({
 
   const data = list.data
   const views = [
-    { value: "tasks", label: "By task" },
-    { value: "none", label: `No task · ${data?.withoutTask.count ?? 0}` },
-    { value: "gone", label: `Gone branches · ${data?.goneBranches.length ?? 0}` },
-    { value: "locations", label: "By checkout" },
+    { value: "tasks", label: t("sessions.views.byTask") },
+    { value: "none", label: `${t("sessions.views.noTask")} · ${data?.withoutTask.count ?? 0}` },
+    {
+      value: "gone",
+      label: `${t("sessions.views.goneBranches")} · ${data?.goneBranches.length ?? 0}`,
+    },
+    { value: "locations", label: t("sessions.views.byCheckout") },
   ] as const satisfies ReadonlyArray<{ value: SessionView; label: string }>
 
   const render = (item: ListItem, style: React.CSSProperties, index: number) =>
@@ -243,7 +251,7 @@ export function RepositorySessionsPage({
         onPutBack={() => {
           bind.mutate(
             { session: item.info.key, branch: null },
-            { onSuccess: () => announce("Put back: placed by its folders and branches again") }
+            { onSuccess: () => announce(t("sessions.menu.putBackDone")) }
           )
         }}
       />
@@ -255,13 +263,9 @@ export function RepositorySessionsPage({
         className="pl-2.5"
         actions={
           <>
-            <InfoTip>
-              Sessions are matched to tasks by the folder they ran in and the branch they recorded,
-              each time this is shown; a session moved by hand stays where it was put. What a
-              session said is never read.
-            </InfoTip>
+            <InfoTip>{t("sessions.page.help")}</InfoTip>
             <Segmented
-              label="List the sessions"
+              label={t("sessions.page.listBy")}
               value={view}
               options={views}
               onChange={onView}
@@ -277,7 +281,7 @@ export function RepositorySessionsPage({
               <Link
                 to="/repos/$repoId"
                 params={{ repoId: String(repository.id) }}
-                aria-label="Back to the task list"
+                aria-label={t("sessions.page.backLabel")}
                 data-action="back"
                 data-back
                 className={buttonVariants({ variant: "ghost", size: "icon" })}
@@ -286,9 +290,12 @@ export function RepositorySessionsPage({
           >
             <ArrowLeftIcon />
           </TooltipTrigger>
-          <TooltipContent side="bottom">Back to tasks</TooltipContent>
+          <TooltipContent side="bottom">{t("sessions.page.back")}</TooltipContent>
         </Tooltip>
-        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
+        <nav
+          aria-label={t("sessions.page.breadcrumb")}
+          className="flex min-w-0 items-center gap-1.5 text-sm"
+        >
           <Link
             to="/repos/$repoId"
             params={{ repoId: String(repository.id) }}
@@ -297,7 +304,7 @@ export function RepositorySessionsPage({
             {repository.name}
           </Link>
           <span className="text-faint">/</span>
-          <h1 className="shrink-0 font-semibold">Sessions</h1>
+          <h1 className="shrink-0 font-semibold">{t("sessions.page.title")}</h1>
           {data !== undefined && (
             <span className="text-xs text-muted-foreground tabular-nums" data-session-total>
               {data.total}
@@ -332,15 +339,13 @@ export function RepositorySessionsPage({
           </ListCard>
         ) : list.isError ? (
           <ErrorNotice
-            title="Could not read the sessions"
+            title={t("sessions.list.unreadable")}
             message={messageOf(list.error)}
             paths={[repository.path]}
           />
         ) : items.length === 0 ? (
-          <EmptyState data-state="empty" icon={<ChatBotIcon />} title={EMPTY[view]}>
-            {view === "tasks" || view === "locations"
-              ? "Sessions of Claude Code, Claude Code Desktop and Codex show here once a scan has found them (Settings has Scan now)."
-              : undefined}
+          <EmptyState data-state="empty" icon={<ChatBotIcon />} title={t(EMPTY[view])}>
+            {view === "tasks" || view === "locations" ? t("sessions.list.emptyHelp") : undefined}
           </EmptyState>
         ) : (
           <ListCard className="overflow-hidden">
@@ -366,9 +371,9 @@ export function RepositorySessionsPage({
   )
 }
 
-const EMPTY: Record<SessionView, string> = {
-  tasks: "No sessions on a task of this repository yet",
-  none: "Every session here has a task",
-  gone: "No sessions on branches that are gone",
-  locations: "No sessions in a checkout of this repository yet",
-}
+const EMPTY = {
+  tasks: "sessions.empty.tasks",
+  none: "sessions.empty.none",
+  gone: "sessions.empty.gone",
+  locations: "sessions.empty.locations",
+} as const satisfies Record<SessionView, string>

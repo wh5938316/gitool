@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Trans, useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
 import {
@@ -12,7 +13,7 @@ import { InfoTip } from "@/components/info-tip"
 import { ListCard, ROW, SectionHead } from "@/components/page"
 import { MenuRow } from "@/components/row-menu"
 import { Dot } from "@/components/status"
-import { copyAndAnnounce } from "@/components/status-pill"
+import { copyAndSay } from "@/components/status-pill"
 import { Button } from "@/components/ui/button"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
@@ -28,7 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { formatBytes, formatCount } from "@/features/diff/format"
 import { messageOf } from "@/features/diff/load"
 import { PathLabel } from "@/features/paths/PathLabel"
-import { SOURCE_ORDER, SOURCES } from "@/features/sessions/model"
+import { SOURCE_ORDER, SOURCES, terminalName } from "@/features/sessions/model"
 import {
   useScanNow,
   useSessionRoots,
@@ -47,25 +48,23 @@ import type { SessionRootStatus } from "@/lib/bindings/SessionRootStatus"
 import type { SessionSource } from "@/lib/bindings/SessionSource"
 import type { SkipCounts } from "@/lib/bindings/SkipCounts"
 import type { TerminalChoice } from "@/lib/bindings/TerminalChoice"
+import type { TerminalOption } from "@/lib/bindings/TerminalOption"
 import { cn } from "@/lib/utils"
 
 /** What each count of passed-over records is, in words (counts only, never a record). */
-const SKIPPED: Record<keyof SkipCounts, [string, string]> = {
-  badLines: ["line that is not a record", "lines that are not records"],
-  partialLines: ["line still being written", "lines still being written"],
-  oversizedLines: ["line over the size limit", "lines over the size limit"],
-  foreignLines: [
-    "line carried over from another session",
-    "lines carried over from other sessions",
-  ],
-  sidechainLines: ["subagent line", "subagent lines"],
-  unrecognizedFiles: ["file with no session in it", "files with no session in them"],
-  unreadableFiles: ["file that could not be read", "files that could not be read"],
-  emptyFiles: ["empty file", "empty files"],
-  childThreads: ["thread started by another (not shown)", "threads started by others (not shown)"],
-  recordsWithoutSessionId: ["Desktop record with no session", "Desktop records with no session"],
-  unknownDeletions: ["deletion of a session never seen", "deletions of sessions never seen"],
-}
+const SKIPPED = {
+  badLines: "sessions.skipped.badLines",
+  partialLines: "sessions.skipped.partialLines",
+  oversizedLines: "sessions.skipped.oversizedLines",
+  foreignLines: "sessions.skipped.foreignLines",
+  sidechainLines: "sessions.skipped.sidechainLines",
+  unrecognizedFiles: "sessions.skipped.unrecognizedFiles",
+  unreadableFiles: "sessions.skipped.unreadableFiles",
+  emptyFiles: "sessions.skipped.emptyFiles",
+  childThreads: "sessions.skipped.childThreads",
+  recordsWithoutSessionId: "sessions.skipped.recordsWithoutSessionId",
+  unknownDeletions: "sessions.skipped.unknownDeletions",
+} as const satisfies Record<keyof SkipCounts, string>
 
 const SKIP_KINDS: ReadonlyArray<keyof SkipCounts> = [
   "badLines",
@@ -87,17 +86,41 @@ const PLACEHOLDERS: Record<SessionSource, string> = {
   codex: "/Users/you/.codex",
 }
 
-const plural = (count: number, one: string, many: string) =>
-  `${formatCount(count)} ${count === 1 ? one : many}`
+/** How long a scan took: "340 ms", "2.5 s". */
+const duration = (ms: number) =>
+  ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`
 
 /** What the last scan did, a line per source. */
 function ScanDetails({ last }: { last: ScanSummary }) {
+  const { t } = useTranslation()
   return (
     <ul className="flex flex-col gap-1.5 text-cap text-fg-2" data-scan-details>
       {last.sources.map((source) => {
         const skipped = SKIP_KINDS.filter((kind) => source.skipped[kind] > 0).map((kind) =>
-          plural(source.skipped[kind], ...SKIPPED[kind])
+          t(SKIPPED[kind], { count: source.skipped[kind] })
         )
+        const folders = t("sessions.scan.folders", { count: source.roots })
+        const files = t("sessions.scan.files", { count: source.files })
+        const read = formatCount(source.filesRead)
+        const unchanged = formatCount(source.filesUnchanged)
+        const parts = [
+          source.rootsMissing > 0
+            ? t("sessions.scan.foldersMissing", {
+                folders,
+                missing: formatCount(source.rootsMissing),
+              })
+            : folders,
+          source.filesGone > 0
+            ? t("sessions.scan.filesGone", {
+                files,
+                read,
+                unchanged,
+                gone: formatCount(source.filesGone),
+              })
+            : t("sessions.scan.filesRead", { files, read, unchanged }),
+          t("sessions.scan.bytesRead", { size: formatBytes(source.bytesRead) }),
+          t("sessions.scan.sessionsChanged", { count: source.sessionsTouched }),
+        ]
         return (
           <li
             key={source.source}
@@ -107,19 +130,14 @@ function ScanDetails({ last }: { last: ScanSummary }) {
             <span>
               <span className="font-medium text-fg">{SOURCES[source.source].name}</span>
               {" · "}
-              {plural(source.roots, "folder", "folders")}
-              {source.rootsMissing > 0 && ` (${formatCount(source.rootsMissing)} missing)`}
-              {" · "}
-              {plural(source.files, "file", "files")}: {formatCount(source.filesRead)} read,{" "}
-              {formatCount(source.filesUnchanged)} unchanged
-              {source.filesGone > 0 && `, ${formatCount(source.filesGone)} gone`}
-              {" · "}
-              {formatBytes(source.bytesRead)} read
-              {" · "}
-              {plural(source.sessionsTouched, "session", "sessions")} added or changed
+              {parts.join(" · ")}
             </span>
             {skipped.length > 0 && (
-              <span className="text-muted-foreground">Passed over: {skipped.join(", ")}</span>
+              <span className="text-muted-foreground">
+                {t("sessions.scan.passedOver", {
+                  list: skipped.join(t("common.list.separator")),
+                })}
+              </span>
             )}
           </li>
         )
@@ -130,6 +148,7 @@ function ScanDetails({ last }: { last: ScanSummary }) {
 
 /** Whether a scan runs and how far it got, what the last one found, and Scan now. */
 function ScanRow({ status, now }: { status: ScanStatus | null; now: number }) {
+  const { t } = useTranslation()
   const scan = useScanNow()
   const last = status?.last ?? null
   const state =
@@ -139,28 +158,28 @@ function ScanRow({ status, now }: { status: ScanStatus | null; now: number }) {
       "…"
     ) : status.running ? (
       status.progress === null ? (
-        "Scanning…"
+        t("sessions.scan.scanning")
       ) : (
-        <>
-          Scanning… {plural(status.progress.filesSeen, "file", "files")} looked at,{" "}
-          {formatCount(status.progress.filesRead)} read ({formatBytes(status.progress.bytesRead)}).
-        </>
+        t("sessions.scan.progress", {
+          count: status.progress.filesSeen,
+          read: formatCount(status.progress.filesRead),
+          size: formatBytes(status.progress.bytesRead),
+        })
       )
     ) : status.pending ? (
-      "A scan is about to start."
+      t("sessions.scan.pending")
     ) : last === null ? (
-      "No scan since gitool started."
+      t("sessions.scan.none")
     ) : (
-      <>
-        <TimeAgo ms={last.startedAt} now={now} what="Started" />:{" "}
-        {/* Both counts leave out threads started by another thread (see ScanSummary). */}
-        {plural(last.sessionsTotal, "session", "sessions")} in the index; this scan added{" "}
-        {formatCount(last.sessionsNew)} and took{" "}
-        {last.durationMs < 1000
-          ? `${Math.round(last.durationMs)} ms`
-          : `${(last.durationMs / 1000).toFixed(1)} s`}
-        .
-      </>
+      // Both counts leave out threads started by another thread (see ScanSummary).
+      <Trans
+        i18nKey="sessions.scan.last"
+        count={last.sessionsTotal}
+        values={{ added: formatCount(last.sessionsNew), duration: duration(last.durationMs) }}
+        components={{
+          when: <TimeAgo ms={last.startedAt} now={now} what={t("sessions.scan.started")} />,
+        }}
+      />
     )
   return (
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- a pointer shortcut only: the fold's own toggle button is the keyboard's and screen readers' control (rule 13)
@@ -174,7 +193,7 @@ function ScanRow({ status, now }: { status: ScanStatus | null; now: number }) {
     >
       <div className="flex min-w-0 items-center gap-4">
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-fg">Last scan</div>
+          <div className="text-sm font-medium text-fg">{t("sessions.scan.title")}</div>
           <div className="mt-0.5 text-cap text-pretty text-muted-foreground" data-scan-says>
             {description}
           </div>
@@ -189,21 +208,25 @@ function ScanRow({ status, now }: { status: ScanStatus | null; now: number }) {
           }}
         >
           <RefreshClockwiseIcon className={cn(status?.running === true && "animate-spin")} />
-          {status?.running === true ? "Scanning…" : "Scan now"}
+          {status?.running === true ? t("sessions.scan.scanning") : t("sessions.scan.now")}
         </Button>
       </div>
       {last?.error !== null && last?.error !== undefined && (
-        <ErrorNotice title="The last scan stopped early" message={last.error} className="my-1" />
+        <ErrorNotice
+          title={t("sessions.scan.stoppedEarly")}
+          message={last.error}
+          className="my-1"
+        />
       )}
       {scan.isError && (
         <ErrorNotice
-          title="Could not start a scan"
+          title={t("sessions.scan.couldNotStart")}
           message={messageOf(scan.error)}
           className="my-1"
         />
       )}
       {last !== null && (
-        <Fold label="What it read" defaultOpen={false} data-scan-fold="">
+        <Fold label={t("sessions.scan.details")} defaultOpen={false} data-scan-fold="">
           <ScanDetails last={last} />
         </Fold>
       )}
@@ -221,16 +244,17 @@ function RootRow({
   onRemove: () => void
   busy: boolean
 }) {
+  const { t } = useTranslation()
   const items = (
     <>
       <DropdownMenuItem
         data-action="copy-root-path"
         onClick={() => {
-          void copyAndAnnounce(root.path, "the path")
+          void copyAndSay(root.path, t("common.copy.pathCopied"), t("common.copy.pathNotCopied"))
         }}
       >
         <CloneIcon />
-        Copy path
+        {t("common.menu.copyPath")}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem
@@ -240,13 +264,13 @@ function RootRow({
         onClick={onRemove}
       >
         <TrashIcon />
-        Stop scanning this folder
+        {t("sessions.roots.stop")}
       </DropdownMenuItem>
     </>
   )
   return (
     <MenuRow
-      label={`Actions for ${root.path}`}
+      label={t("common.row.actions", { name: root.path })}
       items={items}
       render={
         <div
@@ -265,13 +289,13 @@ function RootRow({
       </div>
       {root.exists ? (
         <span className="flex shrink-0 items-center gap-1.5 text-xs text-fg-2">
-          <Dot tone="ok" label="Found" />
-          found
+          <Dot tone="ok" label={t("sessions.roots.foundLabel")} />
+          {t("sessions.roots.found")}
         </span>
       ) : (
         <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <Dot tone="off" label="Not there" />
-          not there
+          <Dot tone="off" label={t("sessions.roots.missingLabel")} />
+          {t("sessions.roots.missing")}
         </span>
       )}
     </MenuRow>
@@ -280,6 +304,7 @@ function RootRow({
 
 /** A folder added by hand: which agent's it is, and where (typed, or chosen in a dialog). */
 function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
+  const { t } = useTranslation()
   const set = useSetSessionRoots()
   const [source, setSource] = useState<SessionSource>("claudeCode")
   const [typed, setTyped] = useState("")
@@ -303,7 +328,7 @@ function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
       data-scroll-key="setting:root-add"
       onClick={toggleFoldOnClick}
     >
-      <Fold label="Add a folder" defaultOpen={false} data-root-add="">
+      <Fold label={t("sessions.roots.add")} defaultOpen={false} data-root-add="">
         <form
           className="flex flex-col gap-2"
           onSubmit={(event) => {
@@ -312,7 +337,7 @@ function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
           }}
         >
           <Segmented
-            label="Whose records"
+            label={t("sessions.roots.whose")}
             value={source}
             options={SOURCE_ORDER.map((value) => ({ value, label: SOURCES[value].name }))}
             onChange={setSource}
@@ -325,7 +350,7 @@ function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
                 setTyped(event.target.value)
               }}
               placeholder={PLACEHOLDERS[source]}
-              aria-label="Folder to scan"
+              aria-label={t("sessions.roots.folder")}
               className="max-w-md flex-1 basis-60 font-mono text-cap"
               data-root-input=""
             />
@@ -335,13 +360,15 @@ function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
               data-action="root-choose"
               disabled={set.isPending}
               onClick={() => {
-                void backend.pickFolder(`Choose a ${SOURCES[source].name} folder`).then((path) => {
-                  if (typeof path === "string") setTyped(path)
-                })
+                void backend
+                  .pickFolder(t("sessions.roots.pickerTitle", { source: SOURCES[source].name }))
+                  .then((path) => {
+                    if (typeof path === "string") setTyped(path)
+                  })
               }}
             >
               <FolderSearchIcon />
-              Choose…
+              {t("sessions.roots.choose")}
             </Button>
             <Button
               type="submit"
@@ -350,13 +377,13 @@ function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
               disabled={set.isPending || typed.trim() === ""}
             >
               <PlusIcon />
-              Add
+              {t("sessions.roots.addButton")}
             </Button>
           </div>
         </form>
         {set.isError && (
           <ErrorNotice
-            title="Not added"
+            title={t("sessions.roots.notAdded")}
             message={messageOf(set.error)}
             className="mt-2"
             data-root-error=""
@@ -367,6 +394,9 @@ function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
   )
 }
 
+/** A terminal by name: macOS's own Terminal in the interface's language, the others as named. */
+const nameOf = (option: TerminalOption) => terminalName(option.terminal, option.name) ?? option.name
+
 /**
  * The terminal a session started in a terminal is resumed in ("Open session"). The list is
  * the one there was when the select opened: a look at what is installed that lands while it
@@ -375,6 +405,7 @@ function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
  * uses another terminal instead).
  */
 function TerminalRow() {
+  const { t } = useTranslation()
   const terminals = useTerminals()
   const set = useSetTerminal()
   const [frozen, setFrozen] = useState<TerminalChoice | null>(null)
@@ -384,21 +415,24 @@ function TerminalRow() {
     <SettingRow
       data-scroll-key="setting:terminal"
       data-terminal-setting={shown?.chosen ?? ""}
-      name="Terminal"
-      description="Where a session started in a terminal resumes when opened."
+      name={t("sessions.terminal.row")}
+      description={t("sessions.terminal.help")}
       className="items-center"
     >
       {shown === undefined ? (
         terminals.isError ? (
           <span role="alert" className="text-cap text-err">
-            Could not look: {messageOf(terminals.error)}
+            {t("sessions.terminal.unreadable", { reason: messageOf(terminals.error) })}
           </span>
         ) : (
           <Skeleton className="h-7 w-40" />
         )
       ) : (
         <Select
-          items={shown.terminals.map((option) => ({ value: option.terminal, label: option.name }))}
+          items={shown.terminals.map((option) => ({
+            value: option.terminal,
+            label: nameOf(option),
+          }))}
           value={shown.chosen}
           onOpenChange={(open) => {
             setFrozen(open ? (terminals.data ?? null) : null)
@@ -409,7 +443,7 @@ function TerminalRow() {
           }}
         >
           <SelectTrigger
-            aria-label="Terminal"
+            aria-label={t("sessions.terminal.row")}
             data-terminal-select
             aria-invalid={chosen?.installed === false || set.isError || undefined}
             className="w-40"
@@ -417,8 +451,10 @@ function TerminalRow() {
             <SelectValue>
               {() => (
                 <>
-                  {chosen?.installed === false && <Dot tone="err" label="Not installed" />}
-                  {chosen?.name ?? shown.chosen}
+                  {chosen?.installed === false && (
+                    <Dot tone="err" label={t("sessions.terminal.notInstalledLabel")} />
+                  )}
+                  {chosen === undefined ? shown.chosen : nameOf(chosen)}
                 </>
               )}
             </SelectValue>
@@ -432,9 +468,11 @@ function TerminalRow() {
                 data-terminal-option={option.terminal}
                 data-installed={String(option.installed)}
               >
-                {option.name}
+                {nameOf(option)}
                 {!option.installed && (
-                  <span className="ml-auto pl-3 text-cap text-faint">not installed</span>
+                  <span className="ml-auto pl-3 text-cap text-faint">
+                    {t("sessions.terminal.notInstalled")}
+                  </span>
                 )}
               </SelectItem>
             ))}
@@ -443,12 +481,12 @@ function TerminalRow() {
       )}
       {chosen?.installed === false && (
         <span data-terminal-missing className="text-cap text-err">
-          {chosen.name} is not installed: sessions will not open.
+          {t("sessions.terminal.chosenMissing", { terminal: nameOf(chosen) })}
         </span>
       )}
       {set.isError && (
         <span role="alert" className="text-cap text-err">
-          Not changed: {messageOf(set.error)}
+          {t("sessions.terminal.notChanged", { reason: messageOf(set.error) })}
         </span>
       )}
     </SettingRow>
@@ -461,6 +499,7 @@ function TerminalRow() {
  * terminal sessions started in a terminal resume in.
  */
 export function SessionSettings() {
+  const { t } = useTranslation()
   const roots = useSessionRoots()
   const set = useSetSessionRoots()
   const status = useScanStatus()
@@ -473,12 +512,8 @@ export function SessionSettings() {
   }
   return (
     <>
-      <SectionHead label="Agent sessions" className="mt-4">
-        <InfoTip>
-          gitool reads the records Claude Code, Claude Code Desktop and Codex keep, to link each
-          session to the task and checkout it worked in. It only reads them, and never what a
-          session said.
-        </InfoTip>
+      <SectionHead label={t("sessions.settings.title")} className="mt-4">
+        <InfoTip>{t("sessions.settings.help")}</InfoTip>
       </SectionHead>
       <ListCard data-session-settings>
         <ScanRow status={status} now={now} />
@@ -489,7 +524,7 @@ export function SessionSettings() {
         ) : roots.isError ? (
           <div className={cn(ROW, "py-3")}>
             <ErrorNotice
-              title="Could not read the folders scanned"
+              title={t("sessions.roots.unreadable")}
               message={messageOf(roots.error)}
               className="flex-1"
             />
@@ -499,11 +534,9 @@ export function SessionSettings() {
             <SettingRow
               data-scroll-key="setting:session-roots"
               data-session-roots={roots.data.custom ? "custom" : "defaults"}
-              name="Folders scanned"
+              name={t("sessions.roots.title")}
               description={
-                roots.data.custom
-                  ? "Chosen here. A change counts from the next scan."
-                  : "The defaults, found in your home folder."
+                roots.data.custom ? t("sessions.roots.custom") : t("sessions.roots.defaults")
               }
               className="items-center"
             >
@@ -517,13 +550,13 @@ export function SessionSettings() {
                     set.mutate(null)
                   }}
                 >
-                  Use the defaults
+                  {t("sessions.roots.useDefaults")}
                 </Button>
               )}
             </SettingRow>
             {roots.data.roots.length === 0 && (
               <div className={cn(ROW, "min-h-10 text-xs text-muted-foreground")}>
-                No folder: nothing is scanned.
+                {t("sessions.roots.none")}
               </div>
             )}
             {roots.data.roots.map((root) => (
@@ -539,7 +572,7 @@ export function SessionSettings() {
             {set.isError && (
               <div className={cn(ROW, "py-2")}>
                 <ErrorNotice
-                  title="Not changed"
+                  title={t("sessions.roots.notChanged")}
                   message={messageOf(set.error)}
                   className="flex-1"
                 />

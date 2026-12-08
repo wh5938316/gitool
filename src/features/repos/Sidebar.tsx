@@ -1,5 +1,6 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router"
 import { useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
 import {
@@ -14,7 +15,7 @@ import {
 import { useModalOpen } from "@/components/modal-state"
 import { MenuRow } from "@/components/row-menu"
 import { Dot } from "@/components/status"
-import { copyAndAnnounce } from "@/components/status-pill"
+import { copyAndSay } from "@/components/status-pill"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
@@ -33,8 +34,14 @@ import {
 import type { Repository } from "@/lib/bindings/Repository"
 import { cn } from "@/lib/utils"
 
-/** `paths`: paths that may appear in `text`, shown short like every path. */
-type Notice = { kind: "error" | "info"; text: string; paths?: ReadonlyArray<string> }
+/**
+ * What adding a repository said: the backend's error (`paths`: paths that may appear in it,
+ * shown short like every path), or that the folder was listed already or restored from the
+ * archive (worded when shown, in the language of the moment).
+ */
+type Notice =
+  | { kind: "error"; text: string; paths: ReadonlyArray<string> }
+  | { kind: "info"; outcome: "alreadyListed" | "restored"; name: string }
 
 /** Adds a repository through the folder picker and says how it went. */
 function useAddFlow() {
@@ -48,12 +55,9 @@ function useAddFlow() {
     add.mutate(path, {
       onSuccess: ({ repository, outcome }) => {
         if (outcome === "alreadyRegistered")
-          setNotice({ kind: "info", text: `${repository.name} is already in the list.` })
+          setNotice({ kind: "info", outcome: "alreadyListed", name: repository.name })
         if (outcome === "restored")
-          setNotice({
-            kind: "info",
-            text: `${repository.name} was archived; it is restored, with its notes.`,
-          })
+          setNotice({ kind: "info", outcome: "restored", name: repository.name })
         void navigate({ to: "/repos/$repoId", params: { repoId: String(repository.id) } })
       },
       onError: (error) => {
@@ -66,6 +70,7 @@ function useAddFlow() {
 
 /** The big "Add repository" button of the empty home page. */
 export function AddRepositoryButton({ className }: { className?: string }) {
+  const { t } = useTranslation()
   const flow = useAddFlow()
   return (
     <div className={cn("flex flex-col items-center gap-2", className)}>
@@ -79,7 +84,7 @@ export function AddRepositoryButton({ className }: { className?: string }) {
         }}
       >
         <FolderPlusIcon />
-        Add repository
+        {t("repos.add.button")}
       </Button>
       <NoticeLine notice={flow.notice} />
     </div>
@@ -87,6 +92,7 @@ export function AddRepositoryButton({ className }: { className?: string }) {
 }
 
 function NoticeLine({ notice, onDismiss }: { notice: Notice | undefined; onDismiss?: () => void }) {
+  const { t } = useTranslation()
   if (notice === undefined) return null
   return (
     <div
@@ -94,16 +100,24 @@ function NoticeLine({ notice, onDismiss }: { notice: Notice | undefined; onDismi
       data-add-notice={notice.kind}
       className="flex items-start gap-2 rounded-lg border border-line bg-card py-1.5 pr-1 pl-2 text-cap text-pretty text-fg-2"
     >
-      {notice.kind === "error" && <Dot tone="err" label="Error" className="mt-[3px]" />}
+      {notice.kind === "error" && (
+        <Dot tone="err" label={t("common.notice.error")} className="mt-[3px]" />
+      )}
       <p className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        <TextWithPaths text={notice.text} paths={notice.paths ?? []} />
+        {notice.kind === "error" ? (
+          <TextWithPaths text={notice.text} paths={notice.paths} />
+        ) : notice.outcome === "alreadyListed" ? (
+          t("repos.add.alreadyListed", { name: notice.name })
+        ) : (
+          t("repos.add.restored", { name: notice.name })
+        )}
       </p>
       {onDismiss !== undefined && (
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label="Dismiss"
+          aria-label={t("common.notice.dismiss")}
           onClick={onDismiss}
         >
           <XmarkIcon />
@@ -125,6 +139,7 @@ const SIDE_LINK =
 
 /** The repositories in the list, adding them, and the ways to the archive and Settings. */
 export function Sidebar() {
+  const { t } = useTranslation()
   const repositories = useRepositories()
   const archived = useArchivedRepositories()
   const flow = useAddFlow()
@@ -148,7 +163,7 @@ export function Sidebar() {
 
   return (
     <aside
-      aria-label="Repositories"
+      aria-label={t("repos.sidebar.repositories")}
       inert={covered}
       className="flex w-[212px] shrink-0 flex-col border-r-[0.5px] border-line bg-sidebar text-sidebar-foreground"
     >
@@ -164,7 +179,7 @@ export function Sidebar() {
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label="Add repository"
+                aria-label={t("repos.add.button")}
                 data-action="add-repository"
                 disabled={flow.pending}
                 onClick={() => {
@@ -175,7 +190,7 @@ export function Sidebar() {
           >
             <FolderPlusIcon />
           </TooltipTrigger>
-          <TooltipContent side="bottom">Add repository</TooltipContent>
+          <TooltipContent side="bottom">{t("repos.add.button")}</TooltipContent>
         </Tooltip>
       </div>
       {flow.notice !== undefined && (
@@ -185,12 +200,20 @@ export function Sidebar() {
       )}
       {archive.isError && (
         <div className="px-2.5 pb-1.5">
-          <ErrorNotice title="Could not archive" message={messageOf(archive.error)} />
+          <ErrorNotice
+            title={t("repos.sidebar.couldNotArchive")}
+            message={messageOf(archive.error)}
+          />
         </div>
       )}
-      <nav aria-label="Repository list" className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2.5">
+      {/* The scroll bar's room is always kept (8px, the right padding less that), so the rows are
+          as wide when the list scrolls as when it does not. */}
+      <nav
+        aria-label={t("repos.sidebar.list")}
+        className="min-h-0 flex-1 overflow-y-scroll pr-0.5 pb-2.5 pl-2.5"
+      >
         <h2 className="flex h-6 items-center px-2 text-label font-semibold tracking-[0.05em] text-muted-foreground uppercase">
-          Repositories
+          {t("repos.sidebar.repositories")}
         </h2>
         {repositories.isPending ? (
           <div className="flex flex-col gap-1.5 px-1 pt-1">
@@ -199,12 +222,12 @@ export function Sidebar() {
           </div>
         ) : repositories.isError ? (
           <ErrorNotice
-            title="Could not read the list"
+            title={t("repos.sidebar.couldNotReadList")}
             message={messageOf(repositories.error)}
             className="mt-1"
           />
         ) : repositories.data.length === 0 ? (
-          <p className="px-2 py-1 text-cap text-muted-foreground">No repositories yet.</p>
+          <p className="px-2 py-1 text-cap text-muted-foreground">{t("repos.sidebar.none")}</p>
         ) : (
           <ul ref={list} className="relative flex flex-col gap-px">
             <li aria-hidden data-nav-hl hidden className={NAV_HIGHLIGHT} />
@@ -230,9 +253,9 @@ export function Sidebar() {
               className={SIDE_LINK}
             >
               <ArchiveIcon />
-              <span className="min-w-0 flex-1 truncate">Archive</span>
+              <span className="min-w-0 flex-1 truncate">{t("repos.archive.title")}</span>
               {archived.isError ? (
-                <Dot tone="err" label="Could not read the archive" />
+                <Dot tone="err" label={t("repos.archive.unreadable")} />
               ) : (
                 archivedCount !== undefined &&
                 archivedCount > 0 && (
@@ -246,7 +269,7 @@ export function Sidebar() {
           <div className={SIDE_ROW}>
             <Link to="/settings" data-settings-link className={SIDE_LINK}>
               <GearIcon />
-              <span className="min-w-0 flex-1 truncate">Settings</span>
+              <span className="min-w-0 flex-1 truncate">{t("settings.page.title")}</span>
             </Link>
           </div>
         </div>
@@ -264,26 +287,31 @@ function RepositoryItem({
   archiving: boolean
   onArchive: () => void
 }) {
+  const { t } = useTranslation()
   const items = (
     <>
       <DropdownMenuItem
         data-action="copy-repository-path"
         onClick={() => {
-          void copyAndAnnounce(repository.path, `the path of ${repository.name}`)
+          void copyAndSay(
+            repository.path,
+            t("repos.menu.pathCopied", { name: repository.name }),
+            t("repos.menu.pathNotCopied", { name: repository.name })
+          )
         }}
       >
         <CloneIcon />
-        Copy path
+        {t("common.menu.copyPath")}
       </DropdownMenuItem>
       <DropdownMenuItem data-action="archive-repository" disabled={archiving} onClick={onArchive}>
         <ArchiveIcon />
-        Archive
+        {t("repos.menu.archive")}
       </DropdownMenuItem>
     </>
   )
   return (
     <MenuRow
-      label={`Actions for ${repository.name}`}
+      label={t("common.row.actions", { name: repository.name })}
       items={items}
       menuClassName="mr-0.5 size-6"
       render={
@@ -313,7 +341,7 @@ function RepositoryItem({
         </span>
         {repository.missing && (
           <Badge variant="warn" data-badge="missing" className="ml-auto">
-            missing
+            {t("repos.row.missing")}
           </Badge>
         )}
       </PathTooltip>

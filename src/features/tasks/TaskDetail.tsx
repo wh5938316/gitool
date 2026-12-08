@@ -1,6 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
+import type { TFunction } from "i18next"
 import { useCallback, useMemo, useRef, useState } from "react"
+import { Trans, useTranslation } from "react-i18next"
 
 import {
   ArrowLeftIcon,
@@ -12,7 +14,7 @@ import {
 import { EmptyState, PageView, TopBar } from "@/components/page"
 import { RowMenuButton } from "@/components/row-menu"
 import { Dot } from "@/components/status"
-import { copyAndAnnounce } from "@/components/status-pill"
+import { copyAndSay } from "@/components/status-pill"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
@@ -37,6 +39,9 @@ import { type SessionTarget, groupFor, shapeKey } from "@/features/sessions/mode
 import { useSessionCounts } from "@/features/sessions/queries"
 import { SessionCount } from "@/features/sessions/SessionBits"
 import { SessionsDrawer } from "@/features/sessions/SessionsDrawer"
+import { useUncommitted } from "@/features/staging/queries"
+import { UncommittedView } from "@/features/staging/UncommittedView"
+import { words as stagingWords } from "@/features/staging/words"
 import { detailDiffView } from "@/features/tasks/detail-probe"
 import { buildTaskList, findTask, locationLabel, shortId } from "@/features/tasks/model"
 import { ChangesSummary, Where } from "@/features/tasks/TaskBits"
@@ -46,8 +51,8 @@ import { TaskStatusSelect } from "@/features/tasks/TaskNoteEditor"
 import { useNow } from "@/features/tasks/use-now"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 
-export type DetailTab = "unstaged" | "staged" | "committed" | "commits"
-export const DETAIL_TABS: ReadonlyArray<DetailTab> = ["unstaged", "staged", "committed", "commits"]
+export type DetailTab = "uncommitted" | "committed" | "commits"
+export const DETAIL_TABS: ReadonlyArray<DetailTab> = ["uncommitted", "committed", "commits"]
 
 type Props = {
   repositoryId: number
@@ -62,13 +67,28 @@ type Props = {
 }
 
 type TabPlan =
-  | { tab: Exclude<DetailTab, "commits">; label: string; source: DiffSource; changes: number }
-  | { tab: "commits"; label: string; commits: CommitsPlan; changes: number | null }
+  | {
+      tab: "uncommitted"
+      label: string
+      source: DiffSource
+      /** The checkout whose index the ticks write. */
+      folder: string
+      /** Whether there is anything uncommitted, by the overview's counts (opens on it). */
+      changes: number
+    }
+  | {
+      tab: "committed"
+      /** The base branch's name, for the tab's name. */
+      base: string
+      source: DiffSource
+      changes: number
+    }
+  | { tab: "commits"; commits: CommitsPlan; changes: number | null }
 
 /**
- * Which diffs a task has: the uncommitted changes of its location (unstaged with
- * untracked files, and staged), when it is checked out somewhere with a working tree,
- * and what its branch committed since it left the base.
+ * Which diffs a task has: the uncommitted changes of its location (HEAD against the files,
+ * untracked ones included, each ticked as far as it is staged), when it is checked out
+ * somewhere with a working tree, and what its branch committed since it left the base.
  */
 function planTabs(
   overview: RepositoryOverview,
@@ -84,27 +104,23 @@ function planTabs(
     const counts = entry.counts
     const path = entry.location.path
     const repository = overview.repository.path
-    tabs.push(
-      {
-        tab: "unstaged",
-        label: "Unstaged",
-        source: { kind: "worktree", repo: path, repository },
-        changes: counts === null ? 0 : counts.unstaged + counts.untracked + counts.conflicted,
-      },
-      {
-        tab: "staged",
-        label: "Staged",
-        source: { kind: "staged", repo: path, repository },
-        changes: counts?.staged ?? 0,
-      }
-    )
+    tabs.push({
+      tab: "uncommitted",
+      label: stagingWords.tab,
+      source: { kind: "uncommitted", repo: path, repository },
+      folder: path,
+      changes:
+        counts === null
+          ? 0
+          : counts.staged + counts.unstaged + counts.untracked + counts.conflicted,
+    })
   }
   const row = found.row
   const base = overview.base
   if (row !== undefined && base !== null && !row.isBase && row.branch.againstBase !== null) {
     tabs.push({
       tab: "committed",
-      label: `Committed vs ${base.name}`,
+      base: base.name,
       source: {
         kind: "branch",
         repo: overview.repository.path,
@@ -117,9 +133,20 @@ function planTabs(
   // Every branch has a history: a task's own commits against the base, the base's own list.
   if (row !== undefined) {
     const commits = planCommits(overview, row)
-    tabs.push({ tab: "commits", label: "Commits", commits, changes: commits.ownCount })
+    tabs.push({ tab: "commits", commits, changes: commits.ownCount })
   }
   return { found, tabs }
+}
+
+/**
+ * A tab's name, read when drawn so that it follows a switch of language (the plan is kept
+ * while the overview stays the same). The Uncommitted tab's is the staging interface's own
+ * word (`label`), translated with that interface.
+ */
+function tabLabel(plan: TabPlan, t: TFunction): string {
+  if (plan.tab === "uncommitted") return plan.label
+  if (plan.tab === "committed") return t("tasks.detail.committed", { base: plan.base })
+  return t("tasks.detail.commits")
 }
 
 /** The top bar of the task's page: the way back, where it is, and what acts on it. */
@@ -145,6 +172,7 @@ function DetailTopBar({
    */
   backHere?: boolean
 }) {
+  const { t } = useTranslation()
   return (
     <TopBar actions={actions} className="pl-2.5">
       <Tooltip>
@@ -153,7 +181,7 @@ function DetailTopBar({
             <Link
               to="/repos/$repoId"
               params={{ repoId: String(repositoryId) }}
-              aria-label="Back to the task list"
+              aria-label={t("sessions.page.backLabel")}
               data-action="back"
               data-back={backHere ? "" : undefined}
               className={buttonVariants({ variant: "ghost", size: "icon" })}
@@ -162,9 +190,12 @@ function DetailTopBar({
         >
           <ArrowLeftIcon />
         </TooltipTrigger>
-        <TooltipContent side="bottom">Back to tasks</TooltipContent>
+        <TooltipContent side="bottom">{t("sessions.page.back")}</TooltipContent>
       </Tooltip>
-      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
+      <nav
+        aria-label={t("sessions.page.breadcrumb")}
+        className="flex min-w-0 items-center gap-1.5 text-sm"
+      >
         <Link
           to="/repos/$repoId"
           params={{ repoId: String(repositoryId) }}
@@ -181,7 +212,7 @@ function DetailTopBar({
             </TooltipContent>
           </Tooltip>
         </h1>
-        {isBase && <Badge variant="secondary">base</Badge>}
+        {isBase && <Badge variant="secondary">{t("tasks.row.base")}</Badge>}
         {marks}
       </nav>
     </TopBar>
@@ -201,6 +232,7 @@ export function TaskDetail({
   commit,
   onCommit,
 }: Props) {
+  const { t } = useTranslation()
   const overview = useOverview(repositoryId)
   // Only for a repository in the list whose folder is there (see `usePullRequests`).
   const pulls = usePullRequests(
@@ -242,6 +274,16 @@ export function TaskDetail({
   const entry = plan?.found.location
   const conflicted = (entry?.counts?.conflicted ?? 0) > 0
   const status = useLocationStatus(conflicted ? entry?.location.path : undefined)
+  // Asked as the page opens, for the Uncommitted tab's count: the files, each once, however
+  // much of it is staged (the overview's counts would take a partly staged file twice).
+  const uncommittedTab = plan?.tabs.find((candidate) => candidate.tab === "uncommitted")
+  const uncommitted = useUncommitted(
+    uncommittedTab?.tab === "uncommitted" ? uncommittedTab.folder : undefined
+  )
+  const uncommittedCount =
+    uncommitted.data === undefined
+      ? null
+      : uncommitted.data.files.length + uncommitted.data.hidden.length
 
   // The Commits tab only when asked for (or when it is the only one): a task opens on its
   // changes as it always has.
@@ -273,19 +315,19 @@ export function TaskDetail({
         <DetailTopBar
           repositoryId={repositoryId}
           repositoryName={repository.name}
-          title={branch ?? "Checkout"}
+          title={branch ?? t("tasks.detail.checkout")}
           isBase={false}
         />
         <PageView>
           <EmptyState
             data-state="not-found"
             icon={<MagnifierIcon />}
-            title="Not found"
+            title={t("tasks.detail.notFound")}
             className="mt-2 border-solid bg-card"
           >
             {branch === undefined
-              ? `No checkout of ${repository.name} is there any more.`
-              : `${repository.name} has no branch called ${branch} any more.`}
+              ? t("tasks.detail.checkoutGone", { repository: repository.name })
+              : t("tasks.detail.branchGone", { repository: repository.name, branch })}
           </EmptyState>
         </PageView>
       </>
@@ -318,22 +360,30 @@ export function TaskDetail({
         <DropdownMenuItem
           data-action="copy-branch"
           onClick={() => {
-            void copyAndAnnounce(row.branch.name, "the branch name")
+            void copyAndSay(
+              row.branch.name,
+              t("tasks.menu.branchCopied"),
+              t("tasks.menu.branchNotCopied")
+            )
           }}
         >
           <CloneIcon />
-          Copy branch name
+          {t("tasks.menu.copyBranch")}
         </DropdownMenuItem>
       )}
       {entry !== undefined && (
         <DropdownMenuItem
           data-action="copy-location-path"
           onClick={() => {
-            void copyAndAnnounce(entry.location.path, "the path")
+            void copyAndSay(
+              entry.location.path,
+              t("common.copy.pathCopied"),
+              t("common.copy.pathNotCopied")
+            )
           }}
         >
           <CloneIcon />
-          Copy path
+          {t("common.menu.copyPath")}
         </DropdownMenuItem>
       )}
     </>
@@ -362,7 +412,7 @@ export function TaskDetail({
                       type="button"
                       variant="ghost"
                       size="icon"
-                      aria-label="Details and note"
+                      aria-label={t("tasks.detail.details")}
                       data-action="task-details"
                       onClick={() => setDetailsOpen(true)}
                     />
@@ -370,7 +420,7 @@ export function TaskDetail({
                 >
                   <SidebarRightIcon />
                 </TooltipTrigger>
-                <TooltipContent side="bottom">Details and note</TooltipContent>
+                <TooltipContent side="bottom">{t("tasks.detail.details")}</TooltipContent>
               </Tooltip>
             )}
             <Tooltip>
@@ -380,7 +430,7 @@ export function TaskDetail({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    aria-label="Reload"
+                    aria-label={t("tasks.detail.reload")}
                     data-action="reload"
                     onClick={() => {
                       void overview.refetch()
@@ -396,9 +446,13 @@ export function TaskDetail({
                   className={overview.isFetching ? "animate-spin" : undefined}
                 />
               </TooltipTrigger>
-              <TooltipContent side="bottom">Reload</TooltipContent>
+              <TooltipContent side="bottom">{t("tasks.detail.reload")}</TooltipContent>
             </Tooltip>
-            <RowMenuButton label={`Actions for ${title}`} items={menuItems} alwaysShown />
+            <RowMenuButton
+              label={t("common.row.actions", { name: title })}
+              items={menuItems}
+              alwaysShown
+            />
           </>
         }
       />
@@ -409,7 +463,12 @@ export function TaskDetail({
         <Where entry={entry} className="max-w-60" />
         {entry?.location.detached === true && (
           <span className="text-xs text-muted-foreground">
-            detached at <code className="text-cap">{shortId(entry.location.head)}</code>
+            <Trans
+              i18nKey="tasks.detail.detachedAt"
+              components={{
+                hash: <code className="text-cap">{shortId(entry.location.head)}</code>,
+              }}
+            />
           </span>
         )}
         <ChangesSummary entry={entry} />
@@ -424,7 +483,7 @@ export function TaskDetail({
             {note !== undefined && note.description !== "" ? (
               note.description
             ) : (
-              <span className="text-faint">Add a note…</span>
+              <span className="text-faint">{t("tasks.detail.addNote")}</span>
             )}
           </button>
         )}
@@ -434,19 +493,18 @@ export function TaskDetail({
           className="mx-4 mb-2.5 flex min-w-0 items-center gap-2 rounded-lg bg-err-soft px-2.5 py-1.5 text-xs text-err"
           data-conflicts
         >
-          <Dot tone="err" label="Conflicts" />
-          <span className="shrink-0 font-medium">Merge conflicts in</span>
+          <Dot tone="err" label={t("tasks.changes.conflictsLabel")} />
+          <span className="shrink-0 font-medium">{t("tasks.detail.conflictsIn")}</span>
           <span className="min-w-0 truncate">
-            {status.data?.conflicted.join(", ") ?? (status.isError ? messageOf(status.error) : "…")}
+            {status.data?.conflicted.join(t("common.list.separator")) ??
+              (status.isError ? messageOf(status.error) : "…")}
           </span>
         </p>
       )}
       {active === undefined ? (
         <div className="border-t border-line px-4 py-6">
           <p className="text-sm text-muted-foreground" data-state="no-diffs">
-            {entry === undefined
-              ? "Not checked out anywhere, and nothing committed apart from the base."
-              : "This checkout has no working tree."}
+            {entry === undefined ? t("tasks.detail.noDiffs") : t("tasks.detail.noWorkingTree")}
           </p>
         </div>
       ) : (
@@ -457,16 +515,19 @@ export function TaskDetail({
         >
           <div className="px-4 pb-2.5">
             <TabsList>
-              {plan.tabs.map((candidate) => (
-                <TabsTrigger key={candidate.tab} value={candidate.tab} data-tab={candidate.tab}>
-                  {candidate.label}
-                  {candidate.changes !== null && (
-                    <span className="text-cap font-normal text-muted-foreground tabular-nums">
-                      {formatCount(candidate.changes)}
-                    </span>
-                  )}
-                </TabsTrigger>
-              ))}
+              {plan.tabs.map((candidate) => {
+                const count = candidate.tab === "uncommitted" ? uncommittedCount : candidate.changes
+                return (
+                  <TabsTrigger key={candidate.tab} value={candidate.tab} data-tab={candidate.tab}>
+                    {tabLabel(candidate, t)}
+                    {count !== null && (
+                      <span className="text-cap font-normal text-muted-foreground tabular-nums">
+                        {formatCount(count)}
+                      </span>
+                    )}
+                  </TabsTrigger>
+                )
+              })}
             </TabsList>
           </div>
           {plan.tabs.map((candidate) => (
@@ -489,6 +550,19 @@ export function TaskDetail({
                   colorScheme={colorScheme}
                   now={now}
                 />
+              ) : candidate.tab === "uncommitted" ? (
+                <>
+                  <UncommittedView
+                    // A checkout's own: the ticks and their queue belong to its index.
+                    key={candidate.folder}
+                    repositoryId={repositoryId}
+                    folder={candidate.folder}
+                    source={candidate.source}
+                    colorScheme={colorScheme}
+                    onView={onView}
+                  />
+                  {candidate.tab === active.tab && <ScrollEnds scroller={diffScroller} />}
+                </>
               ) : (
                 <>
                   <DiffView

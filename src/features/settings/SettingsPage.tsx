@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Trans, useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { InfoTip } from "@/components/info-tip"
@@ -11,6 +12,7 @@ import { Segmented } from "@/components/ui/segmented"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   type ColorScheme,
+  type LanguageChoice,
   type Motion,
   setPreference,
   usePreferences,
@@ -33,12 +35,12 @@ const PLACEHOLDERS: Record<Tool, string> = {
   gh: "/opt/homebrew/bin/gh",
 }
 
-const SOURCE_BADGES: Record<PathSource["kind"], string> = {
-  loginShell: "login shell",
-  remembered: "remembered",
-  fallback: "fallback",
-  inherited: "inherited",
-}
+const SOURCE_BADGES = {
+  loginShell: "settings.path.badgeLoginShell",
+  remembered: "settings.path.badgeRemembered",
+  fallback: "settings.path.badgeFallback",
+  inherited: "settings.path.badgeInherited",
+} as const satisfies Record<PathSource["kind"], string>
 
 /**
  * How each kind of path a watch problem names is shortened: a program by its folders too
@@ -53,6 +55,7 @@ const FORMS: Record<PathKind, PathForm> = {
 
 /** Where PATH came from, in one line; the why and the folders in a fold. */
 function PathRow({ source, entries }: { source: PathSource; entries: Array<string> }) {
+  const { t } = useTranslation()
   const asking = source.kind === "remembered" && source.reason === null
   const reason = source.kind === "fallback" || source.kind === "remembered" ? source.reason : null
   return (
@@ -69,40 +72,42 @@ function PathRow({ source, entries }: { source: PathSource; entries: Array<strin
           <div className="text-sm font-medium text-fg">PATH</div>
           <div className="mt-0.5 text-cap text-pretty text-muted-foreground">
             {asking
-              ? "Asking your login shell again…"
+              ? t("settings.path.asking")
               : reason !== null
-                ? "Your login shell could not be asked."
-                : `${entries.length} folders, where git and the programs git runs are found.`}
+                ? t("settings.path.notAsked")
+                : t("settings.path.folders", { count: entries.length })}
           </div>
         </div>
         <Badge variant={source.kind === "fallback" ? "warn" : "secondary"}>
-          {SOURCE_BADGES[source.kind]}
+          {t(SOURCE_BADGES[source.kind])}
         </Badge>
       </div>
-      <Fold label="Where it comes from, and its folders" defaultOpen={false} data-path-details="">
+      <Fold label={t("settings.path.details")} defaultOpen={false} data-path-details="">
         <div className="flex flex-col gap-1.5 text-cap text-fg-2">
           <p className="min-w-0 text-pretty">
-            {source.kind === "fallback" ? (
-              <>
-                A fixed list of the usual folders:
-                <PathLabel path={source.shell} form="tail" /> could not be asked.
-              </>
-            ) : source.kind === "remembered" ? (
-              <>
-                The PATH <PathLabel path={source.shell} form="tail" /> gave at an earlier launch,
-                {asking ? " while it is asked again." : " as it could not be asked this time."}
-              </>
-            ) : source.kind === "loginShell" ? (
-              <>
-                From your login shell, <PathLabel path={source.shell} form="tail" />, at this
-                launch.
-              </>
+            {source.kind === "inherited" ? (
+              t("settings.path.inherited")
             ) : (
-              "This process's own PATH."
+              <Trans
+                i18nKey={
+                  source.kind === "fallback"
+                    ? "settings.path.fallback"
+                    : source.kind === "remembered"
+                      ? asking
+                        ? "settings.path.rememberedAsking"
+                        : "settings.path.rememberedNotAsked"
+                      : "settings.path.loginShell"
+                }
+                components={{ shell: <PathLabel path={source.shell} form="tail" /> }}
+              />
             )}
           </p>
           {reason !== null && (
-            <ErrorNotice title="The shell said" message={reason} data-path-reason="" />
+            <ErrorNotice
+              title={t("settings.path.shellSaid")}
+              message={reason}
+              data-path-reason=""
+            />
           )}
           <ol className="flex flex-col gap-0.5 font-mono">
             {entries.map((entry, index) => (
@@ -122,26 +127,27 @@ function PathRow({ source, entries }: { source: PathSource; entries: Array<strin
 
 /** Whether a tool works, as a dot and a word (never the colour alone). */
 function ToolState({ tool, status }: { tool: Tool; status: ToolStatus }) {
+  const { t } = useTranslation()
   if (status.problem === null)
     return (
       <span className="flex items-center gap-1.5 text-xs text-fg-2">
-        <Dot tone="ok" label="Works" />
-        works
+        <Dot tone="ok" label={t("settings.tool.worksLabel")} />
+        {t("settings.tool.works")}
       </span>
     )
   if (status.path === null && status.problem === "not found" && status.manualPath === null)
     return (
       <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Dot tone="off" label="Not found" />
-        not found
+        <Dot tone="off" label={t("settings.tool.notFoundLabel")} />
+        {t("settings.tool.notFoundState")}
       </span>
     )
   return (
     <span
       className={cn("flex items-center gap-1.5 text-xs", tool === "git" ? "text-err" : "text-fg-2")}
     >
-      <Dot tone="err" label="Cannot run" />
-      cannot run
+      <Dot tone="err" label={t("settings.tool.cannotRunLabel")} />
+      {t("settings.tool.cannotRunState")}
     </span>
   )
 }
@@ -152,6 +158,7 @@ function problemText(path: string | null, problem: string) {
 }
 
 function ToolRow({ tool, status }: { tool: Tool; status: ToolStatus }) {
+  const { t } = useTranslation()
   const set = useSetToolPath()
   const [typed, setTyped] = useState("")
   const manual = status.manualPath !== null
@@ -179,14 +186,12 @@ function ToolRow({ tool, status }: { tool: Tool; status: ToolStatus }) {
           <div className="mt-0.5 text-cap text-pretty text-muted-foreground">
             {notFound ? (
               <span data-tool-state="not-found">
-                Not found on PATH.
-                {tool === "gh" &&
-                  " Pull requests need it: their state on task rows, and opening one."}
+                {tool === "gh" ? t("settings.tool.notFoundGh") : t("settings.tool.notFound")}
               </span>
             ) : manual ? (
-              "Chosen by hand."
+              t("settings.tool.chosen")
             ) : (
-              "Found on PATH."
+              t("settings.tool.found")
             )}
           </div>
         </div>
@@ -203,8 +208,8 @@ function ToolRow({ tool, status }: { tool: Tool; status: ToolStatus }) {
           data-tool-state="problem"
           title={
             manual
-              ? `The ${TOOL_NAMES[tool]} chosen cannot be used`
-              : `${TOOL_NAMES[tool]} cannot run`
+              ? t("settings.tool.chosenUnusable", { tool: TOOL_NAMES[tool] })
+              : t("settings.tool.cannotRun", { tool: TOOL_NAMES[tool] })
           }
           message={problemText(manual ? status.manualPath : status.path, status.problem)}
           paths={paths}
@@ -213,7 +218,7 @@ function ToolRow({ tool, status }: { tool: Tool; status: ToolStatus }) {
         />
       )}
       <Fold
-        label="Choose by hand"
+        label={t("settings.tool.chooseByHand")}
         // Open by itself when a path was chosen or the tool cannot run: that is what to fix.
         defaultOpen={manual || (status.problem !== null && tool === "git")}
         data-tool-choose={tool}
@@ -238,7 +243,7 @@ function ToolRow({ tool, status }: { tool: Tool; status: ToolStatus }) {
               setTyped(event.target.value)
             }}
             placeholder={PLACEHOLDERS[tool]}
-            aria-label={`Path of ${TOOL_NAMES[tool]}`}
+            aria-label={t("settings.tool.pathOf", { tool: TOOL_NAMES[tool] })}
             className="max-w-md flex-1 basis-60 font-mono text-cap"
             data-tool-input={tool}
           />
@@ -248,7 +253,7 @@ function ToolRow({ tool, status }: { tool: Tool; status: ToolStatus }) {
             disabled={set.isPending || typed.trim() === ""}
             data-action="tool-use-path"
           >
-            Use this path
+            {t("settings.tool.usePath")}
           </Button>
           {manual && (
             <Button
@@ -260,13 +265,13 @@ function ToolRow({ tool, status }: { tool: Tool; status: ToolStatus }) {
                 set.mutate({ tool, path: null })
               }}
             >
-              Find on PATH
+              {t("settings.tool.findOnPath")}
             </Button>
           )}
         </form>
         {set.isError && (
           <ErrorNotice
-            title="Not used"
+            title={t("settings.tool.notUsed")}
             message={messageOf(set.error)}
             paths={paths}
             pathForm="tail"
@@ -280,33 +285,39 @@ function ToolRow({ tool, status }: { tool: Tool; status: ToolStatus }) {
 }
 
 function Watching() {
+  const { t } = useTranslation()
   const status = useWatchStatus()
   if (status.data === undefined) return null
   const { repositories, folders, unwatched, errors } = status.data
   return (
     <>
-      <SectionHead label="Watching" className="mt-4" />
+      <SectionHead label={t("settings.watch.title")} className="mt-4" />
       <ListCard data-watch-status>
         <SettingRow
           data-scroll-key="setting:watch"
-          name="Changes made outside gitool"
+          name={t("settings.watch.name")}
           description={
-            <>
-              {repositories} {repositories === 1 ? "repository" : "repositories"} in {folders}{" "}
-              {folders === 1 ? "folder" : "folders"}
-              {unwatched > 0 && `; ${unwatched} not watched (folder missing or unreadable)`}.
-            </>
+            unwatched > 0
+              ? t("settings.watch.summaryUnwatched", {
+                  repositories: t("settings.watch.repositories", { count: repositories }),
+                  folders: t("settings.watch.folders", { count: folders }),
+                  unwatched,
+                })
+              : t("settings.watch.summary", {
+                  repositories: t("settings.watch.repositories", { count: repositories }),
+                  folders: t("settings.watch.folders", { count: folders }),
+                })
           }
         >
           {errors.length > 0 ? (
             <span className="flex items-center gap-1.5 text-xs text-fg-2">
-              <Dot tone="warn" label="Problems" />
-              {errors.length} {errors.length === 1 ? "problem" : "problems"}
+              <Dot tone="warn" label={t("settings.watch.problemsLabel")} />
+              {t("settings.watch.problems", { count: errors.length })}
             </span>
           ) : (
             <span className="flex items-center gap-1.5 text-xs text-fg-2">
-              <Dot tone="ok" label="Watching" />
-              watching
+              <Dot tone="ok" label={t("settings.watch.watchingLabel")} />
+              {t("settings.watch.watching")}
             </span>
           )}
         </SettingRow>
@@ -317,7 +328,11 @@ function Watching() {
             data-scroll-key="setting:watch-problems"
             onClick={toggleFoldOnClick}
           >
-            <Fold label="The latest problems" defaultOpen={false} data-watch-problems="">
+            <Fold
+              label={t("settings.watch.latestProblems")}
+              defaultOpen={false}
+              data-watch-problems=""
+            >
               <ul className="flex flex-col gap-1">
                 {errors.map((error, index) => (
                   // The same message can come twice; the list is only ever replaced whole.
@@ -342,33 +357,40 @@ function Watching() {
   )
 }
 
-const SCHEMES = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-] as const satisfies ReadonlyArray<{ value: ColorScheme; label: string }>
-
-const MOTIONS = [
-  { value: "system", label: "System" },
-  { value: "reduce", label: "Reduced" },
-] as const satisfies ReadonlyArray<{ value: Motion; label: string }>
-
-/** The colour scheme and motion, each following the system unless chosen here. */
+/**
+ * The colour scheme, motion and language, each following the system unless chosen here. The
+ * two languages are named in their own language, whichever the interface is in.
+ */
 function Appearance() {
+  const { t } = useTranslation()
   const chosen = usePreferences()
+  const schemes: ReadonlyArray<{ value: ColorScheme; label: string }> = [
+    { value: "system", label: t("settings.appearance.system") },
+    { value: "light", label: t("settings.appearance.light") },
+    { value: "dark", label: t("settings.appearance.dark") },
+  ]
+  const motions: ReadonlyArray<{ value: Motion; label: string }> = [
+    { value: "system", label: t("settings.appearance.system") },
+    { value: "reduce", label: t("settings.appearance.reduced") },
+  ]
+  const languages: ReadonlyArray<{ value: LanguageChoice; label: string; lang?: string }> = [
+    { value: "system", label: t("settings.appearance.system") },
+    { value: "en", label: "English", lang: "en" },
+    { value: "zh-Hans", label: "简体中文", lang: "zh-Hans" },
+  ]
   return (
     <>
-      <SectionHead label="Appearance" className="mt-4" />
+      <SectionHead label={t("settings.appearance.title")} className="mt-4" />
       <ListCard data-appearance>
         <SettingRow
-          name="Colour scheme"
+          name={t("settings.appearance.colorScheme")}
           className="items-center"
           data-scroll-key="setting:color-scheme"
         >
           <Segmented
-            label="Colour scheme"
+            label={t("settings.appearance.colorScheme")}
             value={chosen.colorScheme}
-            options={SCHEMES}
+            options={schemes}
             onChange={(value) => {
               setPreference("colorScheme", value)
             }}
@@ -377,18 +399,33 @@ function Appearance() {
         </SettingRow>
         <SettingRow
           data-scroll-key="setting:motion"
-          name="Motion"
-          description="Reduced: nothing slides or springs, as with the system's Reduce Motion."
+          name={t("settings.appearance.motion")}
+          description={t("settings.appearance.motionHelp")}
           className="items-center"
         >
           <Segmented
-            label="Motion"
+            label={t("settings.appearance.motion")}
             value={chosen.motion}
-            options={MOTIONS}
+            options={motions}
             onChange={(value) => {
               setPreference("motion", value)
             }}
             data-preference="motion"
+          />
+        </SettingRow>
+        <SettingRow
+          data-scroll-key="setting:language"
+          name={t("settings.appearance.language")}
+          className="items-center"
+        >
+          <Segmented
+            label={t("settings.appearance.language")}
+            value={chosen.language}
+            options={languages}
+            onChange={(value) => {
+              setPreference("language", value)
+            }}
+            data-preference="language"
           />
         </SettingRow>
       </ListCard>
@@ -401,18 +438,16 @@ function Appearance() {
  * watched; where agent sessions are read from; the appearance.
  */
 export function SettingsPage() {
+  const { t } = useTranslation()
   const tools = useTools()
   return (
     <>
       <TopBar>
-        <PageTitle>Settings</PageTitle>
+        <PageTitle>{t("settings.page.title")}</PageTitle>
       </TopBar>
       <PageView data-page="settings">
-        <SectionHead label="Tools">
-          <InfoTip>
-            gitool runs your own git, with the PATH your login shell sets up, so your config,
-            credentials and hooks apply.
-          </InfoTip>
+        <SectionHead label={t("settings.tools.title")}>
+          <InfoTip>{t("settings.tools.help")}</InfoTip>
         </SectionHead>
         {tools.isPending ? (
           <ListCard>
@@ -421,7 +456,7 @@ export function SettingsPage() {
             </div>
           </ListCard>
         ) : tools.isError ? (
-          <ErrorNotice title="Could not read the environment" message={messageOf(tools.error)} />
+          <ErrorNotice title={t("settings.tools.unreadable")} message={messageOf(tools.error)} />
         ) : (
           <ListCard>
             <ToolRow tool="git" status={tools.data.git} />

@@ -1,4 +1,5 @@
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import { CheckIcon, CloneIcon, TriangleWarningIcon } from "@/components/icons"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -39,6 +40,7 @@ export function PathLabel({
   label?: string
   className?: string
 }) {
+  const { t } = useTranslation()
   const [copy, setCopy] = useState<Copy>()
   const [open, setOpen] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -59,7 +61,7 @@ export function PathLabel({
       <Tooltip open={open} onOpenChange={setOpen}>
         <TooltipTrigger
           closeOnClick={false}
-          aria-label={`Copy ${path}`}
+          aria-label={t("paths.label.copyPath", { path })}
           data-path-label={path}
           data-copied={copy ?? ""}
           className={cn(
@@ -80,15 +82,15 @@ export function PathLabel({
           <span className="flex items-center gap-1 text-tiny opacity-70" data-path-hint>
             {copy === "copied" ? (
               <>
-                <CheckIcon className="size-3" /> Copied
+                <CheckIcon className="size-3" /> {t("common.copy.copied")}
               </>
             ) : copy === "failed" ? (
               <>
-                <TriangleWarningIcon className="size-3" /> Could not copy
+                <TriangleWarningIcon className="size-3" /> {t("common.copy.notCopied")}
               </>
             ) : (
               <>
-                <CloneIcon className="size-3" /> Click to copy
+                <CloneIcon className="size-3" /> {t("common.copy.clickToCopy")}
               </>
             )}
           </span>
@@ -96,7 +98,11 @@ export function PathLabel({
       </Tooltip>
       {/* Says the outcome to screen readers; takes no room. */}
       <output className="sr-only">
-        {copy === "copied" ? "Copied" : copy === "failed" ? "Could not copy" : ""}
+        {copy === "copied"
+          ? t("common.copy.copied")
+          : copy === "failed"
+            ? t("common.copy.notCopied")
+            : ""}
       </output>
     </>
   )

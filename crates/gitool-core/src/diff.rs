@@ -925,6 +925,47 @@ diff --git a/two b/two\n--- a/two\n+++ b/two\n@@ -1 +1 @@\n-diff --git is only a
         );
     }
 
+    /// The index's size and modification time, to the nanosecond.
+    fn index_stamp(repo: &Path) -> (u64, std::time::SystemTime) {
+        let meta = std::fs::metadata(repo.join(".git/index")).unwrap();
+        (meta.len(), meta.modified().unwrap())
+    }
+
+    /// A known issue, found by the staging self-test (2026-12-08) and not fixed yet: a porcelain
+    /// `git diff` against the working tree refreshes the index when a file's stat changed while
+    /// its content did not (a touched file; a staged change undone in the folder), and writes it
+    /// out, `--no-optional-locks` or not (git 2.54.0; only `git status` heeds it). Every read of
+    /// the Unstaged and Uncommitted diffs and of staging is such a `git diff`. Ignored until it is
+    /// decided how to fix it: `cargo test -p gitool-core -- --ignored reads_never_write` shows it.
+    #[test]
+    #[ignore = "known issue: git diff writes the index on a stat-only change; see the doc comment"]
+    fn reads_never_write_the_index() {
+        use crate::testing::{commit_all, git, repo_with_commit, scratch, write};
+        let scratch = scratch();
+        let repo = repo_with_commit(&scratch);
+        write(&repo, "b.txt", "bee\n");
+        commit_all(&repo, "second");
+        // A change staged and then undone in the folder, and a file touched without a change.
+        write(&repo, "b.txt", "staged then undone\n");
+        git(&repo, &["add", "b.txt"]);
+        write(&repo, "b.txt", "bee\n");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(repo.join("a.txt"))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        let before = index_stamp(&repo);
+        for target in [DiffTarget::Uncommitted, DiffTarget::Unstaged] {
+            fingerprint(&repo, &target).unwrap();
+            list_changes(&repo, &target).unwrap();
+            patch(&repo, &target, None, None).unwrap();
+        }
+        crate::staging::uncommitted(&repo).unwrap();
+        assert_eq!(index_stamp(&repo), before, "a read wrote the index");
+    }
+
     #[test]
     fn the_stream_returns_the_fingerprint_it_started_from_when_asked() {
         use crate::testing::{repo_with_commit, scratch, write};

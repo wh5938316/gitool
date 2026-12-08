@@ -29,6 +29,16 @@ export type DiffSource =
       repository?: string
     }
   | {
+      /**
+       * Everything not committed in one checkout, staged or not: HEAD versus the working tree,
+       * untracked files included, with the options the staging core reads it with pinned. What
+       * is staged does not change it (nor its fingerprint), so ticking never reloads it.
+       */
+      kind: "uncommitted"
+      repo: string
+      repository?: string
+    }
+  | {
       /** What a branch changed since it left the base: `git diff base...branch`. */
       kind: "branch"
       /** Any checkout of the repository; refs are shared. */
@@ -102,8 +112,12 @@ export const followsDisk = (source: DiffSource) => source.kind !== "commit"
 function targetOf(source: DiffSource): DiffTarget {
   if (source.kind === "branch") return { kind: "branch", base: source.base, branch: source.branch }
   if (source.kind === "commit") return { kind: "commit", id: source.id }
+  if (source.kind === "uncommitted") return { kind: "uncommitted" }
   return { kind: source.kind === "staged" ? "staged" : "unstaged" }
 }
+
+/** The target a source asks the backend for (exported for its tests). */
+export const targetFor = targetOf
 
 /** Where a source's files and patch come from: the backend, with the matching target. */
 export function loaderFor(source: DiffSource): DiffLoader {

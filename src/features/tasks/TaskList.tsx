@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { useMemo, useState } from "react"
+import { Trans, useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
 import {
@@ -26,7 +27,7 @@ import {
   TopBar,
 } from "@/components/page"
 import { MenuRow } from "@/components/row-menu"
-import { copyAndAnnounce } from "@/components/status-pill"
+import { copyAndSay } from "@/components/status-pill"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
@@ -80,12 +81,13 @@ const NO_STATUS = "none"
 
 /** The status submenu of a task's menu: the statuses as radio items, saved on pick. */
 function StatusSubmenu({ row, repositoryId }: { row: TaskRow; repositoryId: number }) {
+  const { t } = useTranslation()
   const save = useSetTaskNote(repositoryId, row.branch.name)
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger data-action="task-status">
         <StatusMark status={row.note?.status ?? null} />
-        Status
+        {t("tasks.status.title")}
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent>
         <DropdownMenuRadioGroup
@@ -94,12 +96,14 @@ function StatusSubmenu({ row, repositoryId }: { row: TaskRow; repositoryId: numb
             save.mutate({ status: value === NO_STATUS ? null : value })
           }}
         >
-          {[{ value: NO_STATUS, label: "No status" } as const, ...TASK_STATUSES].map((item) => (
-            <DropdownMenuRadioItem key={item.value} value={item.value} closeOnClick>
-              <StatusMark status={item.value === NO_STATUS ? null : item.value} />
-              {item.label}
-            </DropdownMenuRadioItem>
-          ))}
+          {[{ value: NO_STATUS, label: statusLabel(null) } as const, ...TASK_STATUSES].map(
+            (item) => (
+              <DropdownMenuRadioItem key={item.value} value={item.value} closeOnClick>
+                <StatusMark status={item.value === NO_STATUS ? null : item.value} />
+                {item.label}
+              </DropdownMenuRadioItem>
+            )
+          )}
         </DropdownMenuRadioGroup>
       </DropdownMenuSubContent>
     </DropdownMenuSub>
@@ -144,6 +148,7 @@ function TaskListRow({
   onDetails: () => void
   onSessions: () => void
 }) {
+  const { t } = useTranslation()
   const { branch, location } = row
   const against = branch.againstBase
   const status = row.note?.status ?? null
@@ -161,16 +166,16 @@ function TaskListRow({
         }
       >
         <FileContentIcon />
-        Open changes
+        {t("tasks.menu.openChanges")}
       </DropdownMenuItem>
       <DropdownMenuItem data-action="task-details" onClick={onDetails}>
         <SidebarRightIcon />
-        Details and note…
+        {t("tasks.menu.details")}
       </DropdownMenuItem>
       {sessions !== undefined && sessions.count > 0 && (
         <DropdownMenuItem data-action="task-sessions" onClick={onSessions}>
           <ChatBotIcon />
-          Sessions…
+          {t("tasks.menu.sessions")}
         </DropdownMenuItem>
       )}
       <StatusSubmenu row={row} repositoryId={repository.id} />
@@ -186,28 +191,36 @@ function TaskListRow({
       <DropdownMenuItem
         data-action="copy-branch"
         onClick={() => {
-          void copyAndAnnounce(branch.name, "the branch name")
+          void copyAndSay(
+            branch.name,
+            t("tasks.menu.branchCopied"),
+            t("tasks.menu.branchNotCopied")
+          )
         }}
       >
         <CloneIcon />
-        Copy branch name
+        {t("tasks.menu.copyBranch")}
       </DropdownMenuItem>
       {location !== undefined && (
         <DropdownMenuItem
           data-action="copy-location-path"
           onClick={() => {
-            void copyAndAnnounce(location.location.path, "the path")
+            void copyAndSay(
+              location.location.path,
+              t("common.copy.pathCopied"),
+              t("common.copy.pathNotCopied")
+            )
           }}
         >
           <CloneIcon />
-          Copy path
+          {t("common.menu.copyPath")}
         </DropdownMenuItem>
       )}
     </>
   )
   return (
     <MenuRow
-      label={`Actions for ${branch.name}`}
+      label={t("common.row.actions", { name: branch.name })}
       items={items}
       render={
         <li
@@ -242,10 +255,10 @@ function TaskListRow({
           now={now}
           sessions={sessions}
         />
-        {row.isBase && <Badge variant="secondary">base</Badge>}
+        {row.isBase && <Badge variant="secondary">{t("tasks.row.base")}</Badge>}
         {!row.isBase && against?.merged === true && (
           <Badge variant="ok" data-against-base>
-            merged
+            {t("tasks.row.merged")}
           </Badge>
         )}
         {branch.pullRequest !== null && (
@@ -265,12 +278,13 @@ function TaskListRow({
               {apart.behind > 0 && <span>↓{apart.behind}</span>}
             </TooltipTrigger>
             <TooltipContent>
-              {[
-                apart.ahead > 0 ? `${apart.ahead} to push` : "",
-                apart.behind > 0 ? `${apart.behind} to pull` : "",
-              ]
-                .filter((part) => part !== "")
-                .join(", ")}{" "}
+              {apart.ahead > 0 && apart.behind > 0
+                ? t("tasks.upstream.pushAndPull", apart)
+                : apart.ahead > 0
+                  ? t("tasks.upstream.toPush", apart)
+                  : apart.behind > 0
+                    ? t("tasks.upstream.toPull", apart)
+                    : ""}{" "}
               · {branch.upstream?.name}
             </TooltipContent>
           </Tooltip>
@@ -306,6 +320,7 @@ function OtherLocationRow({
   showSessions: boolean
   onSessions: () => void
 }) {
+  const { t } = useTranslation()
   const { location } = entry
   const items = (
     <>
@@ -320,22 +335,26 @@ function OtherLocationRow({
         }
       >
         <FileContentIcon />
-        Open changes
+        {t("tasks.menu.openChanges")}
       </DropdownMenuItem>
       <DropdownMenuItem
         data-action="copy-location-path"
         onClick={() => {
-          void copyAndAnnounce(location.path, "the path")
+          void copyAndSay(
+            location.path,
+            t("common.copy.pathCopied"),
+            t("common.copy.pathNotCopied")
+          )
         }}
       >
         <CloneIcon />
-        Copy path
+        {t("common.menu.copyPath")}
       </DropdownMenuItem>
     </>
   )
   return (
     <MenuRow
-      label={`Actions for ${locationLabel(location)}`}
+      label={t("common.row.actions", { name: locationLabel(location) })}
       items={items}
       render={
         <li
@@ -366,10 +385,10 @@ function OtherLocationRow({
         </PathTooltip>
         <RowSub>
           {location.detached
-            ? `detached at ${shortId(location.head)}`
+            ? t("tasks.other.detached", { commit: shortId(location.head) })
             : location.bare
-              ? "bare"
-              : `on ${location.branch ?? "?"}, no commits yet`}
+              ? t("tasks.other.bare")
+              : t("tasks.other.unborn", { branch: location.branch ?? "?" })}
         </RowSub>
       </div>
       {showSessions && (
@@ -385,9 +404,10 @@ function OtherLocationRow({
 }
 
 function LoadingList() {
+  const { t } = useTranslation()
   return (
     <PageView data-state="loading">
-      <SectionHead label="Tasks" />
+      <SectionHead label={t("tasks.list.title")} />
       <ListCard>
         {[0, 1, 2, 3].map((row) => (
           <div key={row} className={ROW}>
@@ -411,6 +431,7 @@ export function RepositoryTitle({ repository }: { repository: Repository }) {
 }
 
 export function MissingRepository({ repository }: { repository: Repository }) {
+  const { t } = useTranslation()
   return (
     <>
       <TopBar>
@@ -420,12 +441,14 @@ export function MissingRepository({ repository }: { repository: Repository }) {
         <EmptyState
           data-state="missing"
           icon={<FolderXmarkIcon />}
-          title={`${repository.name} is missing`}
+          title={t("tasks.repository.missing", { name: repository.name })}
           className="mt-2 border-solid bg-card"
         >
           <p>
-            There is no folder at <PathLabel path={repository.path} /> any more. Put it back, or
-            archive the repository from its menu in the sidebar.
+            <Trans
+              i18nKey="tasks.repository.missingHelp"
+              components={{ path: <PathLabel path={repository.path} /> }}
+            />
           </p>
         </EmptyState>
       </PageView>
@@ -435,6 +458,7 @@ export function MissingRepository({ repository }: { repository: Repository }) {
 
 /** An archived repository is not read from git; its page only points to the archive. */
 export function ArchivedRepository({ repository }: { repository: Repository }) {
+  const { t } = useTranslation()
   return (
     <>
       <TopBar>
@@ -444,15 +468,18 @@ export function ArchivedRepository({ repository }: { repository: Repository }) {
         <EmptyState
           data-state="archived"
           icon={<ArchiveIcon />}
-          title={`${repository.name} is archived`}
+          title={t("tasks.repository.archived", { name: repository.name })}
           className="mt-2 border-solid bg-card"
         >
           <p>
-            Restore it from the{" "}
-            <Link to="/archive" className="text-tint underline-offset-2 hover:underline">
-              archive
-            </Link>{" "}
-            to see its tasks again.
+            <Trans
+              i18nKey="tasks.repository.archivedHelp"
+              components={{
+                archive: (
+                  <Link to="/archive" className="text-tint underline-offset-2 hover:underline" />
+                ),
+              }}
+            />
           </p>
         </EmptyState>
       </PageView>
@@ -462,20 +489,21 @@ export function ArchivedRepository({ repository }: { repository: Repository }) {
 
 /** A repository page that could not be read: the top bar, and the error in one line. */
 export function RepositoryError({ repositoryId, error }: { repositoryId: number; error: unknown }) {
+  const { t } = useTranslation()
   // The overview failed, so the name comes from the list.
   const repository = useRepositories().data?.find((candidate) => candidate.id === repositoryId)
   return (
     <>
       <TopBar>
         {repository === undefined ? (
-          <PageTitle>Repository</PageTitle>
+          <PageTitle>{t("tasks.repository.title")}</PageTitle>
         ) : (
           <RepositoryTitle repository={repository} />
         )}
       </TopBar>
       <PageView data-state="error">
         <ErrorNotice
-          title="Could not read this repository"
+          title={t("tasks.repository.unreadable")}
           message={messageOf(error)}
           paths={repository === undefined ? [] : [repository.path]}
           className="mt-2"
@@ -496,6 +524,7 @@ function SessionLeftovers({
   repositoryId: number
   counts: RepositorySessions
 }) {
+  const { t } = useTranslation()
   const none = counts.withoutTask.count
   const gone = counts.goneBranches.length
   if (none === 0 && gone === 0) return null
@@ -507,7 +536,7 @@ function SessionLeftovers({
       data-session-leftovers={`${none},${gone}`}
     >
       <ChatBotIcon className="size-3 shrink-0" />
-      <span>Also:</span>
+      <span>{t("tasks.leftovers.also")}</span>
       {none > 0 && (
         <Link
           to="/repos/$repoId/sessions"
@@ -516,7 +545,7 @@ function SessionLeftovers({
           className={link}
           data-action="sessions-no-task"
         >
-          {none} {none === 1 ? "session" : "sessions"} with no task
+          {t("tasks.leftovers.noTask", { count: none })}
         </Link>
       )}
       {none > 0 && gone > 0 && <span>·</span>}
@@ -528,7 +557,7 @@ function SessionLeftovers({
           className={link}
           data-action="sessions-gone"
         >
-          {gone} {gone === 1 ? "branch" : "branches"} with sessions, now gone
+          {t("tasks.leftovers.gone", { count: gone })}
         </Link>
       )}
     </p>
@@ -537,6 +566,7 @@ function SessionLeftovers({
 
 /** The tasks of one repository: one row per branch, and the checkouts no row owns. */
 export function TaskList({ repositoryId }: { repositoryId: number }) {
+  const { t } = useTranslation()
   const overview = useOverview(repositoryId)
   // Only for a repository in the list whose folder is there (see `usePullRequests`).
   const pulls = usePullRequests(
@@ -606,11 +636,11 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
                   }
                 >
                   <ChatBotIcon />
-                  Sessions
+                  {t("sessions.page.title")}
                   <span className="text-muted-foreground tabular-nums">{counts.data.total}</span>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
-                  Every agent session of {repository.name}, by task and by checkout
+                  {t("tasks.list.allSessions", { repository: repository.name })}
                 </TooltipContent>
               </Tooltip>
             )}
@@ -621,7 +651,7 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
                     type="button"
                     variant="ghost"
                     size="icon"
-                    aria-label="Refresh"
+                    aria-label={t("tasks.list.refresh")}
                     data-action="refresh"
                     disabled={overview.isFetching}
                     onClick={() => {
@@ -633,7 +663,7 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
               >
                 <RefreshClockwiseIcon className={cn(overview.isFetching && "animate-spin")} />
               </TooltipTrigger>
-              <TooltipContent side="bottom">Refresh</TooltipContent>
+              <TooltipContent side="bottom">{t("tasks.list.refresh")}</TooltipContent>
             </Tooltip>
           </>
         }
@@ -642,7 +672,9 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
         <span className="flex min-w-0 shrink items-center gap-1 truncate text-xs text-muted-foreground">
           <CodeBranchIcon className="size-3 shrink-0" />
           <span className="truncate">
-            {base === null ? "no base branch" : `compared with ${base.name}`}
+            {base === null
+              ? t("tasks.list.noBase")
+              : t("tasks.list.comparedWith", { base: base.name })}
           </span>
         </span>
         <PullRequestsNote read={pulls.data} />
@@ -650,20 +682,16 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
       <PageView data-state="ready">
         {notes.isError && (
           <ErrorNotice
-            title="Could not read the notes on these tasks"
+            title={t("tasks.list.notesUnreadable")}
             message={messageOf(notes.error)}
             paths={knownPaths}
             className="mb-2"
           />
         )}
-        <SectionHead label="Tasks" count={list.rows.length} />
+        <SectionHead label={t("tasks.list.title")} count={list.rows.length} />
         {list.rows.length === 0 ? (
-          <EmptyState
-            data-state="empty"
-            icon={<CodeBranchIcon />}
-            title="No branches with commits yet"
-          >
-            Tasks are branches: they show here once a branch has its first commit.
+          <EmptyState data-state="empty" icon={<CodeBranchIcon />} title={t("tasks.list.empty")}>
+            {t("tasks.list.emptyHelp")}
           </EmptyState>
         ) : (
           <ListCard>
@@ -692,14 +720,11 @@ export function TaskList({ repositoryId }: { repositoryId: number }) {
         {list.otherLocations.length > 0 && (
           <>
             <SectionHead
-              label="Other checkouts"
+              label={t("tasks.other.title")}
               count={list.otherLocations.length}
               className="mt-4"
             >
-              <InfoTip>
-                Checkouts that are not on a branch of the list: a detached HEAD, a bare repository,
-                or a branch with no commits yet.
-              </InfoTip>
+              <InfoTip>{t("tasks.other.help")}</InfoTip>
             </SectionHead>
             <ListCard>
               <ul>

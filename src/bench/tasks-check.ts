@@ -32,9 +32,9 @@ type Manifest = {
   >
   locations: Array<{ path: string; branch: string | null; counts: StatusCounts | null }>
   diffs: {
-    unstaged: { location: string; files: Array<string>; binary: Array<string> }
-    staged: { location: string; files: Array<string> }
-    stagedOverLimit: { location: string; files: Array<string>; tooLarge: string }
+    uncommitted: { location: string; files: Array<string>; binary: Array<string> }
+    uncommittedMain: { location: string; files: Array<string> }
+    uncommittedOverLimit: { location: string; files: Array<string>; tooLarge: string }
     branch: { branch: string; files: Array<string> }
   }
 }
@@ -496,15 +496,15 @@ async function mainPhase(
     gitMs: Number(gitMs.toFixed(1)),
   }
 
-  log("detail: unstaged with untracked files")
+  log("detail: uncommitted, staged and not, untracked files included")
   const previous = detailDiffView.get()
   one('[data-task-link="feat/login"]')?.click()
   let view = await nextDetailView(previous)
-  const { unstaged, staged, stagedOverLimit, branch } = manifest.diffs
-  compareFiles("unstagedDiff", view, unstaged.files, checks, report)
-  checks["opensOnTheUnstagedTab"] =
-    one('[data-tab="unstaged"]')?.getAttribute("aria-selected") === "true"
-  checks["untrackedBinaryShownAsBinary"] = unstaged.binary.every(
+  const { uncommitted, uncommittedMain, uncommittedOverLimit, branch } = manifest.diffs
+  compareFiles("uncommittedDiff", view, uncommitted.files, checks, report)
+  checks["opensOnTheUncommittedTab"] =
+    one('[data-tab="uncommitted"]')?.getAttribute("aria-selected") === "true"
+  checks["untrackedBinaryShownAsBinary"] = uncommitted.binary.every(
     (path) => entryFor(view.probe.state(), path)?.kind === "binary"
   )
   // The detail's header shows the note as text (edited in its drawer).
@@ -512,7 +512,7 @@ async function mainPhase(
     one("[data-note-text]")?.textContent.includes("Login form, first pass") === true
 
   log("detail: committed against the base")
-  const unstagedView = view
+  const uncommittedView = view
   const committedTab = one('[data-tab="committed"]')
   if (committedTab === null) throw new Error("the task detail has no committed tab")
   press(committedTab)
@@ -534,17 +534,17 @@ async function mainPhase(
     panels: all('[role="tabpanel"]').length,
     handle: detailDiffView.get() !== null,
   }
-  view = await nextDetailView(unstagedView)
+  view = await nextDetailView(uncommittedView)
   compareFiles("branchDiff", view, branch.files, checks, report)
 
-  log("detail: staged")
-  view = await openDetail(router, repository.id, { branch: "main", tab: "staged" })
-  compareFiles("stagedDiff", view, staged.files, checks, report)
+  log("detail: the main checkout's uncommitted changes, a staged rename among them")
+  view = await openDetail(router, repository.id, { branch: "main", tab: "uncommitted" })
+  compareFiles("uncommittedMainDiff", view, uncommittedMain.files, checks, report)
 
-  log("detail: staged rename over the size limit")
-  view = await openDetail(router, repository.id, { branch: "feat/rename", tab: "staged" })
-  compareFiles("stagedOverLimitDiff", view, stagedOverLimit.files, checks, report)
-  await checkOverLimitRename(view, stagedOverLimit.tooLarge, checks, report)
+  log("detail: a staged rename over the size limit")
+  view = await openDetail(router, repository.id, { branch: "feat/rename", tab: "uncommitted" })
+  compareFiles("uncommittedOverLimitDiff", view, uncommittedOverLimit.files, checks, report)
+  await checkOverLimit(view, uncommittedOverLimit.tooLarge, checks, report)
 
   log("detail: a detached checkout")
   const detached = manifest.locations.find((location) => location.branch === null)
@@ -554,22 +554,20 @@ async function mainPhase(
     report["detachedDiff"] = describeFiles(state.files)
     checks["detachedCheckoutShowsItsChanges"] =
       state.phase === "done" &&
-      state.files.length === (detached.counts?.unstaged ?? 0) + (detached.counts?.untracked ?? 0)
+      state.files.length ===
+        (detached.counts?.staged ?? 0) +
+          (detached.counts?.unstaged ?? 0) +
+          (detached.counts?.untracked ?? 0)
   }
 }
 
 /**
- * The file cut to its header shows its size, and loads as the rename it is. Through its
- * Load button when the window is drawn; a window that is not drawn (the screen locked)
- * renders no items, so the check then calls what the button calls and skips what needs
- * drawing.
+ * The file cut to its header shows its size, and loads whole: the new name of a staged rename,
+ * which the Uncommitted diff shows as an added file (it finds no renames). Through its Load
+ * button when the window is drawn; a window that is not drawn (the screen locked) renders no
+ * items, so the check then calls what the button calls and skips what needs drawing.
  */
-async function checkOverLimitRename(
-  view: DiffViewHandle,
-  path: string,
-  checks: Checks,
-  report: Report
-) {
+async function checkOverLimit(view: DiffViewHandle, path: string, checks: Checks, report: Report) {
   const before = entryFor(view.probe.state(), path)
   view.revealFile(path)
   const host = () => view.probe.renderedItems().find((item) => item.id === before?.itemId)?.element
@@ -588,7 +586,7 @@ async function checkOverLimitRename(
     30_000
   )
   const after = entryFor(view.probe.state(), path)
-  report["overLimitRename"] = {
+  report["overLimitFile"] = {
     drawn,
     kindBefore: before?.kind,
     patchBytes: before?.patchBytes,
@@ -605,13 +603,12 @@ async function checkOverLimitRename(
     checks["overLimitFileKnowsItsSize"] = sized
     skip(report, "overLimitFileShowsItsSize")
   }
-  // Fetched without its old path, git would describe an added file: nothing removed.
-  checks["overLimitRenameLoadsAsARename"] =
+  checks["overLimitFileLoadsWhole"] =
     loaded &&
     after?.kind === "text" &&
-    after.status === "renamed" &&
-    after.previousPath !== null &&
-    after.removed > 0
+    after.status === "added" &&
+    after.previousPath === null &&
+    after.added > 0
 }
 
 /** Records a check that could not run because the window is not being drawn. */

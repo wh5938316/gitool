@@ -1,26 +1,16 @@
+import { useTranslation } from "react-i18next"
+
 import {
   CodeActionIcon,
   CodeMergeIcon,
   CodePullRequestClosedIcon,
   CodePullRequestIcon,
 } from "@/components/icons"
-import { announce } from "@/components/status-pill"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { messageOf } from "@/features/diff/load"
 import { pullRequestState } from "@/features/operations/model"
-import { backend } from "@/lib/backend"
+import { openPullRequest } from "@/features/operations/runner"
 import type { PullRequest } from "@/lib/bindings/PullRequest"
 import { cn } from "@/lib/utils"
-
-/** Opens a pull request in the browser (the backend finds its address) and says so. */
-export async function openPullRequest(repositoryId: number, pull: PullRequest) {
-  try {
-    await backend.pullRequestOpen(repositoryId, pull.number)
-    announce(`Opened #${pull.number} on GitHub`)
-  } catch (error) {
-    announce(`Could not open #${pull.number}: ${messageOf(error)}`, true)
-  }
-}
 
 const ICONS = {
   open: CodePullRequestIcon,
@@ -40,6 +30,7 @@ export function PullRequestMark({
   repositoryId: number
   pull: PullRequest
 }) {
+  const { t } = useTranslation()
   const Icon = ICONS[pull.state]
   return (
     <Tooltip>
@@ -49,7 +40,10 @@ export function PullRequestMark({
             type="button"
             data-pull-request={pull.number}
             data-pull-request-state={pull.state}
-            aria-label={`Pull request #${pull.number}, ${pullRequestState(pull)}: open on GitHub`}
+            aria-label={t("operations.pullRequest.markLabel", {
+              number: pull.number,
+              state: pullRequestState(pull),
+            })}
             onClick={() => {
               void openPullRequest(repositoryId, pull)
             }}
@@ -70,7 +64,9 @@ export function PullRequestMark({
             #{pull.number} · {pullRequestState(pull)}
           </span>
           <span className="font-normal">{pull.title}</span>
-          <span className="font-normal text-muted-foreground">Click to open it on GitHub</span>
+          <span className="font-normal text-muted-foreground">
+            {t("operations.pullRequest.clickToOpen")}
+          </span>
         </span>
       </TooltipContent>
     </Tooltip>

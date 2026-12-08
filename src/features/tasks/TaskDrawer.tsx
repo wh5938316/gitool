@@ -1,8 +1,9 @@
 import { Link } from "@tanstack/react-router"
 import { useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import { CloneIcon, FileContentIcon } from "@/components/icons"
-import { copyAndAnnounce } from "@/components/status-pill"
+import { copyAndSay } from "@/components/status-pill"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Sheet,
@@ -48,6 +49,7 @@ export function TaskDrawer({
   onClose,
   linkToChanges = true,
 }: Props) {
+  const { t } = useTranslation()
   // The last task shown stays while the drawer slides out. Compared by its parts, which
   // keep their identity between renders (a caller may build the row afresh each time).
   const [shown, setShown] = useState(row)
@@ -64,27 +66,27 @@ export function TaskDrawer({
         <SheetContent data-drawer="task" data-drawer-branch={task.branch.name}>
           <SheetHeader>
             <SheetTitle>{task.branch.name}</SheetTitle>
-            <SheetDescription>Task in {repositoryName}</SheetDescription>
+            <SheetDescription>
+              {t("tasks.drawer.taskIn", { repository: repositoryName })}
+            </SheetDescription>
           </SheetHeader>
           <SheetBody>
             <section className="flex flex-col gap-2.5">
               <div className="grid grid-cols-[fit-content(96px)_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5">
-                <span className="text-cap text-muted-foreground">Status</span>
+                <span className="text-cap text-muted-foreground">{t("tasks.status.title")}</span>
                 <TaskStatusSelect
                   repositoryId={repositoryId}
                   branch={task.branch.name}
                   note={task.note}
                 />
-                <span className="text-cap text-muted-foreground">Note</span>
+                <span className="text-cap text-muted-foreground">{t("tasks.facts.note")}</span>
                 <TaskDescriptionInput
                   repositoryId={repositoryId}
                   branch={task.branch.name}
                   note={task.note}
                 />
               </div>
-              <p className="text-cap text-pretty text-faint">
-                Notes and statuses are kept on this Mac only.
-              </p>
+              <p className="text-cap text-pretty text-faint">{t("tasks.drawer.keptHere")}</p>
             </section>
             <section className="flex flex-col gap-2 border-t border-line-2 pt-4">
               <TaskFacts
@@ -105,18 +107,22 @@ export function TaskDrawer({
                   onClick={onClose}
                 >
                   <FileContentIcon />
-                  Open changes
+                  {t("tasks.menu.openChanges")}
                 </Link>
               )}
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => {
-                  void copyAndAnnounce(task.branch.name, "the branch name")
+                  void copyAndSay(
+                    task.branch.name,
+                    t("tasks.menu.branchCopied"),
+                    t("tasks.menu.branchNotCopied")
+                  )
                 }}
               >
                 <CloneIcon />
-                Copy branch name
+                {t("tasks.menu.copyBranch")}
               </Button>
               {task.location !== undefined && (
                 <Button
@@ -124,11 +130,15 @@ export function TaskDrawer({
                   variant="outline"
                   onClick={() => {
                     if (task.location !== undefined)
-                      void copyAndAnnounce(task.location.location.path, "the path")
+                      void copyAndSay(
+                        task.location.location.path,
+                        t("common.copy.pathCopied"),
+                        t("common.copy.pathNotCopied")
+                      )
                   }}
                 >
                   <CloneIcon />
-                  Copy path
+                  {t("common.menu.copyPath")}
                 </Button>
               )}
             </section>

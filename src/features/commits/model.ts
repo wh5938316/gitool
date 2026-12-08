@@ -1,4 +1,5 @@
 import type { TaskRow } from "@/features/tasks/model"
+import { t } from "@/i18n"
 import type { CommitPage } from "@/lib/bindings/CommitPage"
 import type { CommitRange } from "@/lib/bindings/CommitRange"
 import type { CommitSummary } from "@/lib/bindings/CommitSummary"
@@ -87,18 +88,19 @@ export const isCommitId = (value: unknown): value is string =>
 
 /** Says what "not pushed" means for a commit, from where it would be pushed. */
 export function unpushedWords(target: PushTarget | null): string {
-  if (target === null) return "Not pushed: the repository has no remote"
-  if (target.kind === "upstream") return `Not on ${target.name} yet`
-  if (target.kind === "remote") return `On no branch of ${target.name} yet`
-  return "On no remote's branch yet"
+  if (target === null) return t("commits.unpushed.noRemote")
+  if (target.kind === "upstream") return t("commits.unpushed.upstream", { target: target.name })
+  if (target.kind === "remote") return t("commits.unpushed.remote", { target: target.name })
+  return t("commits.unpushed.anyRemote")
 }
 
 /** How a merge is compared, in words: against its first parent. */
 export function mergeWords(commit: CommitSummary): string {
   const first = commit.parents[0]
-  return `A merge of ${commit.parents.length} parents; its changes are shown against the first${
-    first === undefined ? "" : `, ${shortHash(first)}`
-  }`
+  const n = commit.parents.length
+  return first === undefined
+    ? t("commits.merge.words", { n })
+    : t("commits.merge.wordsFirst", { n, first: shortHash(first) })
 }
 
 /** The message as a row knows it: the subject, then the start of the body. */

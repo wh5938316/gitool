@@ -1,5 +1,6 @@
 import type * as React from "react"
 import { useEffect, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import { ClaudeCodeIcon, ClaudeIcon, CodexIcon } from "@/components/brand-icons"
 import {
@@ -16,7 +17,7 @@ import {
   UndoIcon,
 } from "@/components/icons"
 import { MenuRow } from "@/components/row-menu"
-import { announce, copyAndAnnounce } from "@/components/status-pill"
+import { announce, copyAndSay } from "@/components/status-pill"
 import { Badge } from "@/components/ui/badge"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -32,7 +33,6 @@ import {
   notOpenedText,
   openHint,
   openedText,
-  sessionCount,
   sessionFlags,
   sessionName,
   shortAgo,
@@ -64,6 +64,7 @@ const MARKS: Record<SessionSource, React.ReactElement> = {
 
 /** Which agent: its mark in a 16px box, the agent's name on hover and to screen readers. */
 export function SourceMark({ source }: { source: SessionSource }) {
+  useTranslation()
   const { name } = SOURCES[source]
   return (
     <Tooltip>
@@ -83,11 +84,14 @@ export function SourceMark({ source }: { source: SessionSource }) {
   )
 }
 
-/** "3 h ago", the exact time (and what it is) on hover. */
+/**
+ * "3 h ago", the exact time (and what it is) on hover. `what` names the time ("Last active",
+ * the default), translated by the caller.
+ */
 export function TimeAgo({
   ms,
   now,
-  what = "Last active",
+  what,
   extra,
   className,
 }: {
@@ -97,7 +101,9 @@ export function TimeAgo({
   extra?: React.ReactNode
   className?: string
 }) {
-  if (ms === null) return <span className={cn("text-faint", className)}>no time</span>
+  const { t } = useTranslation()
+  if (ms === null)
+    return <span className={cn("text-faint", className)}>{t("sessions.time.none")}</span>
   return (
     <Tooltip>
       <TooltipTrigger
@@ -112,7 +118,10 @@ export function TimeAgo({
       </TooltipTrigger>
       <TooltipContent className="flex-col items-start gap-0.5" data-time-tip>
         <span>
-          {what} {exactTime(ms)}
+          {t("sessions.time.whatAndWhen", {
+            what: what ?? t("sessions.time.lastActive"),
+            time: exactTime(ms),
+          })}
         </span>
         {extra}
       </TooltipContent>
@@ -136,6 +145,7 @@ export function SessionCount({
   onOpen: () => void
   className?: string
 }) {
+  const { t } = useTranslation()
   if (group === undefined || group.count === 0) return null
   return (
     <Tooltip>
@@ -145,7 +155,7 @@ export function SessionCount({
             type="button"
             data-session-count={group.count}
             data-session-last={group.lastActiveAt ?? ""}
-            aria-label={`${sessionCount(group.count)}; show them`}
+            aria-label={t("sessions.count.show", { count: group.count })}
             onClick={onOpen}
             className={cn(
               "mp-press inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-1.5 text-cap whitespace-nowrap text-fg-2 tabular-nums outline-none hover:bg-pill hover:text-fg",
@@ -164,8 +174,12 @@ export function SessionCount({
       </TooltipTrigger>
       <TooltipContent className="flex-col items-start gap-0.5" data-session-count-tip>
         <span>
-          {sessionCount(group.count)}
-          {group.lastActiveAt !== null && `, the last active ${shortAgo(group.lastActiveAt, now)}`}
+          {group.lastActiveAt === null
+            ? t("sessions.count.total", { count: group.count })
+            : t("sessions.count.withLast", {
+                count: group.count,
+                time: shortAgo(group.lastActiveAt, now),
+              })}
         </span>
         {group.lastActiveAt !== null && (
           <span className="opacity-70">{exactTime(group.lastActiveAt)}</span>
@@ -194,6 +208,7 @@ function openAndAnnounce(session: number, target: OpenWith) {
  * click does; copying the command is in the menu.
  */
 function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
+  const { t } = useTranslation()
   const [copy, setCopy] = useState<"copied" | "failed">()
   const [open, setOpen] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -213,7 +228,7 @@ function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
   const hints = [
     {
       key: "idle",
-      text: opensWith === null ? "Click to copy the resume command" : openHint(opensWith),
+      text: opensWith === null ? t("sessions.title.clickToCopy") : openHint(opensWith),
       icon:
         opensWith === null ? (
           <CloneIcon className="size-3" />
@@ -223,10 +238,10 @@ function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
     },
     ...(opensWith === null
       ? [
-          { key: "copied", text: "Copied", icon: <CheckIcon className="size-3" /> },
+          { key: "copied", text: t("common.copy.copied"), icon: <CheckIcon className="size-3" /> },
           {
             key: "failed",
-            text: "Could not copy",
+            text: t("common.copy.notCopied"),
             icon: <TriangleWarningIcon className="size-3" />,
           },
         ]
@@ -285,7 +300,11 @@ function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
         </TooltipContent>
       </Tooltip>
       <output className="sr-only">
-        {copy === "copied" ? "Copied" : copy === "failed" ? "Could not copy" : ""}
+        {copy === "copied"
+          ? t("common.copy.copied")
+          : copy === "failed"
+            ? t("common.copy.notCopied")
+            : ""}
       </output>
     </>
   )
@@ -301,7 +320,8 @@ export function SessionFolder({
   locations: ReadonlyArray<Location>
   className?: string
 }) {
-  if (info.directory === "") return <span className="text-faint">no folder</span>
+  const { t } = useTranslation()
+  if (info.directory === "") return <span className="text-faint">{t("sessions.folder.none")}</span>
   return (
     <span className={cn("flex min-w-0 items-center gap-1.5", className)}>
       <PathLabel
@@ -314,13 +334,11 @@ export function SessionFolder({
           <TooltipTrigger
             render={
               <Badge variant="warn" data-badge="folder-missing">
-                gone
+                {t("sessions.folder.goneBadge")}
               </Badge>
             }
           />
-          <TooltipContent>
-            The folder is not there any more; the resume command still names it.
-          </TooltipContent>
+          <TooltipContent>{t("sessions.folder.goneWhy")}</TooltipContent>
         </Tooltip>
       )}
     </span>
@@ -329,6 +347,7 @@ export function SessionFolder({
 
 /** What is unusual about a session, as small badges whose why is on hover. */
 function Flags({ info }: { info: SessionInfo }) {
+  useTranslation()
   return (
     <>
       {sessionFlags(info).map((flag) => (
@@ -368,6 +387,7 @@ export function SessionMenuItems({
   onMove: () => void
   onPutBack: () => void
 }) {
+  const { t } = useTranslation()
   const name = sessionName(info, now)
   const opensWith = info.opensWith
   return (
@@ -382,55 +402,63 @@ export function SessionMenuItems({
           }}
         >
           <ExternalLinkIcon />
-          Open session
+          {t("sessions.menu.openSession")}
         </DropdownMenuItem>
       )}
       <DropdownMenuItem
         data-action="copy-resume"
         onClick={() => {
-          void copyAndAnnounce(info.resumeCommand, "the resume command")
+          void copyAndSay(
+            info.resumeCommand,
+            t("sessions.menu.resumeCopied"),
+            t("sessions.menu.resumeNotCopied")
+          )
         }}
       >
         <TerminalIcon />
-        Copy resume command
+        {t("sessions.menu.copyResume")}
       </DropdownMenuItem>
       {info.directoryExists ? (
         <DropdownMenuItem
           data-action="open-folder"
           onClick={() => {
             openSessionFolder(info.key).then(
-              (folder) => announce(`Opened ${lastPart(folder)}`),
-              () => announce(`Could not open the folder of ${name}`, true)
+              (folder) => announce(t("sessions.menu.folderOpened", { folder: lastPart(folder) })),
+              () => announce(t("sessions.menu.folderNotOpened", { session: name }), true)
             )
           }}
         >
           <FolderOpenIcon />
-          Open folder
+          {t("sessions.menu.openFolder")}
         </DropdownMenuItem>
       ) : (
         <DropdownMenuItem data-action="open-folder" disabled>
           <FolderXmarkIcon />
-          Folder is gone
+          {t("sessions.menu.folderGone")}
         </DropdownMenuItem>
       )}
       <DropdownMenuItem
         data-action="copy-session-id"
         onClick={() => {
-          void copyAndAnnounce(info.sessionId, "the session id")
+          void copyAndSay(
+            info.sessionId,
+            t("sessions.menu.idCopied"),
+            t("sessions.menu.idNotCopied")
+          )
         }}
       >
         <IdBadgeIcon />
-        Copy session id
+        {t("sessions.menu.copyId")}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem data-action="session-move" onClick={onMove}>
         <ArrowRightIcon />
-        Move to another task…
+        {t("sessions.menu.move")}
       </DropdownMenuItem>
       {info.binding !== null && (
         <DropdownMenuItem data-action="session-put-back" onClick={onPutBack}>
           <UndoIcon />
-          Put back where it was found
+          {t("sessions.menu.putBack")}
         </DropdownMenuItem>
       )}
     </>
@@ -471,10 +499,11 @@ export function SessionRow({
   onMove: () => void
   onPutBack: () => void
 }) {
+  const { t } = useTranslation()
   const items = <SessionMenuItems info={info} now={now} onMove={onMove} onPutBack={onPutBack} />
   return (
     <MenuRow
-      label={`Actions for ${sessionName(info, now)}`}
+      label={t("sessions.row.actions", { session: sessionName(info, now) })}
       items={items}
       render={
         <div
@@ -515,7 +544,11 @@ export function SessionRow({
         now={now}
         className="w-16 text-right text-cap text-muted-foreground"
         extra={
-          startedAt !== null && <span className="opacity-70">started {exactTime(startedAt)}</span>
+          startedAt !== null && (
+            <span className="opacity-70">
+              {t("sessions.row.started", { time: exactTime(startedAt) })}
+            </span>
+          )
         }
       />
     </MenuRow>

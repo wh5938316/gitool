@@ -9,9 +9,16 @@ import {
   menuKinds,
   menuLabel,
   operationFor,
+  outcomeLabel,
   outputText,
+  pullRequestState,
   pushPull,
+  runningLabel,
+  verb,
 } from "@/features/operations/model"
+import { i18n } from "@/i18n"
+import zhHans from "@/i18n/zh-Hans.json"
+import type { Operation } from "@/lib/bindings/Operation"
 import type { PullRequest } from "@/lib/bindings/PullRequest"
 import type { RunEvent } from "@/lib/bindings/RunEvent"
 
@@ -104,5 +111,40 @@ describe("operations", () => {
     expect(isOpen({ ...pull, state: "draft" })).toBe(true)
     expect(isOpen({ ...pull, state: "merged" })).toBe(false)
     expect(isOpen(null)).toBe(false)
+  })
+
+  it("says the words of its tables in the interface's language, read when asked", async () => {
+    const push: Operation = { kind: "push", branch: "feat/x" }
+    const draft: PullRequest = {
+      number: 2,
+      state: "draft",
+      title: "x",
+      head: "x",
+      headCommit: "a",
+      base: "main",
+      url: "https://github.com/o/r/pull/2",
+      crossRepository: false,
+      updatedAt: "",
+    }
+    // In English as before: GitHub's own word for a state, the outcome's own name.
+    expect([
+      verb(push),
+      runningLabel(push),
+      pullRequestState(draft),
+      outcomeLabel("refused"),
+    ]).toEqual(["Push", "Pushing…", "draft", "refused"])
+    await i18n.changeLanguage("zh-Hans")
+    try {
+      const chinese: Readonly<Record<string, string>> = zhHans
+      expect(verb(push)).toBe(chinese["operations.verb.push"])
+      expect(runningLabel(push)).toBe(chinese["operations.running.push"])
+      expect(pullRequestState(draft)).toBe(chinese["operations.pullRequest.draft"])
+      expect(outcomeLabel("refused")).toBe(chinese["operations.outcome.refused"])
+      expect(menuLabel("openPullRequest", "main")).toBe(chinese["operations.menu.openPullRequest"])
+      expect(verb(push)).not.toBe("Push")
+    } finally {
+      await i18n.changeLanguage("en")
+    }
+    expect(verb(push)).toBe("Push")
   })
 })

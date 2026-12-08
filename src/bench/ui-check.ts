@@ -12,13 +12,15 @@ import { queryKeys } from "@/features/repos/query"
 import { keeperOf } from "@/features/scroll/keeper"
 import { readerTurn } from "@/features/scroll/reader"
 import { detailDiffView } from "@/features/tasks/detail-probe"
+import { type Language, i18n } from "@/i18n"
 import { backend } from "@/lib/backend"
 
 /**
  * The `ui` self-test: does the interface hold still, and do its motion and keys do what
  * docs/ui-magpie-reference.md says (rules 1 to 5, 11, 13, 14; the segmented control's thumb,
  * the sidebar's spring, reduced motion; where the focus goes when a row's menu closes; menus
- * and selects opening on the release, their boxes holding still when pressed)?
+ * and selects opening on the release, their boxes holding still when pressed; the language
+ * switched in Settings without a reload)? In English throughout, but for that last switch.
  * Places are measured where they are on screen. Run by bench/ui-selftest.mjs on a sample with
  * 400 more branches, which adds and deletes a branch from outside when asked (`ui-cue`).
  */
@@ -155,6 +157,34 @@ async function viewWidths() {
     control: { short: controlShort, long: controlLong },
   }
 }
+
+/**
+ * A scrolling box (a drawer's body, a dialog's, the sidebar's list) measured as it is and with a
+ * spacer made for the test at the foot of its content: its width inside the scroll bar and the
+ * bar's, each once drawn. Short, it must not scroll already (or the measurement says nothing).
+ */
+async function boxWidths(box: HTMLElement) {
+  const measure = () => ({
+    client: box.clientWidth,
+    bar: box.offsetWidth - box.clientWidth,
+    scrolls: box.scrollHeight > box.clientHeight,
+  })
+  const short = measure()
+  const spacer = document.createElement("div")
+  // Taller than the window: a dialog grows with its content up to the window's height before
+  // its body scrolls.
+  spacer.style.cssText = `height:${Math.max(box.clientHeight, window.innerHeight) * 2}px;flex:none`
+  box.append(spacer)
+  await frames(2)
+  const long = measure()
+  spacer.remove()
+  await frames(2)
+  return { short, long }
+}
+
+/** The same width short and long, and the long one does scroll. */
+const asWide = (widths: Awaited<ReturnType<typeof boxWidths>>) =>
+  !widths.short.scrolls && widths.long.scrolls && widths.short.client === widths.long.client
 
 /** How an inner box takes the wheel at its ends: `contain` while it is marked `.holds`. */
 const holds = (box: HTMLElement) => getComputedStyle(box).overscrollBehaviorY
@@ -454,8 +484,8 @@ async function run(
   checks["commandBracketsGoBackAndForward"] = forwardByKey
   checks["mouseSideButtonsGoBackAndForward"] = backByMouse && forwardByMouse
 
-  // The base task: checked out in the main checkout, so its page has the Unstaged and Staged
-  // tabs, and a drawer.
+  // The base task: checked out in the main checkout, so its page has the Uncommitted and
+  // Commits tabs, and a drawer.
   await within(
     "the navigation to the base task",
     router.navigate({
@@ -465,11 +495,11 @@ async function run(
     }),
     WAIT_MS
   )
-  await waitFor("the base task's page", () => one('[data-tab="staged"]') !== null)
+  await waitFor("the base task's page", () => one('[data-tab="uncommitted"]') !== null)
   await frames()
 
   // Rule 5 over the diff: the runner left a long new file in the main checkout, so the
-  // Unstaged diff runs past a screen. The capsule lies over the diff and scrolls the diff's
+  // Uncommitted diff runs past a screen. The capsule lies over the diff and scrolls the diff's
   // own scroller.
   log("the capsule over a diff")
   await waitFor("the diff view", () => detailDiffView.get() !== null)
@@ -541,6 +571,10 @@ async function run(
   press(await element("the details button", '[data-action="task-details"]'))
   await element("the drawer", '[data-drawer="task"]')
   await frames()
+  // Its body is as wide when it scrolls as when it does not, like a page's view.
+  const drawerWidths = await boxWidths(
+    await element("the drawer's body", '[data-drawer="task"] [data-slot="sheet-body"]')
+  )
   const inertWithDrawer = {
     sidebar: one("aside")?.inert,
     topBar: one("[data-top-bar]")?.inert,
@@ -557,11 +591,41 @@ async function run(
     inertAfter.sidebar === false && inertAfter.topBar === false
   checks["escapeClosesTheDrawerOnly"] = stillOnTheTask
 
+  // A dialog's body and the sidebar's list keep the scroll bar's room too: their content is as
+  // wide when they scroll as when they do not (the drawer's body was measured above).
+  log("a dialog's body and the sidebar's list, short and long")
+  press(await element("the task's menu", "[data-top-bar] [data-row-menu]"))
+  const pushItem = await element(
+    "the menu's Push",
+    '[role="menu"][data-open] [data-action="operation-push"]'
+  )
+  pushItem.click()
+  const dialogBody = await element(
+    "the operation's dialog",
+    '[data-dialog="operation"] [data-slot="dialog-body"]'
+  )
+  await waitFor(
+    "the dialog's preview",
+    () => one('[data-dialog="operation"]')?.dataset["reading"] === "false"
+  )
+  await frames()
+  const dialogWidths = await boxWidths(dialogBody)
+  press(await element("the dialog's Cancel", '[data-action="operation-cancel"]'))
+  await waitFor("the dialog to close", () => one('[data-dialog="operation"]') === null)
+  await frames()
+  const sidebarWidths = await boxWidths(
+    await element("the sidebar's list", 'aside nav[aria-label="Repository list"]')
+  )
+  report["boxWidths"] = { drawer: drawerWidths, dialog: dialogWidths, sidebar: sidebarWidths }
+  checks["drawerBodyIsAsWideWhenItScrollsAsWhenItDoesNot"] = asWide(drawerWidths)
+  checks["dialogBodyIsAsWideWhenItScrollsAsWhenItDoesNot"] = asWide(dialogWidths)
+  checks["sidebarListIsAsWideWhenItScrollsAsWhenItDoesNot"] = asWide(sidebarWidths)
+
   // The segmented control's thumb glides to a new tab, and stands still with less motion.
   log("the tabs' thumb")
   const tab = (name: string) => one(`[data-tab="${name}"]`)
-  await element("the staged tab", '[data-tab="staged"]')
-  press(tab("staged") ?? document.body)
+  await element("the Commits tab", '[data-tab="commits"]')
+  press(tab("commits") ?? document.body)
   await frames(2)
   const gliding = thumbState()
   await pollUntil(() => thumbState().gliding === false, 3000)
@@ -570,7 +634,7 @@ async function run(
   setPreference("motion", "reduce")
   await frames()
   const reduced = document.documentElement.dataset["motion"]
-  press(tab("unstaged") ?? document.body)
+  press(tab("uncommitted") ?? document.body)
   await frames(2)
   const still = thumbState()
   setPreference("motion", "system")
@@ -758,6 +822,89 @@ async function run(
   report["keeper"] = {
     matchMediaReducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   }
+
+  await languageSwitch(checks, report)
+}
+
+type Words = {
+  lang: string
+  settingsLink: string | null
+  repositoriesHeading: string | null
+  languageControl: string | null
+  systemChoice: string | null
+}
+
+/** A few words on screen in Settings and the sidebar, and the document's language. */
+function wordsOnScreen(): Words {
+  return {
+    lang: document.documentElement.lang,
+    settingsLink: one("[data-settings-link] span")?.textContent ?? null,
+    repositoriesHeading: one("aside nav h2")?.textContent ?? null,
+    languageControl: one('[data-preference="language"]')?.getAttribute("aria-label") ?? null,
+    systemChoice: one('[data-preference="colorScheme"] [data-value="system"]')?.textContent ?? null,
+  }
+}
+
+/** Those words as the catalog has them in `language`. */
+function wordsIn(language: Language): Words {
+  const words = i18n.getFixedT(language)
+  return {
+    lang: language,
+    settingsLink: words("settings.page.title"),
+    repositoriesHeading: words("repos.sidebar.repositories"),
+    languageControl: words("settings.appearance.language"),
+    systemChoice: words("settings.appearance.system"),
+  }
+}
+
+const sameWords = (a: Words, b: Words) => JSON.stringify(a) === JSON.stringify(b)
+
+/**
+ * The language, chosen in Settings: Simplified Chinese, then English again. `<html lang>`
+ * follows, the page does not reload (the same time origin, the same elements, the path typed
+ * into git's field before still there), and a few words on screen turn Chinese and back. Last
+ * of all, and English again whatever happens: the rest of the check reads English words.
+ */
+async function languageSwitch(checks: Checks, report: Report) {
+  log("settings: the language, to Chinese and back")
+  const choice = (value: string) =>
+    element(`the language choice ${value}`, `[data-preference="language"] [data-value="${value}"]`)
+  const origin = performance.timeOrigin
+  const appearance = await element("the Appearance section", "[data-appearance]")
+  const typed = document.querySelector<HTMLInputElement>('[data-tool-input="git"]')?.value ?? null
+  const before = wordsOnScreen()
+  let chinese: Words
+  let english: Words
+  try {
+    press(await choice("zh-Hans"))
+    await waitFor("the page in Chinese", () => document.documentElement.lang === "zh-Hans")
+    await frames()
+    chinese = wordsOnScreen()
+    press(await choice("en"))
+    await waitFor("the page in English again", () => document.documentElement.lang === "en")
+    await frames()
+    english = wordsOnScreen()
+  } finally {
+    setPreference("language", "en")
+  }
+  const typedAfter =
+    document.querySelector<HTMLInputElement>('[data-tool-input="git"]')?.value ?? null
+  const stayed = {
+    timeOrigin: performance.timeOrigin === origin,
+    sameSection: appearance.isConnected,
+    // Only when the typing before filled the field (`typingMovesNothing` checks where it is,
+    // not what it holds): an empty field says nothing about a reload.
+    typed: typed === null || typed === "" ? null : typedAfter === typed,
+  }
+  report["languageSwitch"] = { before, chinese, english, expected: wordsIn("zh-Hans"), stayed }
+  checks["languageSwitchFollowsTheChoice"] =
+    before.lang === "en" && chinese.lang === "zh-Hans" && english.lang === "en"
+  checks["languageSwitchDoesNotReload"] =
+    stayed.timeOrigin && stayed.sameSection && stayed.typed !== false
+  checks["languageSwitchChangesTheWords"] =
+    sameWords(before, wordsIn("en")) &&
+    sameWords(chinese, wordsIn("zh-Hans")) &&
+    sameWords(english, wordsIn("en"))
 }
 
 /** Runs the check; see `UiArgs`. Reports every check by name; `error` lists the failed ones. */

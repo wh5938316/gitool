@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router"
 import { useState } from "react"
+import { useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
 import {
@@ -21,7 +22,7 @@ import {
   TopBar,
 } from "@/components/page"
 import { MenuRow } from "@/components/row-menu"
-import { copyAndAnnounce } from "@/components/status-pill"
+import { copyAndSay } from "@/components/status-pill"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -51,6 +52,7 @@ import type { Repository } from "@/lib/bindings/Repository"
  * notes) or deleted for good (with its notes; never anything on disk), from its menu.
  */
 export function ArchivePage() {
+  const { t } = useTranslation()
   const archived = useArchivedRepositories()
   const restore = useRestoreRepository()
   const navigate = useNavigate()
@@ -68,12 +70,12 @@ export function ArchivePage() {
   return (
     <>
       <TopBar>
-        <PageTitle>Archive</PageTitle>
+        <PageTitle>{t("repos.archive.title")}</PageTitle>
       </TopBar>
       <PageView>
         {restore.isError && (
           <ErrorNotice
-            title="Could not restore"
+            title={t("repos.archive.couldNotRestore")}
             message={messageOf(restore.error)}
             paths={archived.data?.map((repository) => repository.path) ?? []}
             className="mb-2"
@@ -90,26 +92,22 @@ export function ArchivePage() {
         ) : archived.isError ? (
           <ErrorNotice
             data-state="error"
-            title="Could not read the archive"
+            title={t("repos.archive.unreadable")}
             message={messageOf(archived.error)}
           />
         ) : archived.data.length === 0 ? (
           <EmptyState
             data-state="empty"
             icon={<ArchiveIcon />}
-            title="Nothing is archived"
+            title={t("repos.archive.empty")}
             className="mt-2"
           >
-            Archiving a repository (from its menu in the sidebar) takes it out of the list and stops
-            reading it from git. Its notes are kept, and restoring it brings them back.
+            {t("repos.archive.emptyHelp")}
           </EmptyState>
         ) : (
           <>
-            <SectionHead label="Archived" count={archived.data.length}>
-              <InfoTip>
-                Archived repositories are not read from git. Restoring one brings back its notes;
-                deleting one forgets its notes. Nothing on disk is touched either way.
-              </InfoTip>
+            <SectionHead label={t("repos.archive.archived")} count={archived.data.length}>
+              <InfoTip>{t("repos.archive.help")}</InfoTip>
             </SectionHead>
             <ListCard>
               <ul>
@@ -146,31 +144,36 @@ function ArchivedRow({
   onRestore: () => void
   onDelete: () => void
 }) {
+  const { t } = useTranslation()
   const items = (
     <>
       <DropdownMenuItem data-action="restore-repository" disabled={restoring} onClick={onRestore}>
         <ArchiveExportIcon />
-        Restore
+        {t("repos.menu.restore")}
       </DropdownMenuItem>
       <DropdownMenuItem
         data-action="copy-repository-path"
         onClick={() => {
-          void copyAndAnnounce(repository.path, `the path of ${repository.name}`)
+          void copyAndSay(
+            repository.path,
+            t("repos.menu.pathCopied", { name: repository.name }),
+            t("repos.menu.pathNotCopied", { name: repository.name })
+          )
         }}
       >
         <CloneIcon />
-        Copy path
+        {t("common.menu.copyPath")}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem variant="destructive" data-action="delete-repository" onClick={onDelete}>
         <TrashIcon />
-        Delete permanently…
+        {t("repos.menu.deletePermanently")}
       </DropdownMenuItem>
     </>
   )
   return (
     <MenuRow
-      label={`Actions for ${repository.name}`}
+      label={t("common.row.actions", { name: repository.name })}
       items={items}
       render={
         <li
@@ -191,14 +194,16 @@ function ArchivedRow({
           />
           {repository.missing && (
             <Badge variant="warn" data-badge="missing">
-              missing
+              {t("repos.row.missing")}
             </Badge>
           )}
         </div>
         <RowSub>
           {repository.archivedAt === null
             ? ""
-            : `Archived ${relativeTime(repository.archivedAt / 1000, now)}`}
+            : t("repos.archive.archivedAgo", {
+                time: relativeTime(repository.archivedAt / 1000, now),
+              })}
         </RowSub>
       </div>
     </MenuRow>
@@ -212,11 +217,12 @@ function DeleteDialog({
   repository: Repository | undefined
   onClose: () => void
 }) {
+  const { t } = useTranslation()
   const remove = useDeleteRepository()
   // The last repository asked about stays while the dialog closes.
   const [shown, setShown] = useState(repository)
   if (repository !== undefined && repository !== shown) setShown(repository)
-  const name = (repository ?? shown)?.name
+  const name = (repository ?? shown)?.name ?? ""
   return (
     <AlertDialog
       open={repository !== undefined}
@@ -226,21 +232,18 @@ function DeleteDialog({
     >
       <AlertDialogContent data-dialog="delete-repository">
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete {name} permanently?</AlertDialogTitle>
-          <AlertDialogDescription>
-            gitool forgets {name}, and the notes and statuses written on its tasks are deleted with
-            it. The repository folder on disk is not affected.
-          </AlertDialogDescription>
+          <AlertDialogTitle>{t("repos.delete.title", { name })}</AlertDialogTitle>
+          <AlertDialogDescription>{t("repos.delete.body", { name })}</AlertDialogDescription>
           {remove.isError && (
             <ErrorNotice
-              title="Could not delete"
+              title={t("repos.delete.couldNotDelete")}
               message={messageOf(remove.error)}
               className="mt-1"
             />
           )}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel>{t("common.dialog.cancel")}</AlertDialogCancel>
           <AlertDialogAction
             type="button"
             variant="danger"
@@ -251,7 +254,7 @@ function DeleteDialog({
               remove.mutate(repository.id, { onSuccess: onClose })
             }}
           >
-            Delete permanently
+            {t("repos.delete.confirm")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

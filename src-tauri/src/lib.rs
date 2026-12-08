@@ -19,6 +19,7 @@ use gitool_core::sessions::{
     self, OpenWith, RepositorySessions, ScanLimits, ScanStatus, Schedule, SessionIndexer,
     SessionOpened, SessionRoot, SessionRoots,
 };
+use gitool_core::staging::{self, Uncommitted};
 use gitool_core::status::{self, LocationStatus};
 use gitool_core::store::{self, Store, TaskNote, TaskStatus};
 use gitool_core::terminal::{self, TerminalApp, TerminalChoice};
@@ -329,6 +330,25 @@ async fn repository_path(app: tauri::AppHandle, id: i64) -> Result<String, Strin
     Ok(record.path)
 }
 
+/// Where an operation runs: the repository's main checkout, or for one asked in a checkout
+/// (stage, unstage, commit) the checkout `folder` names, which must be one of the repository's
+/// own (see `operations::checkout_folder`).
+async fn operation_target(
+    app: tauri::AppHandle,
+    id: i64,
+    folder: Option<PathBuf>,
+) -> Result<String, String> {
+    let path = repository_path(app, id).await?;
+    let Some(folder) = folder else {
+        return Ok(path);
+    };
+    blocking(move || {
+        operations::checkout_folder(&Context::current(), Path::new(&path), &folder)
+            .map(|found| found.display().to_string())
+    })
+    .await
+}
+
 /// What each operation would do in a repository, side by side (the actions of a task's
 /// menu, asked when it opens). Reads only.
 #[tauri::command]
@@ -350,14 +370,16 @@ async fn operation_previews(
     .await
 }
 
-/// What one operation would do, to confirm (and, for a pull request, with its form).
+/// What one operation would do, to confirm (and, for a pull request, with its form). `folder`
+/// names the checkout of an operation asked in one (a commit).
 #[tauri::command]
 async fn operation_preview(
     app: tauri::AppHandle,
     id: i64,
     operation: Operation,
+    folder: Option<PathBuf>,
 ) -> Result<Preview, String> {
-    let path = repository_path(app.clone(), id).await?;
+    let path = operation_target(app.clone(), id, folder).await?;
     blocking(move || {
         let pulls = app.state::<AppState>().pull_requests.pulls(&path);
         operations::preview(
@@ -372,7 +394,8 @@ async fn operation_preview(
 
 /// Runs an operation after its preview: `expected` is the preview's snapshot, and the run
 /// refuses when the repository no longer matches it. What the commands print goes to
-/// `on_event` as it comes. `run` is the page's own number for this run, for `operation_cancel`.
+/// `on_event` as it comes. `run` is the page's own number for this run, for `operation_cancel`;
+/// `folder` names the checkout of an operation asked in one (a commit), as for the preview.
 #[tauri::command]
 async fn operation_run(
     app: tauri::AppHandle,
@@ -381,8 +404,9 @@ async fn operation_run(
     operation: Operation,
     expected: Snapshot,
     on_event: Channel<RunEvent>,
+    folder: Option<PathBuf>,
 ) -> Result<RunResult, String> {
-    let path = repository_path(app.clone(), id).await?;
+    let path = operation_target(app.clone(), id, folder).await?;
     let cancel = Cancel::new();
     locked(&app.state::<AppState>().runs).insert(run, cancel.clone());
     let handle = app.clone();
@@ -403,6 +427,29 @@ async fn operation_run(
     .await;
     locked(&app.state::<AppState>().runs).remove(&run);
     result
+}
+
+/// Stages or unstages in the checkout `folder` of a repository without a confirmation: the
+/// core previews and runs at once with that preview's snapshot (`operations::run_now`), and
+/// refuses when a file is no longer what the page read (its fingerprint). Anything but a stage
+/// or an unstage is refused.
+#[tauri::command]
+async fn operation_run_now(
+    app: tauri::AppHandle,
+    id: i64,
+    folder: PathBuf,
+    operation: Operation,
+) -> Result<RunResult, String> {
+    let path = operation_target(app, id, Some(folder)).await?;
+    blocking(move || {
+        Ok::<_, String>(operations::run_now(
+            &Context::current(),
+            Path::new(&path),
+            &operation,
+            &mut |_| {},
+        ))
+    })
+    .await
 }
 
 /// Stops a running operation at its network step (fetching, pushing); other steps run to
@@ -458,6 +505,24 @@ async fn pull_request_open(app: tauri::AppHandle, id: i64, number: u64) -> Resul
         return Ok(url);
     }
     blocking(move || gitool_core::opener::open_url(&url).map(|()| url)).await
+}
+
+/// The uncommitted changes of the checkout at `repo` (HEAD against the working tree,
+/// untracked files included) and what of each is staged, line by line where it can be told.
+/// Reads only.
+#[tauri::command]
+async fn staging_uncommitted(repo: PathBuf) -> Result<Uncommitted, String> {
+    blocking(move || staging::uncommitted(&repo)).await
+}
+
+/// Every staged line of one file of the checkout at `repo`, for a file with more runs of them
+/// than `staging_uncommitted` carries, in its compact form (`FileLines::to_bytes`), as raw
+/// bytes. Reads only.
+#[tauri::command]
+async fn staging_staged_lines(repo: PathBuf, path: String) -> Result<Response, String> {
+    blocking(move || staging::staged_lines(&repo, &path))
+        .await
+        .map(|lines| Response::new(lines.to_bytes()))
 }
 
 /// Staged, unstaged, untracked and conflicted files of the checkout at `path`.
@@ -910,6 +975,8 @@ pub fn run() {
             repo_delete,
             repo_overview,
             location_status,
+            staging_uncommitted,
+            staging_staged_lines,
             task_notes,
             task_note_set,
             diff_changed_files,
@@ -939,6 +1006,7 @@ pub fn run() {
             operation_previews,
             operation_preview,
             operation_run,
+            operation_run_now,
             operation_cancel,
             repo_last_fetched,
             pull_requests_refresh,

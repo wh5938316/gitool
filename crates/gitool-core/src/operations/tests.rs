@@ -2015,3 +2015,52 @@ fn commands_are_shown_as_a_person_would_type_them() {
     assert_eq!(shell_quote(""), "''");
     assert_eq!(shell_quote("$HOME"), "'$HOME'");
 }
+
+// ---------------------------------------------------------------------------------------
+// The checkout an index operation is asked in
+
+#[test]
+fn only_a_checkout_of_the_repository_is_taken() {
+    let sample = sample();
+    let context = Context::default();
+    let linked = sample.scratch.path.join("linked");
+    git(
+        &sample.app,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "feat/linked",
+            &path_text(&linked),
+        ],
+    );
+    // The main checkout and a linked worktree, each named from the repository.
+    assert_eq!(
+        checkout_folder(&context, &sample.app, &sample.app).unwrap(),
+        sample.app.canonicalize().unwrap()
+    );
+    assert_eq!(
+        checkout_folder(&context, &sample.app, &linked)
+            .unwrap()
+            .canonicalize()
+            .unwrap(),
+        linked.canonicalize().unwrap()
+    );
+    // Through a symbolic link to it: the same checkout.
+    let link = sample.scratch.path.join("link-to-linked");
+    std::os::unix::fs::symlink(&linked, &link).unwrap();
+    assert!(checkout_folder(&context, &sample.app, &link).is_ok());
+    // A folder inside a checkout, another repository, a folder that is not there: refused.
+    std::fs::create_dir_all(sample.app.join("sub")).unwrap();
+    let inside = checkout_folder(&context, &sample.app, &sample.app.join("sub")).unwrap_err();
+    assert_eq!(inside, "sub is not a checkout of this repository");
+    assert!(checkout_folder(&context, &sample.app, &sample.other).is_err());
+    let gone = checkout_folder(&context, &sample.app, &sample.scratch.path.join("nowhere"));
+    assert_eq!(gone.unwrap_err(), "nowhere is not a folder on this disk");
+    // A linked worktree whose folder was removed has no working tree to stage in.
+    std::fs::remove_file(&link).unwrap();
+    std::fs::rename(&linked, sample.scratch.path.join("moved")).unwrap();
+    let moved = sample.scratch.path.join("moved");
+    assert!(checkout_folder(&context, &sample.app, &moved).is_err());
+}

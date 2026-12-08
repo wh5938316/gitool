@@ -20,11 +20,27 @@
 // that the defaults shown are synthetic too. Then `operations`, on a database of its own: the
 // actions' menus, dialogs and pull request marks on bench/make-operations-sample.mjs, with its
 // fake gh. Every launch before has a fake gh chosen too, so Settings shows gh working (the real
-// one is refused offline). Writes <out-dir>/index.json and index.html.
+// one is refused offline). Then `commits`, and `staging` (ticking lines, runs and files, the
+// commit's dialog, a checkout in a merge and one with a detached HEAD) on two copies of
+// bench/make-staging-sample.mjs, one per scheme. Writes <out-dir>/index.json and index.html.
+//
+//   node bench/shots.mjs <out-dir> [--language zh-Hans] [--only <phase>,…]
+//
+// --language: the same walk with the interface in that language (src/bench/shots-language.ts),
+// each picture's name starting with it (zh-Hans-light-01-home-empty.png); English, the default,
+// keeps the names it always had. Every picture records the elements it cuts short
+// (scrollWidth > clientWidth) and, in Chinese, the text left in English; both only reported.
+// <out-dir>/<language>-cuts.json compares each Chinese picture with the English one of the same
+// name in the folder, when there is one: what only the Chinese cuts short.
+// --only: those launches, and the ones they build on (main, states and git-missing share a
+// database, in that order: states brings main). Only the pictures those launches take again
+// are deleted (in that language), and the index keeps the rest (shots-plan.mjs).
 import { execFileSync, spawnSync } from "node:child_process"
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -33,9 +49,18 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { parseArgs } from "node:util"
 
 import { writeFakeGh } from "./fake-gh.mjs"
 import { VOID_EXIT, launchApp, voidReason } from "./launch.mjs"
+import {
+  LANGUAGES,
+  PHASES,
+  compareCuts,
+  mergeIndex,
+  phasesToRun,
+  picturesToDelete,
+} from "./shots-plan.mjs"
 
 const LAUNCH_MS = 12 * 60 * 1000
 const KILL_AFTER_MS = 5000
@@ -54,13 +79,50 @@ const SHELL_PATH = [
 
 const root = resolve(import.meta.dirname, "..")
 const app = join(root, "target/release/gitool")
-if (process.argv[2] === undefined) {
-  console.error("usage: node bench/shots.mjs <out-dir>")
+const USAGE = `usage: node bench/shots.mjs <out-dir> [--language ${LANGUAGES.join("|")}] [--only ${PHASES.join(",")}]`
+let options
+try {
+  options = parseArgs({
+    allowPositionals: true,
+    options: { language: { type: "string", default: "en" }, only: { type: "string" } },
+  })
+} catch (error) {
+  console.error(`${error.message}\n${USAGE}`)
   process.exit(2)
 }
-const out = resolve(process.argv[2])
+const language = options.values.language
+const outArg = options.positionals[0]
+if (outArg === undefined || !LANGUAGES.includes(language)) {
+  console.error(USAGE)
+  process.exit(2)
+}
+let phases
+try {
+  phases = phasesToRun(
+    options.values.only
+      ?.split(",")
+      .map((phase) => phase.trim())
+      .filter((phase) => phase !== "")
+  )
+} catch (error) {
+  console.error(`${error.message}\n${USAGE}`)
+  process.exit(2)
+}
+const want = (phase) => phases.includes(phase)
+const out = resolve(outArg)
 mkdirSync(out, { recursive: true })
-for (const file of readdirSync(out)) if (file.endsWith(".png")) rmSync(join(out, file))
+const indexFile = join(out, "index.json")
+/** The folder's index from earlier runs, if it can be read: the pictures it keeps are listed. */
+let previous
+try {
+  previous = existsSync(indexFile) ? JSON.parse(readFileSync(indexFile, "utf8")) : undefined
+} catch {
+  previous = undefined
+}
+// Only what this run takes again (every picture in this language when every phase runs).
+for (const file of picturesToDelete({ files: readdirSync(out), index: previous, phases, language }))
+  rmSync(join(out, file))
+console.log(`${language}: ${phases.join(", ")}`)
 
 const work = join(realpathSync(tmpdir()), "gitool-shots")
 rmSync(work, { recursive: true, force: true })
@@ -163,7 +225,7 @@ function environment(phase, extra = {}) {
     ...env,
     SHELL: shell,
     GITOOL_SELFTEST: "shots",
-    GITOOL_SELFTEST_ARGS: JSON.stringify({ ...args, ...extra.args, phase }),
+    GITOOL_SELFTEST_ARGS: JSON.stringify({ ...args, ...extra.args, phase, language }),
     GITOOL_SELFTEST_SHOTS: out,
     GITOOL_DATA_DIR: dataDir,
     ...extra.env,
@@ -186,16 +248,18 @@ async function launch(phase, extra) {
     },
   })
   running = undefined
-  return { phase, shots: [], ...report }
+  return { phase, language, shots: [], ...report }
 }
 
+// Every sample is built and every change between launches made, as always (seconds, no
+// window); only the launches follow --only.
 const isVoid = (report) => voidReason(report) !== undefined
-const reports = [await launch("main")]
+const reports = want("main") ? [await launch("main")] : []
 renameSync(manifest.doomed, `${manifest.doomed}.away`)
 writeFileSync(join(brokenRepository, ".git/HEAD"), "this is not a ref\n")
-if (!isVoid(reports[0])) reports.push(await launch("states"))
+if (want("states") && !isVoid(reports[0])) reports.push(await launch("states"))
 rmSync(wrapper)
-if (!reports.some(isVoid)) reports.push(await launch("git-missing"))
+if (want("git-missing") && !reports.some(isVoid)) reports.push(await launch("git-missing"))
 
 // The session pages: their own sample, database and home folder.
 const sessionsSample = join(work, "sessions")
@@ -240,7 +304,7 @@ writeFileSync(
     },
   })}\n`
 )
-if (!reports.some(isVoid))
+if (want("sessions") && !reports.some(isVoid))
   reports.push(
     await launch("sessions", {
       args: {
@@ -263,7 +327,7 @@ execFileSync("node", [join(root, "bench/make-operations-sample.mjs"), operations
 const operations = JSON.parse(
   execFileSync("cat", [join(operationsSample, "manifest.json")], { encoding: "utf8" })
 )
-if (!reports.some(isVoid))
+if (want("operations") && !reports.some(isVoid))
   reports.push(
     await launch("operations", {
       args: {
@@ -281,7 +345,7 @@ execFileSync("node", [join(root, "bench/make-commits-sample.mjs"), commitsSample
 const commits = JSON.parse(
   execFileSync("cat", [join(commitsSample, "manifest.json")], { encoding: "utf8" })
 )
-if (!reports.some(isVoid))
+if (want("commits") && !reports.some(isVoid))
   reports.push(
     await launch("commits", {
       args: { commits },
@@ -289,24 +353,71 @@ if (!reports.some(isVoid))
     })
   )
 
-const shots = reports.flatMap((report) => report.shots ?? [])
-writeFileSync(
-  join(out, "index.json"),
-  `${JSON.stringify({ shots, reports: reports.map((report) => ({ ...report, shots: report.shots?.length ?? 0 })) }, null, 2)}\n`
+// Ticking and committing: two copies of their sample (the pictures change it), one per
+// scheme, and a database of their own.
+const stagingSamples = {}
+for (const scheme of ["light", "dark"]) {
+  const folder = join(work, `staging-${scheme}`)
+  execFileSync("node", [join(root, "bench/make-staging-sample.mjs"), folder], { stdio: "ignore" })
+  const built = JSON.parse(
+    execFileSync("cat", [join(folder, "manifest.json")], { encoding: "utf8" })
+  )
+  stagingSamples[scheme] = { app: built.app, detached: built.detached }
+}
+if (want("staging") && !reports.some(isVoid))
+  reports.push(
+    await launch("staging", {
+      args: { staging: stagingSamples },
+      env: { GITOOL_DATA_DIR: join(work, "staging-data") },
+    })
+  )
+
+// This run's pictures, each with its launch and language, in the index with the pictures of
+// the other launches and languages that earlier runs left in the folder.
+const taken = reports.flatMap((report) =>
+  (report.shots ?? []).map((shot) => ({ ...shot, phase: report.phase, language }))
 )
+const index = mergeIndex(previous, {
+  language,
+  phases,
+  shots: taken,
+  reports: reports.map((report) => ({ ...report, language, shots: report.shots?.length ?? 0 })),
+})
+writeFileSync(indexFile, `${JSON.stringify(index, null, 2)}\n`)
 const figure = (shot) =>
   `<figure><a href="${shot.file}"><img src="${shot.file}" loading="lazy" alt=""></a><figcaption>${shot.file}</figcaption></figure>`
 writeFileSync(
   join(out, "index.html"),
   `<!doctype html><meta charset="utf-8"><title>gitool shots</title>
 <style>body{font:13px -apple-system,sans-serif;margin:16px;background:#f4f4f6}main{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}figure{margin:0}img{width:100%;border:1px solid #e3e3e8;border-radius:8px}figcaption{margin-top:4px;color:#63636b}</style>
-<main>${shots.map(figure).join("\n")}</main>\n`
+<main>${index.shots.map(figure).join("\n")}</main>\n`
 )
 for (const report of reports)
   console.log(
     `${report.phase}: ${report.shots?.length ?? 0} pictures${report.error ? `; ERROR ${report.error}` : ""}${isVoid(report) ? `; VOID ${voidReason(report)}` : ""}`
   )
-console.log(`${shots.length} pictures in ${out}`)
+console.log(`${taken.length} pictures in ${out}`)
+
+// Reported, never judged: what the pictures cut short, and in another language than English,
+// what only it cuts short and the English left in it.
+const cuts = taken.reduce((sum, shot) => sum + (shot.truncated?.length ?? 0), 0)
+console.log(`${language}: ${cuts} elements cut short in ${taken.length} pictures`)
+for (const other of LANGUAGES.filter((candidate) => candidate !== "en")) {
+  const compared = compareCuts(index, other)
+  if (compared.length === 0) continue
+  writeFileSync(join(out, `${other}-cuts.json`), `${JSON.stringify(compared, null, 2)}\n`)
+  const matched = compared.filter((picture) => picture.onlyHere !== null)
+  const onlyHere = matched.reduce((sum, picture) => sum + (picture.onlyHere?.length ?? 0), 0)
+  const left = new Map()
+  for (const picture of compared)
+    for (const leftover of picture.englishLeft)
+      left.set(leftover.text, (left.get(leftover.text) ?? 0) + 1)
+  console.log(
+    `${other}: ${onlyHere} cut short only in ${other} (${matched.length} of ${compared.length} pictures have an English one to compare with); ${left.size} English texts left; see ${other}-cuts.json`
+  )
+  for (const [text, count] of [...left].toSorted((a, b) => b[1] - a[1]).slice(0, 15))
+    console.log(`  ${count}× ${JSON.stringify(text)}`)
+}
 process.exit(
   reports.some((report) => report.error !== undefined) ? 1 : reports.some(isVoid) ? VOID_EXIT : 0
 )

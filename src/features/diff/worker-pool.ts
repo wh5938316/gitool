@@ -7,6 +7,7 @@ import { useCallback, useSyncExternalStore } from "react"
 
 import { DIFF_THEME } from "@/features/diff/options"
 import { createStore } from "@/features/diff/store"
+import { t } from "@/i18n"
 import { workerFactory } from "@/lib/diff-worker"
 
 /** Every distinct worker failure seen on this page, oldest first. */
@@ -18,7 +19,7 @@ function describeWorkerError(event: ErrorEvent | Event): string {
     return `${event.message || String(event.error)}${where}`
   }
   // A worker whose script failed to load fires a plain Event with nothing in it.
-  return `a highlighting worker could not start (${event.type})`
+  return t("diff.status.workerNotStarted", { type: event.type })
 }
 
 // The pool is a page-wide singleton created from the first provider's options, so

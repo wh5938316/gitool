@@ -23,6 +23,11 @@ export const queryKeys = {
     ["repository", id, "menu-previews", branch] as const,
   locationStatus: (path: string) => ["location", path, "status"] as const,
   /**
+   * A checkout's uncommitted changes and what of them is staged (features/staging): under the
+   * location, so what refreshes a checkout (a change on disk, an operation) reads it again.
+   */
+  uncommitted: (path: string) => ["location", path, "uncommitted"] as const,
+  /**
    * A task's commits (features/commits/queries.ts): the key that says when a list may have
    * changed, asked again with every overview read (`stamp`), and the pages, under that key, so
    * a branch, base or push target moving reads them again and an edited file does not.
