@@ -84,8 +84,9 @@ pub struct CommitPerson {
     pub name: String,
     /// As written, without the angle brackets; empty when a trailer gives none.
     pub email: String,
-    /// Where a picture of them is, when one is known. Nothing fills it yet: a picture is
-    /// drawn from the name and address (or an agent's mark) until GitHub is asked for theirs.
+    /// Where a picture of them is, when one is known. Nothing in a page fills it: pages are
+    /// kept for good, and a picture is asked for by address on its own (see `avatars`), so
+    /// that knowing one later changes no page.
     pub avatar_url: Option<String>,
 }
 
@@ -301,7 +302,7 @@ fn split_message(message: &str) -> (String, &str) {
 /// A person as a trailer names them, `Name <address>`: the name is what comes before the
 /// first `<`, the address what is between it and the next `>`. Without both brackets the whole
 /// value is the name.
-fn person_from(value: &str) -> CommitPerson {
+pub(crate) fn person_from(value: &str) -> CommitPerson {
     let value = value.trim();
     if let Some(open) = value.find('<')
         && let Some(close) = value[open..].find('>')

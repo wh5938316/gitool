@@ -526,6 +526,8 @@ export const en = {
   "commits.people.addressNotCopied": "Could not copy the address",
   /** In place of the address of a co-author whose line gives only a name. */
   "commits.people.noAddress": "No e-mail address",
+  /** A line in the tip on a person at the top of a commit, when their face is the picture of the GitHub account GitHub matched their address to (only then; otherwise their face is drawn from their initials). {{login}}: that account's user name, shown after an "@" as GitHub does, never translated. */
+  "commits.people.githubPicture": "Picture from GitHub: @{{login}}",
   /** The screen-reader name of the "+N" after the names at the top of a commit (which shows a card of the rest); also shown at the foot of a card of a commit's people when the commit names more co-authors than are listed. {{count}}: how many more people. */
   "commits.people.more_one": "{{count}} more person",
   "commits.people.more_other": "{{count}} more people",

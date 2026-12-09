@@ -252,6 +252,7 @@
   "commits.people.addressCopied": "已复制邮箱地址",
   "commits.people.addressNotCopied": "无法复制邮箱地址",
   "commits.people.noAddress": "无邮箱地址",
+  "commits.people.githubPicture": "头像来自 GitHub：@{{login}}",
   "commits.people.more_other": "还有 {{count}} 人",
   "commits.message.copyLink": "复制链接：{{url}}",
   "commits.message.linkCopied": "已复制链接",

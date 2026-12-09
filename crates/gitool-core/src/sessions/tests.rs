@@ -1288,9 +1288,10 @@ fn the_indexer_scans_when_asked_and_reports() {
         no_limits(),
     )
     .unwrap();
-    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let sink = std::sync::Arc::clone(&heard);
-    indexer.set_listener(move |status| sink.lock().unwrap().push(status.running));
+    let (sink, heard) = std::sync::mpsc::channel::<ScanStatus>();
+    indexer.set_listener(move |status| {
+        let _ = sink.send(status.clone());
+    });
     // Manual: focus does nothing, and nothing runs by itself.
     indexer.focused();
     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -1304,8 +1305,24 @@ fn the_indexer_scans_when_asked_and_reports() {
     let last = status.last.unwrap();
     assert_eq!(last.error, None);
     assert_eq!(last.sessions_total, 1);
-    assert!(heard.lock().unwrap().contains(&true));
-    assert_eq!(heard.lock().unwrap().last(), Some(&false));
+    // The listener hears of the end after the state says so (the scan's thread notifies it
+    // once the state is set and `wait_idle` woken), so its report is waited for, by its count.
+    // The listener heard the scan run, and the last it heard says nothing runs: after the end
+    // only `request`'s own report can be queued (sent before `request` returned, so already
+    // here), and the scan's thread sends nothing more until asked again.
+    let mut heard_running = false;
+    let end = loop {
+        let report = heard
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the end of the scan is reported");
+        heard_running |= report.running;
+        if report.completed == 1 {
+            break report;
+        }
+    };
+    assert!(heard_running);
+    assert!(!end.running && !end.pending);
+    assert!(heard.try_iter().all(|report| !report.running));
 }
 
 #[test]

@@ -5,6 +5,8 @@ import type { Added } from "@/lib/bindings/Added"
 import type { BranchNote } from "@/lib/bindings/BranchNote"
 import type { ChangeBatch } from "@/lib/bindings/ChangeBatch"
 import type { ChangedFile } from "@/lib/bindings/ChangedFile"
+import type { CommitAvatarAnswer } from "@/lib/bindings/CommitAvatarAnswer"
+import type { CommitAvatarAsk } from "@/lib/bindings/CommitAvatarAsk"
 import type { CommitDetails } from "@/lib/bindings/CommitDetails"
 import type { CommitPage } from "@/lib/bindings/CommitPage"
 import type { CommitRange } from "@/lib/bindings/CommitRange"
@@ -170,6 +172,16 @@ export const backend = {
   /** One commit with its whole message; marked against `branch`'s push target when given. */
   commitDetails: (repo: string, id: string, branch: string | null) =>
     invoke<CommitDetails>("commit_details", { repo, id, branch }),
+
+  /**
+   * The pictures of commits' people in a repository, by address. The backend asks GitHub (gh,
+   * by commit; no address is ever sent) about those it does not know yet when it can, and keeps
+   * what it says; what could not be asked comes back `notAsked`. Never draws an address it has
+   * not checked: a picture's `url` is on GitHub's avatar host, or a synthetic `data:` picture in
+   * a self-test.
+   */
+  commitAvatars: (repositoryId: number, asks: Array<CommitAvatarAsk>) =>
+    invoke<Array<CommitAvatarAnswer>>("commit_avatars", { id: repositoryId, asks }),
 
   /** Where PATH came from and which git and gh are used. Waits for the startup resolution. */
   toolsInfo: () => invoke<ToolsReport>("tools_info"),

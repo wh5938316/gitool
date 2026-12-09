@@ -55,6 +55,14 @@ export type CommitsArgs = {
     slowBody: string
   }
   empty: { branch: string }
+  /** The sample's fake gh, which answers for GitHub (bench/fake-gh.mjs). */
+  gh: string
+  github: {
+    /** Address → login of each person GitHub has an account for. */
+    accounts: Record<string, string>
+    noAccount: Array<string>
+    neverAsked: Array<string>
+  }
 }
 
 type Checks = Record<string, boolean>
@@ -508,9 +516,56 @@ async function messageShapes(
     more(shapes.fix) === "+2" &&
     faces(shapes.docs).length === 2 &&
     faces(shapes.wip).length === 1
-  // Nothing is asked of anyone: no face is a picture (phase 2 brings GitHub's).
-  checks["noFaceLoadsAPicture"] =
-    one('[data-face="picture"]') === null && one("[data-commits] img") === null
+  // The answers are held back so far (`watchAvatarCalls`): each face is its own drawing, marked
+  // as waiting for its picture, and nothing is loaded.
+  const rowFaces = () => all("[data-commit-row] [data-faces] [data-face]")
+  checks["aFaceIsItsOwnDrawingUntilItsPictureComes"] =
+    rowFaces().length > 0 &&
+    rowFaces().every((face) => face.dataset["faceWaiting"] !== undefined) &&
+    one("[data-face-picture]") === null
+  // The faces on screen (the first three of each row: 张三 but not Edsger, who is behind the
+  // fix's "+2") are asked for in one call, each address once.
+  await eventually("the faces to be asked for", () => avatarCalls.length > 0)
+  report["firstAvatarCall"] = avatarCalls[0]
+  checks["thePeopleOfOneScreenAreAskedForTogether"] = same((avatarCalls[0] ?? []).toSorted(), [
+    "ada@example.invalid",
+    "grace@example.invalid",
+    "noreply@anthropic.com",
+    "zhang@example.invalid",
+  ])
+  log("the faces of people GitHub has an account for are its pictures")
+  avatarGate.release()
+  await eventually(
+    "the pictures to be asked for and drawn",
+    () =>
+      rowFaces().length > 0 && rowFaces().every((face) => face.dataset["faceWaiting"] === undefined)
+  )
+  report["rowPictures"] = {
+    feat: faces(shapes.feat),
+    fix: faces(shapes.fix),
+    docs: faces(shapes.docs),
+    wip: faces(shapes.wip),
+  }
+  // Ada and Grace have accounts (found through main's commits: none of these is pushed); the
+  // agent and Edsger have none, so the agent keeps its mark; 张三 is named by no pushed commit.
+  checks["facesAreGitHubsPicturesWhenItHasThem"] =
+    same(faces(shapes.feat), ["picture", "picture", "claude"]) &&
+    same(faces(shapes.fix), ["picture", "initials", "picture"]) &&
+    same(faces(shapes.docs), ["picture", "picture"]) &&
+    same(faces(shapes.wip), ["picture"])
+  // A picture takes the face's own box: nothing in the row moved or grew for it.
+  checks["aPictureTakesTheFacesOwnBox"] =
+    rowFaces().every((face) => face.offsetWidth === 14 && face.offsetHeight === 14) &&
+    shapes.own.every((commit) => row(commit)?.offsetHeight === ROW_PX)
+  const pictures = all("[data-face-picture]").map((picture) => picture.getAttribute("src") ?? "")
+  const shownPictures = all('[data-commit-row] [data-face="picture"] [data-face-picture]')
+  report["pictures"] = { count: pictures.length, distinct: new Set(pictures).size }
+  checks["picturesInTheSelfTestAreItsOwn"] =
+    pictures.length > 0 && pictures.every((src) => src.startsWith("data:image/svg+xml,"))
+  checks["eachAccountHasItsPicture"] =
+    new Set(shownPictures.map((picture) => picture.getAttribute("src"))).size === 2
+  checks["nothingIsLoadedFromOutside"] = loadedFromOutside(report)
+  report["avatarCalls"] = avatarCalls.map((emails) => emails.length)
 
   log("the subject's card previews the body without the trailers")
   const subjectCard = async (commit: string) => {
@@ -540,6 +595,17 @@ async function messageShapes(
   const card = await element("their card", `[data-commit-people-card="${attr(shapes.fix)}"]`)
   const names = [...card.querySelectorAll("[data-person-name]")].map((name) => name.textContent)
   report["peopleCard"] = names
+  const logins = [...card.querySelectorAll<HTMLElement>("[data-person-card-row]")].map(
+    (person) => person.querySelector<HTMLElement>("[data-person-login]")?.textContent ?? ""
+  )
+  report["peopleCardLogins"] = logins
+  checks["theCardNamesTheirGitHubAccounts"] = same(logins, [
+    "@ada-lovelace",
+    "",
+    "@grace-hopper",
+    "",
+    "",
+  ])
   checks["theCardNamesEveryoneTheAuthorFirst"] = same(names, [
     "Ada Lovelace",
     "张三",
@@ -562,6 +628,23 @@ async function messageShapes(
     (chip) => chip.dataset["commitPerson"] ?? ""
   )
   report["topPeople"] = topPeople
+  const chip = await element(
+    "the author at the top",
+    '[data-commit-header] [data-commit-person="ada@example.invalid"]'
+  )
+  hover(chip)
+  checks["theTipSaysWhoseGitHubPictureItIs"] = await eventually(
+    "the tip on the author",
+    () => one('[data-person-picture-from="ada-lovelace"]') !== null
+  )
+  leave(chip)
+  await closePopups()
+  checks["theTopShowsTheirPictures"] = same(
+    all("[data-commit-header] [data-commit-person] [data-face]").map(
+      (face) => face.dataset["faceAgent"] ?? face.dataset["face"] ?? ""
+    ),
+    ["picture", "picture", "claude"]
+  )
   checks["theTopNamesTheAuthorAndCoAuthors"] =
     top('[data-subject-type="feat"][data-subject-breaking]') !== null &&
     same(topPeople, ["ada@example.invalid", "grace@example.invalid", "noreply@anthropic.com"]) &&
@@ -796,6 +879,58 @@ async function heldBack(
     header["height"] === afterHeader.height && near(afterHeader.bottom, Number(header["bottom"]))
 }
 
+/** The addresses of each call for pictures, in order (`watchAvatarCalls`). */
+let avatarCalls: Array<Array<string>> = []
+/** Lets the answers for pictures through (`watchAvatarCalls`). */
+let avatarGate = { release: () => {}, stop: () => {} }
+
+/**
+ * Records the calls for pictures and holds their answers back until `avatarGate.release()`
+ * (then lets every answer through), so that the faces can be seen before their pictures come.
+ */
+function watchAvatarCalls() {
+  const { commitAvatars } = backend
+  avatarCalls = []
+  let open: (() => void) | undefined
+  const released = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  backend.commitAvatars = async (repositoryId, asks) => {
+    avatarCalls.push(asks.map((ask) => ask.email))
+    const [answer] = await Promise.all([commitAvatars(repositoryId, asks), released])
+    return answer
+  }
+  avatarGate = {
+    release: () => {
+      open?.()
+    },
+    stop: () => {
+      open?.()
+      backend.commitAvatars = commitAvatars
+    },
+  }
+}
+
+/** An address on another machine (the app's own pages are on localhost). */
+const fromOutside = (address: string) =>
+  /^https?:/i.test(address) && !/^https?:\/\/(localhost|tauri\.localhost)[:/]/i.test(address)
+
+/**
+ * Whether nothing on the page came from another machine: every image's address, and every
+ * resource the page loaded, is the app's own or a `data:` one. Puts what did into the report.
+ */
+function loadedFromOutside(report: Report): boolean {
+  const images = [...document.querySelectorAll("img")]
+    .map((image) => image.currentSrc || image.src)
+    .filter(fromOutside)
+  const resources = performance
+    .getEntriesByType("resource")
+    .map((entry) => entry.name)
+    .filter(fromOutside)
+  report["fromOutside"] = { images, resources }
+  return images.length === 0 && resources.length === 0
+}
+
 export async function runCommitsCheck(
   router: AnyRouter,
   queryClient: QueryClient,
@@ -811,7 +946,11 @@ export async function runCommitsCheck(
     copied.push(text)
   })
   const watch = watchCommitReads(false)
+  watchAvatarCalls()
   const run = async () => {
+    log("choosing the fake gh")
+    const tools = await within("choosing gh", backend.toolPathSet("gh", args.gh), WAIT_MS)
+    checks["theFakeGhIsUsable"] = tools.gh.path === args.gh && tools.gh.problem === null
     const id = (await within("adding the sample", backend.repoAdd(args.app), WAIT_MS)).repository.id
     await messageShapes(router, id, args, checks, report, copied)
     await ledgerList(router, id, args, checks, report, copied)
@@ -823,6 +962,9 @@ export async function runCommitsCheck(
     await otherLists(router, id, args, checks, report)
     await heldBack(router, queryClient, id, args, checks, report)
     report["calls"] = { ...watch.calls(), pages: watch.calls().pages.length }
+    // To the end, through every list and commit: no picture from anywhere but the app.
+    checks["nothingWasLoadedFromOutsideToTheEnd"] = loadedFromOutside(report)
+    report["avatarCallsAtTheEnd"] = avatarCalls.map((emails) => emails.length)
   }
   try {
     await judgeRun({
@@ -836,6 +978,7 @@ export async function runCommitsCheck(
     })
   } finally {
     watch.stop()
+    avatarGate.stop()
     replaceClipboard(undefined)
   }
   if (timeouts.length > 0) report["timeouts"] = timeouts

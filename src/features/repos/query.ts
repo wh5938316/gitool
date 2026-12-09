@@ -40,6 +40,11 @@ export const queryKeys = {
   commitDetails: (id: number, commit: string, branch: string) =>
     ["repository", id, "commits", "details", commit, branch] as const,
   /**
+   * A person's picture, by their address in lower case (features/commits/avatars.ts): beside
+   * the commits, not under them, so that reading a list again never asks for pictures again.
+   */
+  commitAvatar: (id: number, email: string) => ["repository", id, "avatars", email] as const,
+  /**
    * A repository's sessions, counts only or listed, for its current branches and checkouts
    * (`shape`, see features/sessions/model.ts): under the repository, so archiving it drops
    * them and a new environment reads them again.

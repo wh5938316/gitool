@@ -473,10 +473,26 @@ any other subject is shown as written, and copying, searching and the tooltip us
 written. A commit's people are its author and the `Co-authored-by` trailers' names, read by git
 (`%(trailers:key=Co-authored-by,unfold,valueonly)`, at most 20, each once): a row shows up to
 three small faces and "+N", the top of a commit their names, and a hover or keyboard focus
-shows who they are; a click on an address copies it. A face is drawn without asking anyone: an
-agent known by its address (`src/features/commits/person.ts`: `noreply@anthropic.com` gets
-Claude's mark) or initials on a colour kept per address. A person has room for a picture's
-address (`avatarUrl`); nothing fills it yet, and the page asks no one for anything. The
+shows who they are; a click on an address copies it. A face is first drawn without asking
+anyone: an agent known by its address (`src/features/commits/person.ts`:
+`noreply@anthropic.com` gets Claude's mark) or initials on a colour kept per address. The
+picture of the GitHub account GitHub matched the address to replaces it once loaded (agents
+too), and the card and the tip name that account; anything that goes wrong leaves the drawing.
+The pictures come from the backend (`gitool-core/src/avatars.rs`, one `commit_avatars` call for
+the faces of one moment, `src/features/commits/avatars.ts`). It asks GitHub by commit, never by
+address: `gh api graphql` with the repository and up to 50 commit ids, for each the people
+GitHub reads in it (`Commit.authors`: the author and the `Co-authored-by` lines) and their
+account (`GitActor.user`: `login`, `avatarUrl`). No address is sent to anyone, and nothing goes
+anywhere but GitHub through the person's own gh. Only commits on the github.com remote's
+tracking refs are asked about; someone only unpushed commits name is looked for among that
+remote's 2,000 newest commits. Nothing is asked without a github.com remote and a usable gh,
+and a failure is quiet (gh is not run again for that repository for 2 minutes). The page loads
+a picture straight from `https://avatars.githubusercontent.com` (the only host the core lets
+through), with no referrer. What GitHub said is kept by address, in lower case, in
+`avatars.json` in the app's data folder, not in the database: an account for 7 days (and for
+30 days when asking again fails), "no account" for a day, 2,000 addresses at most; a damaged
+file is read as empty. In tests and self-tests the core gives a picture it makes itself (a
+`data:` SVG) instead, and the fake gh (`bench/fake-gh.mjs`) answers for GitHub. The
 unfolded message is drawn from its Markdown (CommonMark with GitHub's tables, task lists,
 strikethrough and bare addresses), with React elements made by the page: HTML is shown as text,
 images are never loaded (their description stands in), only http, https and mailto become
@@ -488,9 +504,11 @@ the end of the message (`Signed-off-by`, `Refs`…) are listed under it with the
 written; "Copy message" copies the message as written, trailers and all.
 
 ```sh
-# the first pages on a 20,000-commit repository made with git fast-import in a temporary folder
+# the first pages on a 20,000-commit repository made with git fast-import in a temporary folder,
+# and looking through a remote's newest commits for a person none of them names
 cargo run --release -p gitool-core --example commits
-# what the commits self-test expects of bench/make-commits-sample.mjs's sample, without a window
+# what the commits self-test expects of bench/make-commits-sample.mjs's sample (pictures
+# included, through its fake gh), without a window
 cargo run -p gitool-core --example commits -- --sample <dir>
 ```
 

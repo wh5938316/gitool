@@ -13,16 +13,21 @@
 //!
 //! instead reads bench/make-commits-sample.mjs's sample in `<dir>` and checks what the commits
 //! self-test will expect of it (order, marks, the merge, the first commit, the Latin-1 name,
-//! co-authors and trailers) against the library, without a window. Read-only.
+//! co-authors and trailers, the pictures of its people as the sample's fake gh answers) against
+//! the library, without a window. Read-only for the repository; the fake gh records the request
+//! it is given, and the pictures are kept in a folder of the temporary folder, deleted after.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
+use gitool_core::avatars::{self, Avatars, CommitAvatar, CommitAvatarAsk};
 use gitool_core::commits::{self, CommitPerson, CommitRange, PAGE_SIZE};
 use gitool_core::diff::{self, DiffTarget};
+use gitool_core::operations::Context;
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -283,8 +288,88 @@ fn check_sample(dir: &Path) {
         "the body that is slow to read, whole",
         !slow.message_cut && slow.body == shapes["slowBody"].as_str().expect("body"),
     );
+    check_pictures(&manifest, &app, &rows, &mut expect);
     assert!(failed.is_empty(), "failed: {failed:?}");
     println!("the sample is what the self-test expects");
+}
+
+/// The pictures of feat/message-shapes' people (none of its commits pushed), asked as the page
+/// asks: each person with the commit on screen that names them.
+fn check_pictures(
+    manifest: &serde_json::Value,
+    app: &Path,
+    rows: &[commits::CommitSummary],
+    expect: &mut impl FnMut(&str, bool),
+) {
+    let github = &manifest["github"];
+    let gh_dir = PathBuf::from(manifest["ghDir"].as_str().expect("ghDir"));
+    let requests = || {
+        std::fs::read_to_string(gh_dir.join("graphql.in"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<String>>()
+    };
+    let before = requests().len();
+    let mut asks: Vec<CommitAvatarAsk> = Vec::new();
+    for row in rows {
+        for person in std::iter::once(&row.author).chain(&row.co_authors) {
+            if !asks.iter().any(|ask| ask.email == person.email) {
+                asks.push(CommitAvatarAsk {
+                    email: person.email.clone(),
+                    commits: vec![row.id.clone()],
+                });
+            }
+        }
+    }
+    let data = std::env::temp_dir().join(format!("gitool-avatars-check-{}", std::process::id()));
+    let context = Context {
+        gh: Some(PathBuf::from(manifest["gh"].as_str().expect("gh"))),
+        ..Context::default()
+    };
+    let answers = Avatars::new(&data).lookup(&context, app, &asks);
+    let _ = std::fs::remove_dir_all(&data);
+    let avatar = |email: &str| {
+        answers
+            .iter()
+            .find(|answer| answer.email == email)
+            .map(|answer| answer.avatar.clone())
+    };
+    let accounts = github["accounts"].as_object().expect("accounts");
+    expect(
+        "GitHub's account for each person it has one for, found through main's commits",
+        accounts.iter().all(|(email, login)| {
+            matches!(avatar(email), Some(CommitAvatar::Picture { login: found, url })
+                if Some(found.as_str()) == login.as_str() && url.starts_with("data:image/svg+xml,"))
+        }),
+    );
+    let listed = |key: &str| -> Vec<String> {
+        github[key]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|email| email.as_str().expect("an address").to_owned())
+            .collect()
+    };
+    let shown: HashSet<String> = asks.iter().map(|ask| ask.email.clone()).collect();
+    expect(
+        "no account for those GitHub has none for",
+        listed("noAccount")
+            .iter()
+            .all(|email| avatar(email) == Some(CommitAvatar::Unknown)),
+    );
+    expect(
+        "nothing asked about those no pushed commit names",
+        listed("neverAsked")
+            .iter()
+            .filter(|email| shown.contains(*email))
+            .all(|email| avatar(email) == Some(CommitAvatar::NotAsked)),
+    );
+    let sent = requests();
+    expect(
+        "one request to GitHub, with no address in it",
+        sent.len() == before + 1 && sent.iter().all(|request| !request.contains('@')),
+    );
 }
 
 fn main() {
@@ -387,6 +472,21 @@ fn main() {
         commits::details(&repo, &tip, Some("main")).unwrap()
     });
     println!("one commit's details: {details_ms:.1} ms");
+    let nobody: HashSet<String> = HashSet::from(["nobody@example.invalid".to_owned()]);
+    let (scan_ms, _) = time(runs, || {
+        avatars::scan(
+            &Context::default(),
+            &repo,
+            "origin",
+            &nobody,
+            &HashSet::new(),
+        )
+        .unwrap()
+    });
+    println!(
+        "looking through origin's newest {} commits for a person no commit names: {scan_ms:.1} ms",
+        avatars::SCAN_COMMITS
+    );
     let target = DiffTarget::Commit { id: tip };
     let (files_ms, files) = time(runs, || diff::list_changes(&repo, &target).unwrap());
     println!(

@@ -1,6 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query"
-import { useEffect, useMemo } from "react"
+import { createContext, useContext, useEffect, useMemo } from "react"
 
+import { answerStaleTime, avatarBatcher, avatarKey } from "@/features/commits/avatars"
 import {
   type CommitsPlan,
   PAGE,
@@ -106,4 +107,38 @@ export function useCommitDetails(
  */
 export function placeholderRows(expected: number | null): number {
   return expected === null ? 8 : Math.max(1, Math.min(expected, PAGE))
+}
+
+/**
+ * The repository whose commits' faces are inside: their pictures are asked for in it. Without
+ * one around, a face is drawn without asking.
+ */
+export const AvatarScope = createContext<number | null>(null)
+
+/** Asks of one moment go together; through `backend` at the time of the call (self-tests wrap it). */
+const avatars = avatarBatcher((repositoryId, asks) => backend.commitAvatars(repositoryId, asks))
+
+/** How long a person's answer is kept once no face shows them. */
+const AVATAR_KEPT_MS = 30 * 60_000
+
+/**
+ * The picture of the person with `email` (GitHub's, when the backend knows or can find out), in
+ * the repository of the `AvatarScope` around; `commit` is a commit on screen that names them.
+ * Asked once per address while one ask is out; never retried, never on focus: a face shown later
+ * asks again only when the last answer was "could not ask" (`answerStaleTime`).
+ */
+export function useCommitAvatar(email: string, commit: string | undefined) {
+  const repositoryId = useContext(AvatarScope)
+  const key = avatarKey(email)
+  const query = useQuery({
+    queryKey: queryKeys.commitAvatar(repositoryId ?? -1, key ?? ""),
+    queryFn: () => avatars.load(repositoryId ?? -1, key ?? "", commit),
+    enabled: repositoryId !== null && key !== null,
+    staleTime: (asked) => answerStaleTime(asked.state.data),
+    gcTime: AVATAR_KEPT_MS,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  return { avatar: query.data, waiting: query.isFetching }
 }

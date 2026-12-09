@@ -6,12 +6,19 @@
 // <target-dir> must be under the system's temporary folder (gitool_core::guard).
 //
 // Layout under <target-dir>:
-//   remotes/app.git   bare remote of `app` (origin)
-//   app               main checkout, on main
+//   remotes/app.git   bare remote of `app`
+//   app               main checkout, on main. Its origin is named as acme/ledger on github.com
+//                     (so the pictures of its commits' people are asked of GitHub; a fetch
+//                     there is refused offline), pushes go to remotes/app.git, and what was
+//                     pushed is origin's tracking refs
+//   gh/gh             a fake gh (bench/fake-gh.mjs): no pull requests, and what GitHub knows
+//                     of every commit on origin's tracking refs: Ada's and Grace's addresses
+//                     belong to accounts (synthetic), Edsger's and the agent's to none
 //
 // app's branches (the base is origin/main):
 //   main               120 commits from a first one ("Start the ledger"), all pushed: the base
-//                      branch's list runs to three pages and ends at the first commit
+//                      branch's list runs to three pages and ends at the first commit. Ada,
+//                      Grace and Edsger take turns; the 60th has the agent as co-author
 //   feat/ledger        7 commits of its own, checked out nowhere. Its upstream is
 //                      origin/feat/ledger, which has the first two; after them come a merge
 //                      of topic/rates (2 commits), a commit whose author's name is Latin-1
@@ -30,12 +37,18 @@
 //                      shown as plain text when its time to be read runs out
 //   feat/empty         at origin/main: no commits of its own
 //
+// The people of feat/message-shapes (not pushed) are found through main's commits (Ada, Grace,
+// Edsger, the agent); 张三, and René on feat/ledger, are named by no pushed commit: nothing can be
+// asked about them.
+//
 // The repository has its own user name and e-mail (a self-test sees no global git config), and
 // every commit time is fixed.
 import { execFileSync } from "node:child_process"
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+
+import { writeFakeGh, writeGitHubCommits } from "./fake-gh.mjs"
 
 const target = process.argv[2]
 if (target === undefined) {
@@ -57,6 +70,8 @@ const ENV = {
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_TERMINAL_PROMPT: "0",
+  // origin ends up named as a github.com repository: nothing here may reach it.
+  GIT_ALLOW_PROTOCOL: "file",
 }
 /** Commit times: a day apart, the last a few days before the sample is made. */
 const MAIN_COMMITS = 120
@@ -105,7 +120,7 @@ for (let n = 1; n <= MAIN_COMMITS; n += 1) {
     n === 1
       ? "Start the ledger\n"
       : n === 60
-        ? "Keep the ledger in cents\n\nAmounts were floats and drifted by a cent now and then.\nThey are whole cents from here on.\n"
+        ? "Keep the ledger in cents\n\nAmounts were floats and drifted by a cent now and then.\nThey are whole cents from here on.\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\n"
         : `Record entry ${n}\n`
   const body = Buffer.byteLength(message)
   stream += `commit refs/heads/main\nmark :${n}\nauthor ${name} <${email}> ${when}\ncommitter ${name} <${email}> ${when}\ndata ${body}\n${message}`
@@ -266,6 +281,47 @@ const slow = commitMessage(
 git(app, ["branch", "--no-track", "feat/empty", "origin/main"])
 git(app, ["switch", "--quiet", "main"])
 
+// On GitHub from here on, as far as gitool can tell; pushes still go to the local bare one.
+const GITHUB = "acme/ledger"
+git(app, ["remote", "set-url", "origin", `https://github.com/${GITHUB}.git`])
+git(app, ["remote", "set-url", "--push", "origin", remote])
+
+// What GitHub knows: every commit on origin's tracking refs, with its people (the author, then
+// the co-authors) and the synthetic account each address belongs to, if any.
+const ACCOUNTS = {
+  "ada@example.invalid": { login: "ada-lovelace", id: 1001 },
+  "grace@example.invalid": { login: "grace-hopper", id: 1002 },
+}
+const pushedLog = execFileSync(
+  "git",
+  [
+    "-C",
+    app,
+    "log",
+    "-z",
+    "--format=%H%x00%ae%x00%(trailers:key=Co-authored-by,unfold,valueonly)",
+    "--remotes=origin",
+  ],
+  { env: ENV, encoding: "utf8" }
+).split("\0")
+const known = []
+for (let at = 0; at + 2 < pushedLog.length; at += 3) {
+  const emails = [
+    pushedLog[at + 1],
+    ...pushedLog[at + 2]
+      .split("\n")
+      .map((line) => /<([^>]*)>/.exec(line)?.[1])
+      .filter((email) => email !== undefined),
+  ]
+  known.push({
+    id: pushedLog[at].trim(),
+    people: emails.map((email) => ({ email, account: ACCOUNTS[email.toLowerCase()] ?? null })),
+  })
+}
+const ghDir = join(root, "gh")
+const gh = writeFakeGh(ghDir)
+writeGitHubCommits(ghDir, known)
+
 const manifest = {
   root,
   app,
@@ -307,6 +363,20 @@ const manifest = {
   },
   empty: { branch: "feat/empty" },
   identity: { name: "Ada Lovelace", email: "ada@example.invalid" },
+  gh,
+  ghDir,
+  github: {
+    repository: GITHUB,
+    // The address of each person GitHub has an account for, and its login.
+    accounts: Object.fromEntries(
+      Object.entries(ACCOUNTS).map(([email, account]) => [email, account.login])
+    ),
+    // Asked about (a pushed commit names them), but GitHub has no account for them.
+    noAccount: ["edsger@example.invalid", "noreply@anthropic.com"],
+    // No pushed commit names them: never asked about.
+    neverAsked: ["zhang@example.invalid", "rene@example.invalid"],
+    pushedCommits: known.length,
+  },
 }
 writeFileSync(join(root, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`)
 console.log(`sample in ${root}`)

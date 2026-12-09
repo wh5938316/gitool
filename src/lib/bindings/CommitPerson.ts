@@ -13,7 +13,8 @@ name: string,
  */
 email: string, 
 /**
- * Where a picture of them is, when one is known. Nothing fills it yet: a picture is
- * drawn from the name and address (or an agent's mark) until GitHub is asked for theirs.
+ * Where a picture of them is, when one is known. Nothing in a page fills it: pages are
+ * kept for good, and a picture is asked for by address on its own (see `avatars`), so
+ * that knowing one later changes no page.
  */
 avatarUrl: string | null, };

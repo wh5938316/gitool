@@ -5,17 +5,19 @@ import { ClaudeIcon } from "@/components/brand-icons"
 import { copyAndSay } from "@/components/status-pill"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { loginOf, pictureOf } from "@/features/commits/avatars"
 import { agentOf, faceTone, initials, peopleOf, shownName } from "@/features/commits/person"
+import { useCommitAvatar } from "@/features/commits/queries"
 import { perLanguage } from "@/i18n"
 import type { CommitPerson } from "@/lib/bindings/CommitPerson"
 import type { CommitSummary } from "@/lib/bindings/CommitSummary"
 import { cn } from "@/lib/utils"
 
 /**
- * The people of a commit on screen: a face each (a picture when one is known, an agent's mark,
- * or initials on a colour of their own), small and overlapping under a row's subject, beside
- * their names at the top of a commit. Their names and addresses are a hover away; a click on an
- * address copies it.
+ * The people of a commit on screen: a face each (the picture of the GitHub account GitHub
+ * matched their address to, when the backend knows it; else an agent's mark, or initials on a
+ * colour of their own), small and overlapping under a row's subject, beside their names at the
+ * top of a commit. Their names and addresses are a hover away; a click on an address copies it.
  */
 
 /** A face's colour, by `faceTone`: the palette's soft grounds with their own ink. */
@@ -35,58 +37,101 @@ const FACE_SIZES = {
 }
 
 /**
- * A person's face. `picture` (from wherever it was found; else the person's own `avatarUrl`)
- * is drawn when there is one and it loads; otherwise an agent's mark, or their initials (two
- * letters only at the largest size). Nothing gives a picture yet, so nothing is fetched.
+ * Pictures that have loaded once: a face that mounts later with one of them shows it at once
+ * (from the browser's cache) instead of its own drawing for a moment.
+ */
+const loadedPictures = new Set<string>()
+
+/**
+ * A person's face: their own drawing (an agent's mark, or their initials, two letters only at
+ * the largest size), and over it the picture (`picture`, from wherever it was found; else the
+ * person's own `avatarUrl`) once it has loaded. A picture that fails to load leaves the drawing.
+ * The box is the same either way, so nothing moves when a picture comes. `waiting` marks a face
+ * whose picture is still being asked for (`data-face-waiting`, for the self-tests).
  */
 export function Face({
   person,
   size,
   picture,
+  waiting = false,
   className,
 }: {
   person: CommitPerson
   size: keyof typeof FACE_SIZES
   picture?: string | null
+  waiting?: boolean
   className?: string
 }) {
   const [failed, setFailed] = useState<string | null>(null)
+  const [, setLoaded] = useState(0)
   const url = picture ?? person.avatarUrl
-  const box = cn(
-    "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full select-none",
-    FACE_SIZES[size],
-    className
-  )
-  if (url !== null && url !== failed)
-    return (
-      <img
-        src={url}
-        alt=""
-        draggable={false}
-        referrerPolicy="no-referrer"
-        decoding="async"
-        onError={() => {
-          setFailed(url)
-        }}
-        className={cn(box, "bg-pill object-cover")}
-        data-face="picture"
-      />
-    )
-  if (agentOf(person.email) === "claude")
-    return (
-      <span aria-hidden className={cn(box, "bg-pill")} data-face="agent" data-face-agent="claude">
-        <ClaudeIcon className="size-[68%]" />
-      </span>
-    )
-  const letters = initials(person, size === "md" ? 2 : 1)
+  const usable = url !== null && url !== failed
+  const shown = usable && loadedPictures.has(url)
+  const agent = agentOf(person.email) === "claude"
+  const kind = shown ? "picture" : agent ? "agent" : "initials"
   return (
     <span
       aria-hidden
-      className={cn(box, FACE_COLOURS[faceTone(person)], "leading-none font-semibold")}
-      data-face="initials"
+      className={cn(
+        "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full select-none",
+        FACE_SIZES[size],
+        shown || agent ? "bg-pill" : FACE_COLOURS[faceTone(person)],
+        kind === "initials" && "leading-none font-semibold",
+        className
+      )}
+      data-face={kind}
+      data-face-agent={kind === "agent" ? "claude" : undefined}
+      data-face-waiting={waiting || (usable && !shown) ? "" : undefined}
     >
-      {letters}
+      {!shown &&
+        (agent ? <ClaudeIcon className="size-[68%]" /> : initials(person, size === "md" ? 2 : 1))}
+      {usable && (
+        <img
+          src={url}
+          alt=""
+          draggable={false}
+          // GitHub is not told which page shows its pictures.
+          referrerPolicy="no-referrer"
+          decoding="async"
+          onLoad={() => {
+            loadedPictures.add(url)
+            setLoaded((count) => count + 1)
+          }}
+          onError={() => {
+            setFailed(url)
+          }}
+          className={cn("absolute inset-0 size-full object-cover", !shown && "opacity-0")}
+          data-face-picture
+        />
+      )}
     </span>
+  )
+}
+
+/**
+ * A person's face with their picture asked for (`useCommitAvatar`, in the repository of the
+ * `AvatarScope` around); `commit` is the commit the face belongs to.
+ */
+function PersonFace({
+  person,
+  commit,
+  size,
+  className,
+}: {
+  person: CommitPerson
+  commit: string
+  size: keyof typeof FACE_SIZES
+  className?: string
+}) {
+  const { avatar, waiting } = useCommitAvatar(person.email, commit)
+  return (
+    <Face
+      person={person}
+      size={size}
+      picture={pictureOf(avatar)}
+      waiting={waiting}
+      className={className}
+    />
   )
 }
 
@@ -116,13 +161,58 @@ function Address({ email }: { email: string }) {
   )
 }
 
+/**
+ * One person in a card: their face, name, role and address, and the GitHub account their
+ * picture is of (after the role, on the same line, so that it coming changes no height).
+ */
+function PersonRow({
+  person,
+  commit,
+  author,
+}: {
+  person: CommitPerson
+  commit: string
+  author: boolean
+}) {
+  const { t } = useTranslation()
+  const { avatar, waiting } = useCommitAvatar(person.email, commit)
+  const login = loginOf(avatar)
+  return (
+    <li className="flex min-w-0 items-center gap-2" data-person-card-row>
+      <Face person={person} size="md" picture={pictureOf(avatar)} waiting={waiting} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 items-baseline gap-1.5">
+          <span className="min-w-0 truncate text-xs font-medium text-fg" data-person-name>
+            {shownName(person)}
+          </span>
+          <span className="shrink-0 text-tiny text-muted-foreground">
+            {author ? t("commits.card.author") : t("commits.people.coAuthor")}
+          </span>
+          {login !== null && (
+            <span
+              className="min-w-0 shrink truncate text-tiny text-faint"
+              data-person-login={login}
+            >
+              @{login}
+            </span>
+          )}
+        </div>
+        <Address email={person.email} />
+      </div>
+    </li>
+  )
+}
+
 /** People one under another, each with their face, name, role and address. */
 function PeopleList({
   people,
+  commit,
   authorFirst,
   leftOut,
 }: {
   people: ReadonlyArray<CommitPerson>
+  /** The commit that names them. */
+  commit: string
   /** The first of `people` is the author. */
   authorFirst: boolean
   /** How many more co-authors the commit names than it carries. */
@@ -133,23 +223,13 @@ function PeopleList({
     <div className="flex flex-col gap-2.5">
       <ul className="flex max-h-72 flex-col gap-2 overflow-y-auto">
         {people.map((person, at) => (
-          // oxlint-disable-next-line react/no-array-index-key -- a commit's people never move
-          <li key={at} className="flex min-w-0 items-center gap-2" data-person-card-row>
-            <Face person={person} size="md" />
-            <div className="flex min-w-0 flex-1 flex-col">
-              <div className="flex min-w-0 items-baseline gap-1.5">
-                <span className="min-w-0 truncate text-xs font-medium text-fg" data-person-name>
-                  {shownName(person)}
-                </span>
-                <span className="shrink-0 text-tiny text-muted-foreground">
-                  {authorFirst && at === 0
-                    ? t("commits.card.author")
-                    : t("commits.people.coAuthor")}
-                </span>
-              </div>
-              <Address email={person.email} />
-            </div>
-          </li>
+          <PersonRow
+            // oxlint-disable-next-line react/no-array-index-key -- a commit's people never move
+            key={at}
+            person={person}
+            commit={commit}
+            author={authorFirst && at === 0}
+          />
         ))}
       </ul>
       {leftOut > 0 && (
@@ -190,10 +270,11 @@ export function RowPeople({ commit }: { commit: CommitSummary }) {
       >
         <span className="flex shrink-0 items-center" data-faces>
           {shown.map((person, at) => (
-            <Face
+            <PersonFace
               // oxlint-disable-next-line react/no-array-index-key -- a commit's people never move
               key={at}
               person={person}
+              commit={commit.id}
               size="xs"
               className={cn(at > 0 && "-ml-1", "ring-[1.5px] ring-card")}
             />
@@ -209,7 +290,12 @@ export function RowPeople({ commit }: { commit: CommitSummary }) {
         </span>
       </HoverCardTrigger>
       <HoverCardContent className="w-80" data-commit-people-card={commit.id}>
-        <PeopleList people={people} authorFirst leftOut={commit.coAuthorsLeftOut} />
+        <PeopleList
+          people={people}
+          commit={commit.id}
+          authorFirst
+          leftOut={commit.coAuthorsLeftOut}
+        />
       </HoverCardContent>
     </HoverCard>
   )
@@ -219,8 +305,18 @@ export function RowPeople({ commit }: { commit: CommitSummary }) {
  * One person at the top of a commit: their face and name. On hover or keyboard focus, who they
  * are and their address; a click copies the address (when the commit gives one).
  */
-function PersonChip({ person, author }: { person: CommitPerson; author: boolean }) {
+function PersonChip({
+  person,
+  commit,
+  author,
+}: {
+  person: CommitPerson
+  commit: string
+  author: boolean
+}) {
   const { t } = useTranslation()
+  const { avatar, waiting } = useCommitAvatar(person.email, commit)
+  const login = loginOf(avatar)
   const name = shownName(person)
   const shape =
     "flex min-w-0 items-center gap-1 rounded-xs text-left decoration-faint decoration-dotted underline-offset-[3px]"
@@ -251,7 +347,7 @@ function PersonChip({ person, author }: { person: CommitPerson; author: boolean 
           )
         }
       >
-        <Face person={person} size="sm" />
+        <Face person={person} size="sm" picture={pictureOf(avatar)} waiting={waiting} />
         <span className="min-w-0 truncate">{name}</span>
       </TooltipTrigger>
       <TooltipContent className="max-w-[min(28rem,calc(100vw-2rem))] flex-col items-start gap-0.5">
@@ -265,6 +361,11 @@ function PersonChip({ person, author }: { person: CommitPerson; author: boolean 
         {person.email !== "" && (
           <>
             <span className="font-mono break-all">{person.email}</span>
+            {login !== null && (
+              <span className="opacity-70" data-person-picture-from={login}>
+                {t("commits.people.githubPicture", { login })}
+              </span>
+            )}
             <span className="opacity-70">{t("common.copy.clickToCopy")}</span>
           </>
         )}
@@ -290,7 +391,7 @@ export function TopPeople({ commit }: { commit: CommitSummary }) {
     <span className="flex min-w-0 items-center gap-2.5" data-commit-people={commit.id}>
       {shown.map((person, at) => (
         // oxlint-disable-next-line react/no-array-index-key -- a commit's people never move
-        <PersonChip key={at} person={person} author={at === 0} />
+        <PersonChip key={at} person={person} commit={commit.id} author={at === 0} />
       ))}
       {more > 0 && (
         <HoverCard>
@@ -308,7 +409,12 @@ export function TopPeople({ commit }: { commit: CommitSummary }) {
             +{more}
           </HoverCardTrigger>
           <HoverCardContent className="w-80" data-commit-people-card={commit.id}>
-            <PeopleList people={rest} authorFirst={false} leftOut={commit.coAuthorsLeftOut} />
+            <PeopleList
+              people={rest}
+              commit={commit.id}
+              authorFirst={false}
+              leftOut={commit.coAuthorsLeftOut}
+            />
           </HoverCardContent>
         </HoverCard>
       )}

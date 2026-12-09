@@ -71,11 +71,17 @@
   - 这些在自测里都看不到（造不出键盘焦点，`:focus` 也不匹配），要人点进去、按 Tab 看。
 - **提示只在悬停和键盘焦点时出现**：`src/components/ui/tooltip.tsx` 只在最后一次输入是按键时才让“获得焦点”打开提示（悬停照常），所以点击之后由程序移动的焦点不会弹提示；别在别处另写一套。抽屉、对话框打开时的初始焦点不要放在带提示的元素上（会话抽屉放在抽屉本身）。负责人 2026-12-07 指出过：打开会话抽屉，第一条会话的提示自己弹了出来。悬停卡片（HoverCard）走的是同一套焦点逻辑，还没有加这道判断。
 - **提交记录的显示**（2026-12-09，负责人的原话：“提交标题 feat(scope): xxxx，可以进行解析增加样式”“提交说明增加markdown，另外末尾Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>可以解析”“提交作者+co author增加头像”）：
-  - 标题按 Conventional Commits 的形状拆（`src/features/commits/conventional.ts`，纯函数）：类型做成小标签，范围用弱一些的字，`!` 是破坏性标记；形状不符的（`Merge branch …`、普通句子）原样显示，不硬拆。复制、提示用的都是原文，行高和截断方式不变。
+  - 标题按 Conventional Commits 的形状拆（`src/features/commits/conventional.ts`，纯函数）：类型做成小标签，范围用弱一些的字，`!` 是破坏性标记；形状不符的（`Merge branch …`、普通句子）原样显示，不硬拆。复制、提示用的都是原文，行高和截断方式不变。类型的配色（feat 绿、fix 红、perf 和 revert 琥珀、docs 和 refactor 强调色、style/test/build/ci/chore 灰、其余只画描边）负责人 2026-12-09 看过截图同意了。
   - 说明按 Markdown 画，但**不经 HTML**：读成 mdast 语法树，页面自己用 React 元素画（`MessageMarkdown.tsx`），不用 `innerHTML`。原始 HTML 当文字显示；图片不加载；链接只认 http、https、mailto，点了是复制地址、不打开（负责人：“复制吧”）。提交说明是不可信的输入。
   - 读 Markdown 只在 worker 里做（`message-worker.ts`，限时 3 秒；超时、出错、拿到不认识的东西都显示纯文本并停掉 worker）：micromark 对一些输入是平方级的，实测 64 KiB 的说明能卡 3 到 13 秒。不要把 `message-parse.ts` 引进页面的线程。另有三道上限：节点超过 2 万显示纯文本，链接超过 200 个后面的当文字，嵌套超过 16 层当文字。`vite.config.ts` 把 `decode-named-character-reference` 指向查表的那一版（它的浏览器版用 `innerHTML`）；换库或升级之后 grep 构建产物里的 `innerHTML`，不能比原来多。
   - trailer 由 git 解析（`commits.rs` 的 `LOG_FORMAT` 里那几段 `%(trailers…)`），核心和页面都不自己用正则认。说明的正文和列表悬停卡片里的预览都是去掉 trailer 之后的；`Co-authored-by` 的人和作者排在一起，其余 trailer 在说明下面单独一小块，键名原样、不翻译。“Copy message” 复制的仍是完整的原文。
-  - 作者和 co-author 的头像现在只有本地的画法（`person.ts`、`People.tsx`）：确知是 agent 的地址用它的标志（名单 `AGENTS`，现在只有 `noreply@anthropic.com`，不猜别家的），其余是名字首字母加按邮箱定的颜色。`CommitPerson.avatarUrl` 是留给下一段的（经 gh 向 GitHub 问头像），现在没有任何地方填它，页面不向任何外部地址发请求。
+  - **头像**（负责人：“github头像，agent应该也可以用这条路”）：每张脸先画本地的样子（`person.ts`、`People.tsx`：确知是 agent 的地址用它的标志，名单 `AGENTS` 现在只有 `noreply@anthropic.com`，不猜别家的；其余是名字首字母加按邮箱定的颜色），GitHub 认得的人的头像加载完再盖上去，加载失败就留着本地的，盒子大小不变。
+    - 问 GitHub 只经 `crates/gitool-core/src/avatars.rs`：用户自己的 gh 跑 `gh api graphql`（经 `github::gh_command`），**按提交问、不按邮箱问**，请求里只有仓库和提交 id；邮箱不发给任何人，不用 Gravatar，不加别的头像来源。只问 github.com 远端的跟踪引用上有的提交；只出现在未推送提交里的人，去那个远端最新 2000 个提交里找一个署了他名字的。agent 走同一条路，GitHub 认不出才是本地的标志。只支持 github.com（和读 PR 一样）。
+    - 只有 GitHub 认出账号的才有头像，用的是 `User.avatarUrl`，不用 `GitActor.avatarUrl`（后者没有账号时也有值，地址里可能带邮箱）。图片地址由核心的 `allowed_picture` 放行：https、主机正好是 `AVATAR_HOST`（`avatars.githubusercontent.com`，只写在这一处）、里面没有邮箱的痕迹；页面只画核心给的地址，不自己拼。
+    - **图片由页面的 `<img>` 直接从这个域名加载**（负责人 2026-12-09 同意的，原话“都按推荐来”；另一种是核心下载后存本机，没做），带 `referrerPolicy="no-referrer"`。这是页面唯一向外部地址发的请求：GitHub 看得到 IP 和什么时候看了哪些头像，看不到邮箱和来源页。给页面加 CSP 时 `img-src` 只放行这一个域名，外加自测用的 `data:`。
+    - 问到的结果按小写的邮箱记在数据目录的 `avatars.json`（有账号 7 天，过期后再问失败时旧的顶用到 30 天；没有账号 1 天；最多 2000 条；坏了当空的重来），**不进数据库**。gh 没装、没登录、仓库不在 GitHub 上、请求失败，一律安静地留着本地画法，2 分钟内这个仓库不再起 gh；“没能问”不入缓存。
+    - 页面按邮箱各开一个查询（`queryKeys.commitAvatar`），同一时刻出现的脸合成一次 `commit_avatars`（`src/features/commits/avatars.ts`）；不轮询，不动提交列表的分页数据。
+    - 测试和自测里核心交回的是自己画的 `data:` 图（`synthetic_picture`），页面不加载任何外部图片，`commits` 自测查这一点；假 gh 按提交回答（`bench/fake-gh.mjs` 的 `writeGitHubCommits`），账号是合成的。
   - 这件事不往数据库里存东西，也不要为它加迁移（开发构建和装着的发布版共用一个库文件，见上面讲表名 `task_notes` 的那一条）。
 - **多语言**（英文、简体中文；做法、术语表和写法约定在 `docs/i18n.md`）：界面文字一律写进 `src/i18n/en.ts`（英文是源头，键和参数有类型检查），组件里用 `useTranslation()` 的 `t` 或 `<Trans>`，`.tsx` 里不 import `@/i18n` 的 `t`。模块级的文字表和 `Intl` 实例要按当前语言取，不能在模块加载时定死。
   - 中文（`src/i18n/zh-Hans.json`）只经 `scripts/i18n` 交给 Codex 的 astra 模型翻译、`merge.ts` 校验后合并，再由另开的子会话验收；不手改译文，开发的子会话也不要顺手翻。负责人 2026-12-07 的原话：“使用codex 的 astra 模型（高effort）翻译，开启的子session（opus xhigh）来验收，注意专有名词应当保留”“注意翻译要复合当地语言习惯”。调 Codex 时工作目录用 `mktemp -d` 的随机目录，只发界面文字、术语表和规则。
@@ -212,6 +218,7 @@ node bench/launch.mjs ping
   - “已合并”的局限：快进合并、而本机没有这个分支的 reflog 时（过期了，或分支是取来的）显示未合并；从别的分支的 tip 新建的分支，在那个分支经合并提交进了基线之后会显示已合并；PR 只查最近 200 个。400 个分支都是快进合入时，这项判断让总览多花约 70 ms。
   - 跟随本地分支的分支，第一次推送后改为跟随远端的同名分支，原来的跟随关系就没有了。
   - 行菜单打开时一次取回几个操作的预览，要多久没有测过。
+  - `operations` 自测的 `rightClickMenuKeepsItsEdgesWhenTheAnswersCome` 偶发失败过一次（2026-12-09，单屏，两遍里的头一遍）：右键菜单打开的那一刻预览的答案已经到了，检查没等到“Checking…”的状态；菜单的边缘前后完全一样，没有移动，所以是检查没赶上、不是菜单动了。再出现时先看报告里等到了几个 “Checking…”。
   - TanStack Query 的 `invalidateQueries` 在这个查询的第一次读取还没结束时不会再读一遍，刚做完操作的状态因此可能显示不出来；`src/features/operations/queries.ts` 的 `readOverviewAgain` 先等正在进行的读取结束再重读，别处遇到同样情况照这样做。
 - 会话页面：
   - “Open session”（和点会话名）没有被任何测试真的打开过，三种去向都是：`claude://` 和 `codex://` 的链接在本机能不能打开那条会话、没有应用认这个链接时的判断（`open` 的 stderr 里有 `-10814`，依据只有文档那条示例）、其他失败时 `open` 的原话，都要负责人亲手点才知道。在 Desktop 里删除了的会话、Desktop 记录还在而 transcript 已经没了的会话仍然显示这一项，点了会怎样没试过。
@@ -231,9 +238,15 @@ node bench/launch.mjs ping
   - 没人看过的：Tab 走到头像和说明里的链接时的焦点；说明还没读完时的骨架；真实仓库里长说明的样子；中文界面下只拍了新加的三个状态。
   - 列表行里人物卡片中的复制按钮键盘到不了（悬停卡片的老问题）；详情头部每个人是按钮，键盘能复制邮箱。
   - 16px 的头像里汉字首字很难认；等接上 GitHub 的头像之后再定要不要放大。
-  - 硬换行的几行会合成一段，这是 Markdown 的标准规则；本来就想一行一句、中间没有空行的说明因此会连成一段。
+  - 硬换行的几行会合成一段，这是 Markdown 的标准规则；本来就想一行一句、中间没有空行的说明因此会连成一段。负责人 2026-12-09 知道这个代价，选了保留标准规则（多数提交说明是按 72 字硬换行的，连起来才随窗口宽度重排），不要改成“单个换行就断行”。
   - 说明区有最大高度，超出的在框里滚动。展开后的标题来自列表数据，超过 300 字符会被截断（完整的在 “Copy message” 里）。trailer 块里 `#` 开头的行 git 自己就丢掉了，页面上不显示。co-author 最多列 20 个，其余 trailer 最多 50 条。
   - 列表的 git 输出每 51 条提交从约 12 KB 涨到约 16.5 KB，第一页的耗时没有量出差别（约 4.6 ms）。
+- 提交记录的头像（2026-12-09，第二段）：
+  - 窗口里跑过一轮（只有一块屏）：`commits` 自测 68 项通过（先画本地的脸、再换成图片；一屏的人合成一次去问；页面没有从外部加载任何东西；假 gh 只收到仓库名和提交 id）；提交那一段的截图里只有脸从首字母换成了图片，行高和盒子没变。自测和截图里的头像是核心自己画的合成图，深色下比首字母的脸亮不少，真头像是什么样只有真仓库上看得到。卡片里的 `@login` 是浅灰色，偏淡。
+  - **没有对着真的 GitHub 跑过**，查询是照文档写的（`Commit.authors`、`GitActor.user`、`User.avatarUrl`），假 gh 和解析代码出自同一个作者。第一次在真仓库上要看的：`gh api graphql --hostname=github.com --method=POST --input=-` 是否把 JSON 原样发出去；GraphQL 出错时 gh 是否仍把回答打在 stdout、没登录时退出码是不是 4；`authors` 里是否真的有 `Co-authored-by` 的人、邮箱是不是提交里写的样子；`avatarUrl` 的主机是不是 `avatars.githubusercontent.com`（文档里没有写主机名，换了主机的话所有人都只剩首字母）；`noreply@anthropic.com` 对不对得上某个账号（机器人账号不是 `User`，很可能仍是本地的标志）；私有仓库和强制 SSO 的组织；大仓库上的限流；WKWebView 里图片能否加载、来源页是否真的不带；从列表出来到头像出现要多久。
+  - 缓存文件由两个进程同时写（开发构建和装着的发布版）只测过同一进程里的两个实例；断电没有实测。
+  - 页面每个邮箱只带最先挂载的那张脸的提交给核心（查询按邮箱去重），那个提交没推送时靠“去远端最新 2000 个提交里找”兜底。
+  - 头像的查询挂在仓库的键下面，改工具路径、环境变化时会整片重取一次；核心从缓存回答，新鲜的不起 gh。
 - 截图工具、单屏和锁屏（2026-12-09）：
   - 指定目标的拍摄在窗口里验证过一轮（只有一块屏）：`--shot` 拍的设置页三张、`git-missing` 一张和整套里的同名图逐像素相同（只被依赖的段只做交接，结果等价），同样的目标拍两次逐字节相同，不带新参数的 `--only main` 文件名和张数不变。实测：只拍一张约 5 秒，设置页那三张 27 秒，`--only main` 57 秒，整套约 195 秒；时间花在走到目标之前的步骤和每张拍前的等待上（约 0.27 秒一张），拍照本身约 50 ms 一张。
   - 没在窗口里验证的：中途没启动、作废时的收尾（只有单测和不开窗口的注入）；`--shot` 加 `--language zh-Hans`；整套正常跑完时清掉旧名字。小毛病：输出里 “1 pictures” 单复数不对；没有差异时不生成 `changed/`。

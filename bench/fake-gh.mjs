@@ -7,8 +7,13 @@
 //   gh pr create ...  saves the description it is given on stdin to <dir>/create.body,
 //                     copies <dir>/list-after-create.json over list.json when there is one,
 //                     prints <dir>/create.out and exits with <dir>/create.code (0 when absent)
+//   gh api graphql    (the pictures of commits' people, gitool_core::avatars) appends the
+//                     request it is given on stdin as one line of <dir>/graphql.in and answers
+//                     for each commit the request names (`c<id>:`) with <dir>/commits/<id>.json,
+//                     or null (GitHub has no such commit) when there is none
 //
-// Every call appends its arguments, NUL-separated, as one line of <dir>/calls.
+// Every call appends its arguments, NUL-separated, as one line of <dir>/calls. Only /bin/sh and
+// the system's own tools: an app launched as from Finder has nothing else on PATH.
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -25,6 +30,17 @@ case "$1 $2" in
     if [ -f "$dir/list-after-create.json" ]; then cp "$dir/list-after-create.json" "$dir/list.json"; fi
     cat "$dir/create.out" 2>/dev/null
     exit "$(cat "$dir/create.code" 2>/dev/null || echo 0)";;
+  "api graphql")
+    body="$(cat)"
+    printf '%s\n' "$body" >> "$dir/graphql.in"
+    printf '{"data":{"repository":{'
+    sep=""
+    for oid in $(printf '%s' "$body" | grep -oE 'c[0-9a-f]{40}:' | sed -e 's/^c//' -e 's/:$//' | sort -u); do
+      if [ -f "$dir/commits/$oid.json" ]; then answer="$(cat "$dir/commits/$oid.json")"; else answer=null; fi
+      printf '%s"c%s":%s' "$sep" "$oid" "$answer"
+      sep=","
+    done
+    printf '}}}\n';;
   *) echo "fake gh: not answered: $*" >&2; exit 1;;
 esac
 `
@@ -44,6 +60,37 @@ export function writeFakeGh(dir, { list = [], listAfterCreate, createOut = "" } 
   writeFileSync(join(dir, "create.out"), createOut)
   writeFileSync(join(dir, "calls"), "")
   return program
+}
+
+/**
+ * What GitHub knows of commits, for `gh api graphql`: for each commit (its full id), the people
+ * it names (its author first, then its co-authors), each with the account GitHub matched their
+ * address to (`login` and a numeric `id`, which makes the picture's address) or `null` for none.
+ * Synthetic accounts only.
+ */
+export function writeGitHubCommits(dir, commits) {
+  mkdirSync(join(dir, "commits"), { recursive: true })
+  for (const { id, people } of commits) {
+    const nodes = people.map(({ email, account }) => ({
+      email,
+      user:
+        account === null
+          ? null
+          : {
+              login: account.login,
+              avatarUrl: `https://avatars.githubusercontent.com/u/${account.id}?s=64&v=4`,
+            },
+    }))
+    writeFileSync(join(dir, "commits", `${id}.json`), JSON.stringify({ authors: { nodes } }))
+  }
+}
+
+/** The GraphQL requests gh was given so far (<dir>/graphql.in), each as sent. */
+export function fakeGhRequests(text) {
+  return text
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line))
 }
 
 /** The calls recorded so far, each as its list of arguments. */

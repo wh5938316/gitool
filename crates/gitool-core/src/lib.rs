@@ -1,6 +1,7 @@
 //! Core logic for gitool. This crate must not depend on Tauri: the app shell in
 //! `src-tauri` only forwards calls here, so everything can be tested without a window.
 
+pub mod avatars;
 pub mod branch;
 pub mod clipboard;
 pub mod commits;

@@ -1390,11 +1390,22 @@ async function commitDiff(commit: string) {
   )
 }
 
+/** A picture of the Commits tab once every face has its answer and its picture is drawn. */
+async function snapCommits(state: string) {
+  await waitFor("the faces' pictures", () => one("[data-face-waiting]") === null)
+  await snap("commits", state)
+}
+
 async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: ShotsArgs) {
   const sample = args.commits
   if (sample === undefined) throw new Error("no commits sample")
+  // The sample's fake gh answers for GitHub: Ada's and Grace's faces are (synthetic) pictures.
+  await within("choosing the fake gh", backend.toolPathSet("gh", sample.gh), WAIT_MS)
   const repo = (await within("adding the sample", backend.repoAdd(sample.app), WAIT_MS)).repository
     .id
+  // Added behind the page's back: the sidebar lists it once its list is read again (choosing gh
+  // first takes long enough for the sidebar's first read to come back without it).
+  await queryClient.invalidateQueries({ queryKey: queryKeys.repositories })
   const ledger = sample.ledger
   for (const next of ["light", "dark"] as const) {
     await drawIn(next)
@@ -1403,15 +1414,15 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
     queryClient.removeQueries({ queryKey: queryKeys.commits(repo) })
     log(`${scheme}: a branch's commits, with both marks`)
     await commitsOf(router, repo, ledger.branch, "own")
-    await snap("commits", "list")
+    await snapCommits("list")
     hover(await element("a commit's subject", commitLink(ledger.paragraphs)))
     await element("its hover card", `[data-commit-card="${attr(ledger.paragraphs)}"]`)
-    await snap("commits", "hover-card")
+    await snapCommits("hover-card")
     leave(await element("a commit's subject", commitLink(ledger.paragraphs)))
     await closePopups()
     rightClick(await element("the merge's row", `[data-commit-row="${attr(ledger.merge)}"]`))
     await element("its menu", "[role=menu][data-open]")
-    await snap("commits", "row-menu")
+    await snapCommits("row-menu")
     await closePopups()
 
     log(`${scheme}: the earlier history`)
@@ -1429,26 +1440,26 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
       )
       listView.scrollTop += by
     }
-    await snap("commits", "earlier-history")
+    await snapCommits("earlier-history")
 
     log(`${scheme}: a merge, and a message unfolded`)
     await commitsOf(router, repo, ledger.branch, "own", ledger.merge)
     await commitDiff(ledger.merge)
-    await snap("commits", "merge-diff")
+    await snapCommits("merge-diff")
     await commitsOf(router, repo, ledger.branch, "own", ledger.paragraphs)
     await commitDiff(ledger.paragraphs)
     press(await element("the message's fold", '[data-fold-toggle="commit-message"]'))
     await element("the whole message", "[data-commit-message]")
-    await snap("commits", "message-open")
+    await snapCommits("message-open")
     await commitsOf(router, repo, "main", "all", sample.first)
     await commitDiff(sample.first)
-    await snap("commits", "first-commit")
+    await snapCommits("first-commit")
 
     log(`${scheme}: the base's own list, and a branch without commits`)
     await commitsOf(router, repo, "main", "all")
-    await snap("commits", "base-list")
+    await snapCommits("base-list")
     await commitsOf(router, repo, sample.empty.branch, "own")
-    await snap("commits", "no-own-commits")
+    await snapCommits("no-own-commits")
 
     log(`${scheme}: while it is read`)
     await go(router, "/repos/$repoId", { repoId: String(repo) })
@@ -1463,7 +1474,7 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
         { branch: ledger.branch, tab: "commits" }
       )
       await element("the list while it is read", '[data-commit-part="own"][data-reading="true"]')
-      await snap("commits", "list-reading")
+      await snapCommits("list-reading")
     } finally {
       held.release()
       held.stop()
@@ -1475,7 +1486,7 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
     try {
       await commitsOf(router, repo, sample.noUpstream.branch, "own", sample.mainTip)
       await element("the commit while it is read", '[data-commit-header][data-reading="true"]')
-      await snap("commits", "commit-reading")
+      await snapCommits("commit-reading")
     } finally {
       held.release()
       held.stop()
@@ -1484,21 +1495,21 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
     log(`${scheme}: messages as they are written`)
     const shapes = sample.shapes
     await commitsOf(router, repo, shapes.branch, "own")
-    await snap("commits", "conventional-list")
+    await snapCommits("conventional-list")
     const people = await element(
       "a commit's people",
       `[data-commit-row="${attr(shapes.fix)}"] [data-commit-people]`
     )
     hover(people)
     await element("their card", `[data-commit-people-card="${attr(shapes.fix)}"]`)
-    await snap("commits", "people-card")
+    await snapCommits("people-card")
     leave(people)
     await closePopups()
     await commitsOf(router, repo, shapes.branch, "own", shapes.feat)
     await commitDiff(shapes.feat)
     press(await element("the message's fold", '[data-fold-toggle="commit-message"]'))
     await element("the message read", '[data-commit-message] [data-message-markdown="read"]')
-    await snap("commits", "markdown-message")
+    await snapCommits("markdown-message")
   }
 }
 

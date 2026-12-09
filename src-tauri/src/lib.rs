@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use gitool_core::avatars::{Avatars, CommitAvatarAnswer, CommitAvatarAsk};
 use gitool_core::commits::{self, CommitDetails, CommitPage, CommitRange};
 use gitool_core::diff::{self, ChangedFile, DiffTarget, PatchStreamOptions, PatchStreamSummary};
 use gitool_core::github::{PullRequestCache, RefreshReason, RepositoryPullRequests};
@@ -73,6 +74,9 @@ struct AppState {
     sessions: SessionIndexer,
     /// Pull requests last read from GitHub, per repository; in memory only.
     pull_requests: PullRequestCache,
+    /// What GitHub said of the pictures of commits' people, kept in a file of its own in the
+    /// data folder (never the database), read on first use.
+    avatars: Avatars,
     /// How to stop the operations running now, by the id the page gave each run.
     runs: Mutex<HashMap<u32, Cancel>>,
 }
@@ -753,6 +757,27 @@ async fn commit_details(
     blocking(move || commits::details(&repo, &id, branch.as_deref())).await
 }
 
+/// The pictures of commits' people in a repository, by address: asks GitHub (with gh, by
+/// commit, never sending an address) about those not known yet when it can, and keeps what it
+/// says (see `gitool_core::avatars`). Never fails for want of an answer: what could not be
+/// asked is said so. Reads the repository only.
+#[tauri::command]
+async fn commit_avatars(
+    app: tauri::AppHandle,
+    id: i64,
+    asks: Vec<CommitAvatarAsk>,
+) -> Result<Vec<CommitAvatarAnswer>, String> {
+    let path = repository_path(app.clone(), id).await?;
+    blocking(move || {
+        Ok::<_, String>(app.state::<AppState>().avatars.lookup(
+            &Context::current(),
+            Path::new(&path),
+            &asks,
+        ))
+    })
+    .await
+}
+
 /// Where PATH came from, and which git and gh are used. Waits for the startup resolution
 /// only when no remembered PATH could be started with.
 #[tauri::command]
@@ -1093,6 +1118,7 @@ pub fn run() {
             commit_page,
             commit_list_key,
             commit_details,
+            commit_avatars,
             tools_info,
             tool_path_set,
             watch_subscribe,
@@ -1168,6 +1194,7 @@ pub fn run() {
             )?;
             app.manage(update::Updates::new(updates_configured, &data_dir));
             app.manage(AppState {
+                avatars: Avatars::new(&data_dir),
                 data_dir,
                 store: OnceLock::new(),
                 remembers_environment,

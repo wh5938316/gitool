@@ -282,9 +282,34 @@ fn now_ms() -> i64 {
 /// github.com, else the first other remote (by name) that is. `remotes` holds name and URL.
 #[must_use]
 pub fn repository_for(remotes: &[(String, String)]) -> Option<GitHubRepository> {
+    remote_for(remotes).map(|(_, github)| github)
+}
+
+/// [`repository_for`]'s repository, with the name of the remote it is: what has been fetched
+/// from it is under `refs/remotes/<name>/`.
+#[must_use]
+pub fn remote_for(remotes: &[(String, String)]) -> Option<(String, GitHubRepository)> {
     let mut sorted: Vec<&(String, String)> = remotes.iter().collect();
     sorted.sort_by_key(|(name, _)| (name != "origin", name.clone()));
-    sorted.iter().find_map(|(_, url)| repository_of(url))
+    sorted
+        .iter()
+        .find_map(|(name, url)| repository_of(url).map(|github| (name.clone(), github)))
+}
+
+/// The repository's remotes, name and fetch URL, as `git remote -v` lists them.
+pub(crate) fn remotes_of(
+    context: &Context,
+    repository: &Path,
+) -> Result<Vec<(String, String)>, crate::GitError> {
+    let raw = crate::git::output_in(context.environment(), repository, &["remote", "-v"])?;
+    Ok(String::from_utf8_lossy(&raw)
+        .lines()
+        .filter_map(|line| {
+            let (name, rest) = line.split_once('\t')?;
+            let url = rest.strip_suffix(" (fetch)")?;
+            Some((name.to_owned(), url.to_owned()))
+        })
+        .collect())
 }
 
 /// Reads the pull requests of the repository at `repository` with gh. Never fails: what went
@@ -297,16 +322,8 @@ pub fn read_pull_requests(context: &Context, repository: &Path) -> RepositoryPul
         problem: None,
         read_at: now_ms(),
     };
-    let remotes = match crate::git::output_in(context.environment(), repository, &["remote", "-v"])
-    {
-        Ok(raw) => String::from_utf8_lossy(&raw)
-            .lines()
-            .filter_map(|line| {
-                let (name, rest) = line.split_once('\t')?;
-                let url = rest.strip_suffix(" (fetch)")?;
-                Some((name.to_owned(), url.to_owned()))
-            })
-            .collect::<Vec<_>>(),
+    let remotes = match remotes_of(context, repository) {
+        Ok(remotes) => remotes,
         Err(error) => {
             result.problem = Some(error.to_string());
             return result;
@@ -529,6 +546,8 @@ mod tests {
         assert_eq!(repository_for(&remotes).unwrap().owner, "o");
         assert_eq!(repository_for(&remotes[..2]).unwrap().owner, "b");
         assert_eq!(repository_for(&remotes[1..2]), None);
+        assert_eq!(remote_for(&remotes).unwrap().0, "origin");
+        assert_eq!(remote_for(&remotes[..2]).unwrap().0, "b");
     }
 
     const LISTED: &str = r#"[

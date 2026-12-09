@@ -7,7 +7,12 @@ import { ListCard, PageView, ROW, SectionHead } from "@/components/page"
 import { CommitRow, CommitRowPlaceholder, MoreRow } from "@/features/commits/CommitBits"
 import { CommitView } from "@/features/commits/CommitView"
 import { type CommitsPlan, PAGE, firstRange, sharedRange } from "@/features/commits/model"
-import { placeholderRows, useCommitListKey, useCommitPages } from "@/features/commits/queries"
+import {
+  AvatarScope,
+  placeholderRows,
+  useCommitListKey,
+  useCommitPages,
+} from "@/features/commits/queries"
 import { messageOf } from "@/features/diff/load"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { cn } from "@/lib/utils"
@@ -162,95 +167,97 @@ export function CommitsTab({
 
   return (
     // min-w-0: in the tab's panel (a row) a long subject would otherwise widen the whole tab
-    // past the window instead of being cut.
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-commits={plan.branch}>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={commit !== undefined}>
-        <PageView
-          memoryKey={`commits\u0000${repositoryId}\u0000${plan.branch}`}
-          // 12px in, not a page's 16: the cards start where the branch page's tabs above do (its
-          // rows keep the changed-file lists' line). The widest stays 1200px, as on a page.
-          className="max-w-[1224px] gap-2.5 px-3 pt-2.5"
-          data-commit-list={plan.branch}
-          data-list-key={key ?? ""}
-        >
-          {listKey.isError && key === undefined ? (
-            <ErrorNotice
-              title={t("commits.list.branchUnreadable")}
-              message={messageOf(listKey.error)}
-            />
-          ) : (
-            <>
-              <CommitPart
-                part={plan.base === null ? "all" : "own"}
-                label={ownLabel}
-                count={plan.ownCount ?? undefined}
-                pages={own}
-                plan={plan}
-                expected={plan.ownCount}
-                empty={
-                  plan.base === null
-                    ? t("commits.list.noCommits", { branch: plan.branch })
-                    : t("commits.list.nothingOwn", { branch: plan.branch, base })
-                }
-                moreLabel={t("commits.list.more", { n: PAGE })}
-                now={now}
-                onOpen={open}
+    // past the window instead of being cut. The faces inside ask for pictures in this repository.
+    <AvatarScope value={repositoryId}>
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-commits={plan.branch}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={commit !== undefined}>
+          <PageView
+            memoryKey={`commits\u0000${repositoryId}\u0000${plan.branch}`}
+            // 12px in, not a page's 16: the cards start where the branch page's tabs above do (its
+            // rows keep the changed-file lists' line). The widest stays 1200px, as on a page.
+            className="max-w-[1224px] gap-2.5 px-3 pt-2.5"
+            data-commit-list={plan.branch}
+            data-list-key={key ?? ""}
+          >
+            {listKey.isError && key === undefined ? (
+              <ErrorNotice
+                title={t("commits.list.branchUnreadable")}
+                message={messageOf(listKey.error)}
               />
-              {shared !== null &&
-                (showShared ? (
-                  <CommitPart
-                    key="shared"
-                    part="shared"
-                    label={t("commits.list.shared", { base })}
-                    pages={earlier}
-                    plan={plan}
-                    expected={null}
-                    empty={t("commits.list.noShared", { branch: plan.branch, base })}
-                    moreLabel={t("commits.list.older")}
-                    now={now}
-                    onOpen={open}
-                  />
-                ) : (
-                  <div key="earlier" className="flex">
-                    <button
-                      type="button"
-                      data-action="commits-earlier"
-                      onClick={() => {
-                        sharedShown.add(sharedName)
-                        setShowShared(true)
-                      }}
-                      className="mp-press flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-ctl hover:bg-pill hover:text-fg"
-                    >
-                      <ChevronDownIcon className="size-3" />
-                      {t("commits.list.earlier", { base })}
-                    </button>
-                  </div>
-                ))}
-            </>
-          )}
-        </PageView>
-      </div>
-      {commit !== undefined && (
-        <div
-          className="absolute inset-0 z-20 flex min-h-0 flex-col bg-card"
-          data-commit-view={commit}
-        >
-          <CommitView
-            repositoryId={repositoryId}
-            plan={plan}
-            id={commit}
-            known={opened?.summary}
-            pushedTo={opened?.pushedTo ?? null}
-            listKey={key}
-            onBack={() => {
-              onCommit(undefined)
-            }}
-            onView={onView}
-            colorScheme={colorScheme}
-            now={now}
-          />
+            ) : (
+              <>
+                <CommitPart
+                  part={plan.base === null ? "all" : "own"}
+                  label={ownLabel}
+                  count={plan.ownCount ?? undefined}
+                  pages={own}
+                  plan={plan}
+                  expected={plan.ownCount}
+                  empty={
+                    plan.base === null
+                      ? t("commits.list.noCommits", { branch: plan.branch })
+                      : t("commits.list.nothingOwn", { branch: plan.branch, base })
+                  }
+                  moreLabel={t("commits.list.more", { n: PAGE })}
+                  now={now}
+                  onOpen={open}
+                />
+                {shared !== null &&
+                  (showShared ? (
+                    <CommitPart
+                      key="shared"
+                      part="shared"
+                      label={t("commits.list.shared", { base })}
+                      pages={earlier}
+                      plan={plan}
+                      expected={null}
+                      empty={t("commits.list.noShared", { branch: plan.branch, base })}
+                      moreLabel={t("commits.list.older")}
+                      now={now}
+                      onOpen={open}
+                    />
+                  ) : (
+                    <div key="earlier" className="flex">
+                      <button
+                        type="button"
+                        data-action="commits-earlier"
+                        onClick={() => {
+                          sharedShown.add(sharedName)
+                          setShowShared(true)
+                        }}
+                        className="mp-press flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-ctl hover:bg-pill hover:text-fg"
+                      >
+                        <ChevronDownIcon className="size-3" />
+                        {t("commits.list.earlier", { base })}
+                      </button>
+                    </div>
+                  ))}
+              </>
+            )}
+          </PageView>
         </div>
-      )}
-    </div>
+        {commit !== undefined && (
+          <div
+            className="absolute inset-0 z-20 flex min-h-0 flex-col bg-card"
+            data-commit-view={commit}
+          >
+            <CommitView
+              repositoryId={repositoryId}
+              plan={plan}
+              id={commit}
+              known={opened?.summary}
+              pushedTo={opened?.pushedTo ?? null}
+              listKey={key}
+              onBack={() => {
+                onCommit(undefined)
+              }}
+              onView={onView}
+              colorScheme={colorScheme}
+              now={now}
+            />
+          </div>
+        )}
+      </div>
+    </AvatarScope>
   )
 }
