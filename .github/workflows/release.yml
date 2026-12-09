@@ -103,23 +103,65 @@ jobs:
           # the fork), and the commit it was built from.
           GITOOL_RELEASE_REPOSITORY: ${{ github.repository }}
           GITOOL_BUILD_COMMIT: ${{ github.sha }}
-          # Signs the update file when updates are on. The workflow's only secrets, and only here.
+          # Signs the update file when updates are on. Secrets appear only in this step.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Developer ID signing and notarization, all six or none (then the app is signed ad hoc,
+          # as a fork's build is). Tauri imports the certificate into a keychain of its own, signs
+          # the app (hardened runtime) and the disk image, notarizes and staples the app; the disk
+          # image is notarized below.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
         run: |
           if [ "$UPDATES" = "true" ] && [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             echo "::error::updates are on (a public key in src-tauri/tauri.release.conf.json), but the repository secret TAURI_SIGNING_PRIVATE_KEY is not set; see Releases in README.md"
             exit 1
           fi
+          apple=(APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_ISSUER APPLE_API_PRIVATE_KEY)
+          given=0
+          for name in "${apple[@]}"; do
+            if [ -n "${!name}" ]; then given=$((given + 1)); fi
+          done
+          if [ "$given" -eq 0 ]; then
+            echo "no Apple signing secrets: signing ad hoc, not notarized"
+            unset "${apple[@]}"
+          elif [ "$given" -ne "${#apple[@]}" ]; then
+            echo "::error::only $given of the ${#apple[@]} Apple signing secrets are set; see Releases in README.md"
+            exit 1
+          else
+            APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY}.p8"
+            printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$APPLE_API_KEY_PATH"
+            export APPLE_API_KEY_PATH
+            trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+          fi
           GITOOL_BUILD_DATE="$(git show -s --format=%cI HEAD)"
           export GITOOL_BUILD_DATE
           pnpm tauri build --bundles app,dmg --config src-tauri/tauri.release.conf.json
+          if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+            # The disk image itself is downloaded and quarantined too. Tauri signs it (with the
+            # keychain it deletes when done) but does not notarize it: notarize and staple it.
+            dmg="target/release/bundle/dmg/gitool_${VERSION}_aarch64.dmg"
+            xcrun notarytool submit "$dmg" --wait \
+              --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"
+            xcrun stapler staple "$dmg"
+            echo "NOTARIZED=true" >> "$GITHUB_ENV"
+          fi
       - name: Check what was built
         run: |
           app=target/release/bundle/macos/gitool.app
           dmg="target/release/bundle/dmg/gitool_${VERSION}_aarch64.dmg"
           ls -l "$dmg"
           codesign --verify --deep --strict "$app"
+          if [ "${NOTARIZED:-}" = "true" ]; then
+            xcrun stapler validate "$app"
+            xcrun stapler validate "$dmg"
+            spctl --assess --type execute -vv "$app"
+            spctl --assess --type open --context context:primary-signature -vv "$dmg"
+          fi
           shown="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
           if [ "$shown" != "$VERSION" ]; then
             echo "::error::the app says $shown, the release is $VERSION"

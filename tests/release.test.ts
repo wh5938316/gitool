@@ -205,9 +205,7 @@ describe("release notes", () => {
     const notes = releaseNotes(["Only change"], "v0.1.0")
     expect(notes).toBe(`Changes since v0.1.0:\n\n- Only change\n\n${INSTALL_STEPS}\n`)
     expect(notes.split("\n")).toContain(INSTALL_HEADING)
-    expect(notes).toContain(
-      "   ```sh\n   xattr -dr com.apple.quarantine /Applications/gitool.app\n   ```\n"
-    )
+    expect(notes).toContain("```sh\nxattr -dr com.apple.quarantine /Applications/gitool.app\n```\n")
     expect(notes).toContain("README.md, under “Releases”")
     expect(notes).not.toContain("How to open it anyway")
   })

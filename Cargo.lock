@@ -1154,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "gitool"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "block2",
  "gitool-core",
@@ -1174,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "gitool-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "memchr",
  "notify",
