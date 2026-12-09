@@ -661,7 +661,7 @@ pub(crate) fn first_cwd(connection: &Connection, session: i64) -> rusqlite::Resu
 pub enum BindError {
     #[error("no indexed session has key {0}")]
     UnknownSession(i64),
-    #[error("a task is a branch name, and none was given")]
+    #[error("no branch was given to move the session to")]
     NoBranch,
     #[error(transparent)]
     Store(#[from] StoreError),

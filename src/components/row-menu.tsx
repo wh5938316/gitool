@@ -1,4 +1,3 @@
-import { cn } from "cn"
 import type * as React from "react"
 import { useRef } from "react"
 
@@ -10,6 +9,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { cn } from "@/lib/utils"
 
 /**
  * Where the "…" button shows: while the pointer is over its row, while it or anything in its

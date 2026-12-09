@@ -466,7 +466,7 @@ fn merge(snapshot: &Snapshot, preview: &mut Preview) {
     let Some(receiving) = &snapshot.receiving else {
         preview.title = format!("Merge {name} into {into}");
         preview.blockers.push(format!(
-            "there is no local branch {into} to merge into (tasks are compared with {}); create it, for instance by checking it out, first",
+            "there is no local branch {into} to merge into (branches are compared with {}); create it, for instance by checking it out, first",
             base.name
         ));
         return;
@@ -475,7 +475,7 @@ fn merge(snapshot: &Snapshot, preview: &mut Preview) {
         preview.title = format!("Merge {name}");
         preview
             .blockers
-            .push(format!("{name} is the branch tasks are merged into"));
+            .push(format!("{name} is the branch the others are merged into"));
         return;
     }
     let Some(folder) = &receiving.folder else {

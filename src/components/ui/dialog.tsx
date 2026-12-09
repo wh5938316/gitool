@@ -1,10 +1,10 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
-import { cn } from "cn"
 import type * as React from "react"
 import { useTranslation } from "react-i18next"
 
 import { XmarkIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 
 /** Magpie's veil: a dim, slightly blurred window behind a modal. */
 export const VEIL =

@@ -152,12 +152,12 @@ export function Fact({
   top?: boolean
   children: React.ReactNode
 }) {
-  // Not through `cn`: it takes `text-cap` for a colour and drops it beside the label's colour.
-  const place = top ? " self-start" : ""
   return (
     <>
-      <dt className={`pt-px text-cap text-muted-foreground${place}`}>{label}</dt>
-      <dd className={`min-w-0 text-xs [overflow-wrap:anywhere] text-fg-2${place}`}>{children}</dd>
+      <dt className={cn("pt-px text-cap text-muted-foreground", top && "self-start")}>{label}</dt>
+      <dd className={cn("min-w-0 text-xs [overflow-wrap:anywhere] text-fg-2", top && "self-start")}>
+        {children}
+      </dd>
     </>
   )
 }

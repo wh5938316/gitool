@@ -1,6 +1,5 @@
 import { Radio } from "@base-ui/react/radio"
 import { RadioGroup } from "@base-ui/react/radio-group"
-import { cn } from "cn"
 import type * as React from "react"
 import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
@@ -21,6 +20,7 @@ import {
 } from "@/features/diff/file-tree"
 import { formatCount, splitPath } from "@/features/diff/format"
 import type { ChangeStatus } from "@/lib/bindings/ChangeStatus"
+import { cn } from "@/lib/utils"
 
 /**
  * What the two changed-file lists beside a diff share (`diff/FileList`, and

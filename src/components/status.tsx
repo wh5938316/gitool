@@ -1,4 +1,4 @@
-import { cn } from "cn"
+import { cn } from "@/lib/utils"
 
 /**
  * Status as a dot, never a coloured border, and never colour alone: a failure is drawn as

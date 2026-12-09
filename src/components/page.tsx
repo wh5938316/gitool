@@ -1,11 +1,11 @@
 import { useRouterState } from "@tanstack/react-router"
-import { cn } from "cn"
 import type * as React from "react"
 import { useLayoutEffect, useRef, useState } from "react"
 
 import { useModalOpen } from "@/components/modal-state"
 import { ScrollKeeper } from "@/features/scroll/keeper"
 import { ScrollEnds } from "@/features/scroll/ScrollEnds"
+import { cn } from "@/lib/utils"
 
 /**
  * The page layout, after Magpie: a 46px bar across the top saying what the page is and

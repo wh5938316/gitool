@@ -1022,7 +1022,7 @@ fn differences(before: &Snapshot, now: &Snapshot) -> Vec<String> {
         }
     }
     if before.base != now.base {
-        said.push("the branch tasks are compared with changed".to_owned());
+        said.push("the base branch changed".to_owned());
     }
     if before.merge != now.merge && said.is_empty() {
         said.push("what the merge would do changed".to_owned());

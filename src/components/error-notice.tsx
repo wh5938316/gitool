@@ -1,10 +1,10 @@
-import { cn } from "cn"
 import { useTranslation } from "react-i18next"
 
 import { Dot } from "@/components/status"
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { TextWithPaths } from "@/features/paths/PathLabel"
 import type { PathForm } from "@/features/paths/short-path"
+import { cn } from "@/lib/utils"
 
 /** The first line of a message: what is shown on the surface. */
 export const firstLine = (message: string) => message.trim().split("\n")[0] ?? ""

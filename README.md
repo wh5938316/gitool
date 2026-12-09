@@ -1,22 +1,22 @@
 # gitool
 
-A macOS desktop app for a small team to see, per repository: which tasks (branches)
+A macOS desktop app for a small team to see, per repository: which branches
 exist, where each is checked out, what changed, and which agent sessions worked on it.
 
-Status: repositories, tasks and their changes. Add a repository from the sidebar; its
-page lists every branch (task) with where it is checked out (main checkout, a linked
+Status: repositories, branches and their changes. Add a repository from the sidebar; its
+page lists every branch with where it is checked out (main checkout, a linked
 worktree, or nowhere), its uncommitted-change counts, how it stands against its upstream
-and the base branch, and a note you can edit (in the task's drawer, "Details and note…" in its
-row's menu, or on the task's Info tab). A task's page is a top bar and a row of tabs: its
+and the base branch, and a note you can edit (in the branch's drawer, "Details and note…" in its
+row's menu, or on the branch's Info tab). A branch's page is a top bar and a row of tabs: its
 checkout's uncommitted changes as one list with a tick on every file, run of changed lines and
 line (ticked is what the next commit takes; see "Staging and committing"), and what its branch
 committed since it left the base. What is on screen follows changes made outside the app (see
-"Watching" below). Each task also says which agent sessions worked on it (see "Agent sessions" below):
+"Watching" below). Each branch also says which agent sessions worked on it (see "Agent sessions" below):
 how many and when the last was active on its row, the sessions themselves in a drawer and on
-the task page's Sessions tab, and every session of a repository on a page of its own. The Info
+the branch page's Sessions tab, and every session of a repository on a page of its own. The Info
 tab has the note and the facts (where it is checked out, its changes, the base, the upstream,
 the last commit). Fetch, pull, push, merge and opening a
-pull request are in each task's menu (see "Operations" below); ticking files, runs of lines,
+pull request are in each branch's menu (see "Operations" below); ticking files, runs of lines,
 single lines and permission changes, and committing, are on its Uncommitted tab.
 
 Archiving a repository (Archive, in its row's menu in the sidebar) takes it out of the
@@ -68,7 +68,7 @@ focus and marks. Each page shows the little that is enough, the rest on demand: 
 actions are in the "…" menu at its end (shown on hover, on keyboard focus and while open;
 a right-click on the row opens the same menu; a menu or a select opens and closes when the
 mouse button comes up, as Magpie's do, and pressing one shrinks what is inside it, never the
-box its popup is placed against; a fold's toggle, as wide as its line, does the same), a task's details in a card on hovering its
+box its popup is placed against; a fold's toggle, as wide as its line, does the same), a branch's details in a card on hovering its
 name and in its drawer, an error as one line with git's own words under "Details". What a
 menu item did (a copy, say) is said in a pill at the foot of the window. Motion is short
 and eased, and off when macOS asks for reduced motion. In a diff, the name of the file the top of the view is
@@ -158,7 +158,7 @@ worktrees added or removed outside the app, and a folder going missing or coming
 
 ## Agent sessions
 
-gitool links each task and checkout to the Claude Code, Claude Code Desktop and Codex
+gitool links each branch and checkout to the Claude Code, Claude Code Desktop and Codex
 sessions that worked there. A session is only a link: its source, id, the directories and
 branches it was in and when, its title, and the command that resumes it. What a session
 said or did is never stored and never shown.
@@ -193,30 +193,30 @@ started by another thread (subagents, reviews) are indexed but not shown.
 marked `recordMissing`. A session deleted in Desktop (its `deleted_<uuid>` marker) is marked
 `deletedInApp`.
 
-**Which task and location.** Worked out on every query against `git worktree list` and the
+**Which branch and location.** Worked out on every query against `git worktree list` and the
 branch list, never stored, so repositories added later, worktrees removed and branches
 renamed show as they are now. A session's directory belongs to the checkout that is its
 longest prefix (Claude Code puts worktrees inside the main checkout), unless it lies in
-another registered repository nested inside. Its task is the branch it recorded there. A
+another registered repository nested inside. Its branch is the one it recorded there. A
 directory inside the main checkout that no longer exists (a removed worktree) still belongs
-to the repository, and to the task its branch names, but to no location. GitButler's
-workspace branch, a detached `HEAD` or no branch name no task: such sessions are only placed
+to the repository, and to the branch it names, but to no location. GitButler's
+workspace branch, a detached `HEAD` or no branch at all name none: such sessions are only placed
 by directory (in a linked worktree a detached `HEAD` or no branch takes the worktree's
 branch; GitButler's workspace branch never does). Branches recorded but gone are
-listed separately. A session can be bound to a task by hand (`sessionBind`); it then appears
+listed separately. A session can be bound to a branch by hand (`sessionBind`); it then appears
 there and nowhere else until unbound.
 
 **Title.** Desktop's title, else Claude Code's custom title, its AI title or the older
 summary line, else Codex's thread name. With none of these the title is null and the page
 names the session from its source, folder and time; nothing a session said is used.
 
-**On screen.** A task's row in the list shows how many sessions worked on it and how long
+**On screen.** A branch's row in the list shows how many sessions worked on it and how long
 ago the last one was active (nothing when there are none; the column is there only when the
 repository has sessions at all), the count and the exact time on hover; a click opens the
-task's sessions in a drawer, as does "Sessions…" in the row's menu; the task's page has them
+branch's sessions in a drawer, as does "Sessions…" in the row's menu; the branch's page has them
 on its Sessions tab, the count on the tab. A checkout on no branch has its own count. One line under the list leads to the
 sessions with no usable branch and to the branches that are gone; the top bar's "Sessions"
-leads to every session of the repository (`/repos/<id>/sessions`), by task, with no task, on
+leads to every session of the repository (`/repos/<id>/sessions`), by branch, with no branch, on
 gone branches, or by checkout (sessions in no checkout now last). Only the counts are asked
 for until someone opens a drawer or that page, and long lists keep only the rows near the
 window in the page.
@@ -234,7 +234,7 @@ right-click): "Open session" (first, and only for the sessions that can be opene
 mark already says which tool a session is from, so the item does not name the app or the
 terminal), copy the
 resume command, open the folder in Finder (not offered when the folder is gone), copy the
-session id, move it to another task of the repository (a dialog that narrows the branches as
+session id, move it to another branch of the repository (a dialog that narrows the list as
 you type) and, once moved, put it back where it was found. Opening the folder goes by the
 session's key: the backend looks the folder up and runs `/usr/bin/open` on it, so the page
 cannot have just any folder opened; in a self-test nothing is opened and the folder comes back
@@ -402,14 +402,14 @@ is the newest one from the same repository (never a fork's) whose head is the br
 (a branch is only ever pushed under its own name), open before merged before closed. A pull request is opened in the browser by its number: the core
 looks up the URL gh gave and refuses anything that is not https.
 
-**Merged.** A task reads as merged when its pull request was merged and the branch has not
+**Merged.** A branch reads as merged when its pull request was merged and the branch has not
 moved since (its tip is the pull request's head commit), or when the base has every commit of
 it and it had commits of its own: its tip came in through a merge commit (`git name-rev` names
 it with a `^` from the base), or this clone's reflog shows it moved after it was created (it
 was committed to, then fast-forward merged). A branch created at a commit of the base and never
 committed to is not merged. Limits: a fast-forward merged branch without a reflog (expired, or
 made by `git fetch`) reads as not merged, as does one checked out from a teammate's branch and
-fast-forward merged without a commit here; a branch created at another task's tip that later
+fast-forward merged without a commit here; a branch created at another branch's tip that later
 came in through a merge reads as merged, and so does one moved by hand onto a commit of the
 base. The base's local copy is never "merged".
 
@@ -417,12 +417,12 @@ base. The base's local copy is never "merged".
 tooltip says when the remotes were last fetched (the newest `FETCH_HEAD` of the repository's
 checkouts, so a fetch from a terminal or by an agent counts too); clicked while it runs, it
 stops the fetch. Done, the status pill says so; a failure opens the dialog below with git's
-words. A task row shows its pull request as a small mark (`#12`, its state as an icon, the
+words. A branch's row shows its pull request as a small mark (`#12`, its state as an icon, the
 title on hover; a click opens it on GitHub) and `↑n ↓m` only when the branch was pushed and
 differs from its upstream. A branch that does not follow its own name on a remote (made with
 `git switch -c feat/x origin/main`, it follows `origin/main`) is "not pushed yet" and shows no
 counts: its distance from `origin/main` is already how far it is ahead of the base. The row's
-menu (and the task page's "…") has **Pull**, **Push**, **Merge into `<branch>`…** and, in a
+menu (and the branch page's "…") has **Pull**, **Push**, **Merge into `<branch>`…** and, in a
 repository on GitHub, **Open pull request…**, or **Open #n on GitHub** and **Copy link** when
 its pull request is open. What each would do is asked in one call when the menu opens; each
 item has a second line from the start ("Checking…", then what it would do or why it cannot),
@@ -451,7 +451,7 @@ script; no test has run a real push or a real `gh pr create`.
 
 ## Commits
 
-A task's Commits tab lists what its branch has that the base does not, newest first, 50 at a
+A branch's Commits tab lists what it has that the base does not, newest first, 50 at a
 time; the history it shares with the base comes on demand below, a page at a time, and the
 base's own branch lists its history. A row says the subject, the author, when, the short hash
 (a click copies the whole one) and two marks: "not pushed" (not on what a push of the branch
@@ -527,7 +527,7 @@ names the commit made. Like a merge, a commit cannot be cancelled and is stopped
 cargo run --release -p gitool-core --example staging
 ```
 
-**On screen.** A task checked out somewhere has an **Uncommitted** tab (it replaced Unstaged and
+**On screen.** A branch checked out somewhere has an **Uncommitted** tab (it replaced Unstaged and
 Staged): the diff above, HEAD against the files (`kind: "uncommitted"`), and beside it the
 core's list (`staging_uncommitted`), one row per record (keyed by path, `path#2` for the second
 record of a path: a deletion staged while the file is still there), not the diff's own file
@@ -659,7 +659,7 @@ or a terminal staged shows ticked too.
   status the app no longer reads or writes), settings (the git and gh paths chosen by hand, the PATH the
   login shell gave at the last launch, the session folders chosen by hand), the session
   index (sessions, the directories and branches each was in and when, the agents' files
-  read and how far, Codex thread names) and sessions bound to a task by hand. Its schema
+  read and how far, Codex thread names) and sessions bound to a branch by hand. Its schema
   version is SQLite's `user_version`, and older databases are upgraded when they are
   opened. It lives in the app's data directory, or in `$GITOOL_DATA_DIR` when that is set.
   Self-tests that set no directory get a throwaway one.
@@ -907,8 +907,8 @@ Each of the three must be a directory of its own; the check refuses at once when
 the same. Every wait in it has a limit and names what it waited for when it runs out.
 
 ```sh
-# repositories, tasks and locations: adds a sample through the sidebar against a throwaway
-# database, compares the task list and every kind of diff with what the generator built,
+# repositories, branches and locations: adds a sample through the sidebar against a throwaway
+# database, compares the branch list and every kind of diff with what the generator built,
 # then relaunches with one repository moved aside to see it marked missing, archive it,
 # restore it, add an archived path back and delete it permanently
 node bench/make-branches-sample.mjs /tmp/gitool-branches
@@ -953,8 +953,8 @@ node bench/watch-selftest.mjs /tmp/gitool-watch
 # judged), the scroll capsule on the list and over a diff, a branch added above and taken
 # away while the list is scrolled (the same row under the same point), a click on a row and
 # a pick from its menu (nothing scrolls; where the focus goes after a mouse close and after
-# Escape), to a task and back with the list cached and evicted, ⌘[ / ⌘] / Escape and the
-# mouse's side buttons, the shell inert under the drawer, Escape in a menu, pressing the task
+# Escape), to a branch and back with the list cached and evicted, ⌘[ / ⌘] / Escape and the
+# mouse's side buttons, the shell inert under the drawer, Escape in a menu, pressing the branch
 # page's "…" and the settings' terminal select (each opens and closes on the release, not the press; a
 # right-click first, an arrow key and a keyboard click still open it; the box its popup is
 # placed against does not scale while pressed and the popup holds still, the press played from
@@ -1023,12 +1023,12 @@ node bench/tick-selftest.mjs "$TMPDIR/gitool-ticks"
 # self-test): two repositories, one with a local bare remote and someone else pushing to it,
 # one named as acme/hub on github.com that pushes to a local bare repository, and a fake gh
 # (bench/fake-gh.mjs) chosen in Settings. Fetch (and its time), pull in a folder and on a ref
-# alone, push, a first push of a task made from origin/main (it then follows its own name;
-# the remote's main untouched), merge into main and push main (the task then reads merged),
+# alone, push, a first push of a branch made from origin/main (it then follows its own name;
+# the remote's main untouched), merge into main and push main (the branch then reads merged),
 # a merge predicted to conflict, a push that cannot sign in (a pre-push hook prints git's
-# words), a push cancelled while it hangs, a task merged by a merge commit, one whose pull
+# words), a push cancelled while it hangs, a branch merged by a merge commit, one whose pull
 # request was merged, one moved after that, a just-created branch (not merged), pull request
-# marks, open and copy, opening a pull request through its form, a fetch that fails, the task
+# marks, open and copy, opening a pull request through its form, a fetch that fails, the branch
 # page; pull requests not read again on refreshes or focus. Afterwards the runner checks the
 # remotes, what gh was asked and the description it got on stdin.
 node bench/operations-selftest.mjs /tmp/gitool-operations
@@ -1039,7 +1039,7 @@ node bench/operations-selftest.mjs /tmp/gitool-operations
 # line, copying the hash and the whole message (never the real clipboard), the menu (reads
 # only), the hover card, the shared history and the base's list a page at a time with no row
 # moving, a merge's diff against its first parent and the first commit's against nothing,
-# Escape and the way back to the same place, a task without commits of its own, the list and a
+# Escape and the way back to the same place, a branch without commits of its own, the list and a
 # commit keeping their shape while their answers are held back. The runner then checks that
 # nothing in the repository changed (`commits-cue read-only`), edits a file (no page is read
 # again) and puts a commit on the branch (each part read again once, as deep as it was shown,
@@ -1062,7 +1062,7 @@ Every runner ends with one of these words. `NOT LAUNCHED` (exit 5): the display 
 refused, so nothing was opened and nothing judged; run it again when the lid is open and two
 displays are online. Otherwise one of four. `PASS`: every check held. `FAIL`: a check did not
 hold, or the run stopped on an error, and the report says which check or which step.
-`INCOMPLETE` (watch, tasks): the run went through but a part that needs something it did
+`INCOMPLETE` (watch, branches): the run went through but a part that needs something it did
 not have (the window drawn for a scroll position) is listed as `skipped`. `VOID`: the window
 stopped being drawn (the screen went off or locked, or the window was covered), so nothing
 after that could be judged; the run ends within seconds instead of waiting out its limits,
@@ -1094,7 +1094,7 @@ To look at a diff by hand, run the app and open the route `/diff?repo=/absolute/
 The pages can be looked at without anyone at the window: `shots` walks every page on a
 synthetic sample (built in the system temp folder, with a fake login shell, so no real
 path shows), in both colour schemes, with the states shown on demand (row menus, a right-
-click menu, the task page's menu button and a select drawn pressed (from the
+click menu, the branch page's menu button and a select drawn pressed (from the
 stylesheets' :active rules), tooltips, the hover card, drawers, dialogs, empty and error states, long names,
 the scroll capsule, the segmented control on another tab, the Appearance settings, and the
 session pages: counts, their tooltip, the drawer, a row's menus, the move dialog, a moved
@@ -1114,7 +1114,7 @@ cancelled, sign-in failure, pull request form, failed fetch), the dialogs while 
 are read (merge, pull, pull request form), pull request marks and the quiet
 note when they cannot be read. One more pictures the Commits tab on
 bench/make-commits-sample.mjs: the list with both marks, the hover card, a row's menu, the
-earlier history, a merge's diff, a message unfolded, the first commit, the base's list, a task
+earlier history, a merge's diff, a message unfolded, the first commit, the base's list, a branch
 without commits, and the list and a commit while they are read. One more pictures ticking on
 bench/make-staging-sample.mjs (two copies, one per scheme): the Uncommitted list, a run ticked
 by its strip and one line of another by its number, lines dragged over before the button comes
@@ -1154,14 +1154,14 @@ mkdir -p /tmp/gitool-shot && GITOOL_SELFTEST=snapshot GITOOL_SELFTEST_SHOTS=/tmp
 
 ```sh
 # agent sessions: scan roots pointed at synthetic Claude Code, Desktop and Codex folders (the
-# defaults are never scanned in a self-test), the scan's counts, every task and location
+# defaults are never scanned in a self-test), the scan's counts, every branch and location
 # group, binding by hand, a rescan that reads nothing; then the runner grows, deletes, adds,
 # compresses and removes things and a second launch checks that only what was added is read
 # and the groups follow. Builds its sample afresh every run. Needs no animation frames.
 node bench/sessions-selftest.mjs /tmp/gitool-sessions
 
 # the session pages on screen, one launch, with a synthetic home folder and a fake login
-# shell: the task list's counts and leftovers (and no full list asked for), a task's drawer
+# shell: the branch list's counts and leftovers (and no full list asked for), a branch's drawer
 # (names, marks, times, folders; nothing popped up as it opens and the focus not on a row; a
 # focus that follows a click opens no tooltip, one that follows a key does), each row's menu
 # and its right-click twin (copy the resume command and the id with the clipboard replaced,
@@ -1183,14 +1183,14 @@ node bench/sessions-selftest.mjs /tmp/gitool-sessions
 # handed to Warp, one not installed cannot be picked, back to Terminal);
 # then a repository with 2,000 sessions (`--bulk <n>` for another number): the time to its
 # counts and its first rows, the list's size, the rows and elements in the page at its top,
-# middle and end, the biggest task's drawer, coming back to the list where it was left, and
+# middle and end, the biggest branch's drawer, coming back to the list where it was left, and
 # nothing asked again while nothing changes. Put the sample under the system's temporary
 # folder; the runner deletes its database afterwards.
 node bench/sessions-ui-selftest.mjs "$TMPDIR/gitool-sessions-ui"
 ```
 
 `node bench/make-sessions-sample.mjs <dir> --bulk-sessions <n>` adds a repository of its own
-(`repos/big`: 40 task branches, three linked worktrees) with `<n>` more synthetic sessions;
+(`repos/big`: 40 branches named `task/NN`, three linked worktrees) with `<n>` more synthetic sessions;
 without the flag the sample and its manifest are what the `sessions` self-test expects.
 
 To time the session index: `query` writes 20,000 synthetic transcripts (40 repositories,
@@ -1204,7 +1204,7 @@ cargo run --release -p gitool-core --example sessions -- query /tmp/gitool-sessi
 rm -rf /tmp/gitool-sessions-data
 ```
 
-To time the task list's overview call on any repository (one `git worktree list`, two
+To time the branch list's overview call on any repository (one `git worktree list`, two
 `for-each-ref`, one `git status` per checkout):
 
 ```sh
@@ -1244,8 +1244,8 @@ line says so (a busy machine usually shows in the control first, and the product
 their targets in that same session).
 
 The benchmark scrolls by setting `scrollTop`, with no wheel event, inside a page of its own.
-What the app does on each wheel event, and the shell around a task's diff, are measured by
-the `wheel` self-test: the base task of the same sample on the task page (sidebar and top bar
+What the app does on each wheel event, and the shell around a branch's diff, are measured by
+the `wheel` self-test: the base branch of the same sample on the branch page (sidebar and top bar
 mounted), scrolled a frame at a time with a wheel event on a deep code row each frame, once
 as the app is and once with the marking of inner scrollers taken away (`--all` also takes
 away the reader's watch and the dialog observer, one at a time and all together). Its frame

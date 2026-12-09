@@ -193,7 +193,7 @@ fn place(data_dir: &Path, repositories: &[String]) {
             groups.iter().map(|group| group.count).sum()
         };
         println!(
-            "repository {number}: {} sessions (Claude Code {}, Desktop {}, Codex {}); {} task groups holding {} entries, {} gone-branch groups holding {}, {} location groups holding {}, {} without a task; untitled {}, directory gone {}, record gone {}, deleted in app {}, bound 0; git {:.1} ms, counts {:.2} ms, details {:.2} ms",
+            "repository {number}: {} sessions (Claude Code {}, Desktop {}, Codex {}); {} branch groups holding {} entries, {} gone-branch groups holding {}, {} location groups holding {}, {} without a branch; untitled {}, directory gone {}, record gone {}, deleted in app {}, bound 0; git {:.1} ms, counts {:.2} ms, details {:.2} ms",
             list.total,
             count(&|s| s.source == SessionSource::ClaudeCode),
             count(&|s| s.source == SessionSource::ClaudeDesktop),
@@ -226,7 +226,7 @@ fn place(data_dir: &Path, repositories: &[String]) {
         }
     }
     println!(
-        "all repositories: {} sessions placed, {} task entries, {} gone-branch entries, {} without a task, {} untitled, {} whose directory is gone",
+        "all repositories: {} sessions placed, {} branch entries, {} gone-branch entries, {} without a branch, {} untitled, {} whose directory is gone",
         totals[0], totals[1], totals[2], totals[3], totals[4], totals[5]
     );
 }
@@ -343,7 +343,7 @@ fn query(work: &Path, count: usize, repositories: usize) {
             let result = result.unwrap();
             let json = serde_json::to_vec(&result).unwrap().len();
             println!(
-                "repository {repository}: {} sessions, {} tasks, {} locations; {}: median {:.2} ms, max {:.2} ms, JSON {:.0} kB",
+                "repository {repository}: {} sessions, {} branches, {} locations; {}: median {:.2} ms, max {:.2} ms, JSON {:.0} kB",
                 result.total,
                 result.branches.len() + result.gone_branches.len(),
                 result.locations.len(),

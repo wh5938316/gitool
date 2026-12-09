@@ -1,7 +1,7 @@
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu"
-import { cn } from "cn"
 
 import { MENU_POPUP } from "@/components/ui/dropdown-menu"
+import { cn } from "@/lib/utils"
 
 /**
  * The menu a right-click opens. Its items are Base UI's Menu items, so the ones from

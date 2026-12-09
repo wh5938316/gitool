@@ -1,6 +1,7 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
-import { cn } from "cn"
+
+import { cn } from "@/lib/utils"
 
 /**
  * Magpie's buttons: a quiet text button (`ghost`), a bordered action button (`outline`),

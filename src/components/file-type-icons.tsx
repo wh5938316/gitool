@@ -1,3 +1,4 @@
+import { fileIconOf, folderIconOf, iconUrl } from "@/features/diff/file-icons"
 // File type icons from Symbols (miguelsolorio/vscode-symbols, MIT; public/file-icons/LICENSE.txt),
 // beside each file and folder in the changed-file lists. Like brand-icons.tsx, an exception to
 // "icons only from icons.tsx": they say only what type a file is, the way an editor's file tree
@@ -8,9 +9,7 @@
 // Drawn as images, not inline SVG: some icons define masks by id or carry a <style>, which would
 // meet in one page, and an image is one element however detailed its drawing. The files are the
 // app's own (scripts/file-icons/update.ts copies them), loaded only when a row needs one.
-import { cn } from "cn"
-
-import { fileIconOf, folderIconOf, iconUrl } from "@/features/diff/file-icons"
+import { cn } from "@/lib/utils"
 
 function TypeIcon({ icon, className }: { icon: string; className: string | undefined }) {
   return (

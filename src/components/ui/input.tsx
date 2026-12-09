@@ -1,6 +1,7 @@
 import { Input as InputPrimitive } from "@base-ui/react/input"
-import { cn } from "cn"
 import type * as React from "react"
+
+import { cn } from "@/lib/utils"
 
 /**
  * Magpie's field: a 1px line, 7px corners, the card's ground. Focused, the line turns to the

@@ -48,7 +48,7 @@ export const en = {
   // @where The home page, when no repository is open
   "app.home.noRepositories": "No repositories yet",
   "app.home.noRepositoriesHelp":
-    "Add one to see its tasks: every branch, where it is checked out and what changed.",
+    "Add one to see its branches: where each is checked out and what changed.",
   "app.home.chooseRepository": "Choose a repository on the left",
 
   // @where A path shown short; hovering shows it whole, a click copies it
@@ -66,7 +66,7 @@ export const en = {
   "repos.add.pickerTitle": "Add a repository",
   /** {{name}}: the repository's name (its folder's name). */
   "repos.add.alreadyListed": "{{name}} is already in the list.",
-  /** {{name}}: the repository's name. Its notes: the notes and statuses written on its branches. */
+  /** {{name}}: the repository's name. Its notes: the notes written on its branches. */
   "repos.add.restored": "{{name}} was archived; it is restored, with its notes.",
 
   // @where The sidebar on the left: the list of repositories, then links to the archive and Settings
@@ -112,7 +112,7 @@ export const en = {
   /** {{name}}: the repository's name. */
   "repos.delete.title": "Delete {{name}} permanently?",
   "repos.delete.body":
-    "gitool forgets {{name}}, and the notes and statuses written on its tasks are deleted with it. The repository folder on disk is not affected.",
+    "gitool forgets {{name}}, and the notes written on its branches are deleted with it. The repository folder on disk is not affected.",
   "repos.delete.couldNotDelete": "Could not delete",
   /** The dialog's red button. */
   "repos.delete.confirm": "Delete permanently",
@@ -133,7 +133,7 @@ export const en = {
   "settings.tool.notFound": "Not found on PATH.",
   /** The same, for GitHub CLI (gh), which pull requests need. */
   "settings.tool.notFoundGh":
-    "Not found on PATH. Pull requests need it: their state on task rows, and opening one.",
+    "Not found on PATH. Pull requests need it: their state on branch rows, and opening one.",
   /** Under the tool's name: the person chose its path. */
   "settings.tool.chosen": "Chosen by hand.",
   /** Under the tool's name: it was found on PATH (the opposite of "Not found on PATH."). */
@@ -293,18 +293,17 @@ export const en = {
 
   // @where A repository's page: the branch list (one row per branch) and its top bar
   /** The list's heading, followed by a count. */
-  "branches.list.title": "Tasks",
+  "branches.list.title": "Branches",
   /** Tooltip of the top bar's "Sessions" button. {{repository}}: the repository's name. */
-  "branches.list.allSessions": "Every agent session of {{repository}}, by task and by checkout",
+  "branches.list.allSessions": "Every agent session of {{repository}}, by branch and by checkout",
   /** The top bar's refresh button: tooltip and screen-reader name. */
   "branches.list.refresh": "Refresh",
   /** In the top bar, after the repository's name. {{base}}: the base branch ("origin/main"). Lower case. */
   "branches.list.comparedWith": "compared with {{base}}",
   "branches.list.noBase": "no base branch",
-  "branches.list.notesUnreadable": "Could not read the notes on these tasks",
+  "branches.list.notesUnreadable": "Could not read the notes on these branches",
   "branches.list.empty": "No branches with commits yet",
-  "branches.list.emptyHelp":
-    "Tasks are branches: they show here once a branch has its first commit.",
+  "branches.list.emptyHelp": "A branch shows here once it has its first commit.",
   /** Narrow: a small badge after a branch's name (in the branch list, and in a branch page's top bar): the base branch's own local copy. */
   "branches.row.base": "base",
   /** Narrow: a small badge after a branch's name: the branch's work is in the base. */
@@ -360,7 +359,7 @@ export const en = {
 
   // @where A branch's drawer (from "Details and note…"): its note, then its facts; the note's field is also on a branch page's Info tab
   /** Under the branch's name. {{repository}}: the repository's name. */
-  "branches.drawer.branchIn": "Task in {{repository}}",
+  "branches.drawer.branchIn": "Branch in {{repository}}",
   /** Under the note's field (in the drawer, and on a branch page's Info tab). */
   "branches.drawer.keptHere": "Notes are kept on this Mac only.",
   /** The note field's placeholder. */
@@ -371,8 +370,8 @@ export const en = {
 
   // @where Under the branch list: sessions on no branch of it, as links
   "branches.leftovers.also": "Also:",
-  "branches.leftovers.noBranch_one": "{{count}} session with no task",
-  "branches.leftovers.noBranch_other": "{{count}} sessions with no task",
+  "branches.leftovers.noBranch_one": "{{count}} session with no branch",
+  "branches.leftovers.noBranch_other": "{{count}} sessions with no branch",
   "branches.leftovers.gone_one": "{{count}} branch with sessions, now gone",
   "branches.leftovers.gone_other": "{{count}} branches with sessions, now gone",
 
@@ -396,7 +395,7 @@ export const en = {
   "branches.repository.archived": "{{name}} is archived",
   /** <archive>…</archive>: a link to the archive page. */
   "branches.repository.archivedHelp":
-    "Restore it from the <archive>archive</archive> to see its tasks again.",
+    "Restore it from the <archive>archive</archive> to see its branches again.",
   /** The page's title when the repository's name is not known. */
   "branches.repository.title": "Repository",
   "branches.repository.unreadable": "Could not read this repository",
@@ -907,7 +906,7 @@ export const en = {
   "sessions.menu.idCopied": "Copied the session id",
   "sessions.menu.idNotCopied": "Could not copy the session id",
   /** Opens a dialog to bind the session to another branch by hand. */
-  "sessions.menu.move": "Move to another task…",
+  "sessions.menu.move": "Move to another branch…",
   /** Undoes a move by hand. */
   "sessions.menu.putBack": "Put back where it was found",
 
@@ -915,7 +914,7 @@ export const en = {
   "sessions.menu.putBackDone": "Put back: placed by its folders and branches again",
 
   // @where The dialog that moves a session to another branch by hand
-  "sessions.move.title": "Move to another task",
+  "sessions.move.title": "Move to another branch",
   /** The field's placeholder and screen-reader name: type to narrow the list of branches. */
   "sessions.move.find": "Find a branch",
   /** The list's name for screen readers. */
@@ -927,7 +926,7 @@ export const en = {
   "sessions.move.more": "{{n}} more; type to narrow them down.",
   /** Error box title. */
   "sessions.move.failed": "Not moved",
-  "sessions.move.help": "It then shows under that task only, until it is put back from its menu.",
+  "sessions.move.help": "It then shows under that branch only, until it is put back from its menu.",
   /** Status pill. {{session}}: the session's name, free text (often Chinese): goes in “”; {{branch}}: the branch. */
   "sessions.move.done": "Moved {{session}} to {{branch}}",
 
@@ -935,7 +934,7 @@ export const en = {
   /** The drawer's and the page's title. */
   "sessions.page.title": "Sessions",
   /** The drawer's line under its title. {{name}}: the branch (it may be Chinese: set it apart, with a colon, say); {{repository}}: the repository's name. A count may follow (" · 3 sessions"). */
-  "sessions.drawer.ofBranch": "Task {{name}} in {{repository}}",
+  "sessions.drawer.ofBranch": "Branch {{name}} in {{repository}}",
   /** The same for a checkout on no branch. {{name}}: the checkout's name ("main checkout" in the interface's language, or its folder): set it apart, as in the line above. */
   "sessions.drawer.ofCheckout": "Checkout {{name}} in {{repository}}",
   /** In place of the list when the branch (or checkout) has no sessions: in the drawer and on a branch page's Sessions tab. */
@@ -948,26 +947,26 @@ export const en = {
     "Sessions of Claude Code, Claude Code Desktop and Codex show here once a scan has found them (Settings has Scan now).",
   /** Tooltip of the (i) in the page's top bar. A session moved by hand stays under the branch it was moved to. */
   "sessions.page.help":
-    "Sessions are matched to tasks by the folder they ran in and the branch they recorded, each time this is shown; a session moved by hand stays where it was put. What a session said is never read.",
+    "Sessions are matched to branches by the folder they ran in and the branch they recorded, each time this is shown; a session moved by hand stays where it was put. What a session said is never read.",
   /** The segmented control's name for screen readers: how the list is grouped. */
   "sessions.page.listBy": "List the sessions",
   /** The back arrow's screen-reader name, on the Sessions page and on a branch's page: both go back to the repository's branch list. */
-  "sessions.page.backLabel": "Back to the task list",
+  "sessions.page.backLabel": "Back to the branch list",
   /** The same arrow's tooltip, on the Sessions page and on a branch's page. It goes back to the list of branches, not to one branch (the page is one branch's already). */
-  "sessions.page.back": "Back to tasks",
+  "sessions.page.back": "Back to branches",
   /** The top bar's trail ("repository / Sessions" on the Sessions page, "repository / branch" on a branch's page), for screen readers. */
   "sessions.page.breadcrumb": "Breadcrumb",
   /** Narrow: a choice in the segmented control at the top right of the Sessions page; two of the choices are followed by " · <count>". */
-  "sessions.views.byBranch": "By task",
+  "sessions.views.byBranch": "By branch",
   /** Narrow: a choice in that segmented control; also a group's heading: sessions that belong to no branch. */
-  "sessions.views.noBranch": "No task",
+  "sessions.views.noBranch": "No branch",
   /** Narrow: a choice in that segmented control: branches that no longer exist, with sessions on them. */
   "sessions.views.goneBranches": "Gone branches",
   /** Narrow: a choice in that segmented control. */
   "sessions.views.byCheckout": "By checkout",
   /** Each view's empty state. */
-  "sessions.empty.branches": "No sessions on a task of this repository yet",
-  "sessions.empty.none": "Every session here has a task",
+  "sessions.empty.branches": "No sessions on a branch of this repository yet",
+  "sessions.empty.none": "Every session here has a branch",
   "sessions.empty.gone": "No sessions on branches that are gone",
   "sessions.empty.locations": "No sessions in a checkout of this repository yet",
 
@@ -977,21 +976,21 @@ export const en = {
   "sessions.group.branchGoneWhy": "No branch is called that any more.",
   /** After a checkout's name. {{branch}}: the branch checked out there. */
   "sessions.group.onBranch": "on {{branch}}",
-  /** Tooltip of the (i) after "No task". GitButler is a product name; its workspace branch is the branch named gitbutler/workspace. */
+  /** Tooltip of the (i) after "No branch". GitButler is a product name; its workspace branch is the branch named gitbutler/workspace. */
   "sessions.group.noBranchWhy":
-    "Sessions that recorded no branch to go by: none at all, a detached checkout, or GitButler's workspace branch. Move one to a task from its menu.",
+    "Sessions that recorded no branch to go by: none at all, a detached checkout, or GitButler's workspace branch. Move one to a branch from its menu.",
   /** Heading of the group of sessions whose folder is in no checkout. */
   "sessions.group.elsewhere": "In no checkout now",
   "sessions.group.elsewhereWhy":
     "Sessions whose folder is in no checkout git lists now: a worktree since removed, a folder since deleted, or a session moved here by hand from elsewhere.",
   /** In a row listed by checkout, where its branches would be, when it worked on none. */
-  "sessions.row.noBranch": "no task",
+  "sessions.row.noBranch": "no branch",
 
   // @where Settings page, Agent sessions section: where sessions are read from, the scan, the terminal
   "sessions.settings.title": "Agent sessions",
   /** Tooltip of the (i) next to the section's heading. */
   "sessions.settings.help":
-    "gitool reads the records Claude Code, Claude Code Desktop and Codex keep, to link each session to the task and checkout it worked in. It only reads them, and never what a session said.",
+    "gitool reads the records Claude Code, Claude Code Desktop and Codex keep, to link each session to the branch and checkout it worked in. It only reads them, and never what a session said.",
   /** The scan row's name. */
   "sessions.scan.title": "Last scan",
   /** Under the row's name while a scan runs, and on its button. */

@@ -1,9 +1,9 @@
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog"
-import { cn } from "cn"
 import type * as React from "react"
 
 import { Button } from "@/components/ui/button"
 import { DIALOG_PLACE, VEIL } from "@/components/ui/dialog"
+import { cn } from "@/lib/utils"
 
 /** A confirmation: Magpie's dialog, narrower, with the question as its head. */
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {

@@ -1,8 +1,8 @@
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
-import { cn } from "cn"
 import type * as React from "react"
 
 import { ChevronRightIcon } from "@/components/icons"
+import { cn } from "@/lib/utils"
 
 /**
  * A fold: one line that opens to show more. Every fold is built from these three, so they

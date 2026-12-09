@@ -1,9 +1,9 @@
 import { Radio } from "@base-ui/react/radio"
 import { RadioGroup } from "@base-ui/react/radio-group"
-import { cn } from "cn"
 import { useRef } from "react"
 
 import { THUMB, useSegmentThumb } from "@/components/segment-thumb"
+import { cn } from "@/lib/utils"
 
 /**
  * A setting's choice as Magpie's segmented control: a few words in a pill-coloured track,

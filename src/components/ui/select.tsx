@@ -1,9 +1,9 @@
 import { Select as SelectPrimitive } from "@base-ui/react/select"
-import { cn } from "cn"
 
 import { CheckIcon, ChevronExpandYIcon } from "@/components/icons"
 import { MENU_POPUP } from "@/components/ui/dropdown-menu"
 import { OPEN_ON_RELEASE } from "@/components/ui/press"
+import { cn } from "@/lib/utils"
 
 /** A pop-up button (never a native <select>): the field's look, the row menu's list. */
 const Select = SelectPrimitive.Root

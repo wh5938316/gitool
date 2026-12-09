@@ -1301,7 +1301,7 @@ fn a_merge_is_unavailable_when_it_has_nowhere_to_go_or_nothing_to_do() {
             .blockers
     };
     assert_eq!(blockers("feat"), Vec::<String>::new());
-    assert!(blockers("main")[0].contains("the branch tasks are merged into"));
+    assert!(blockers("main")[0].contains("the branch the others are merged into"));
 
     git(&sample.app, &["branch", "behind", "main~1"]);
     assert!(
