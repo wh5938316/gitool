@@ -19,6 +19,7 @@ import {
   updatesOf,
   verifySignature,
 } from "../scripts/release/updates.ts"
+import { INSTALL_HEADING, releaseNotes } from "../scripts/release/version.ts"
 
 // In-app updates on the release side (scripts/release/updates.ts): the public key that turns them
 // on, checking a signature the way the app's updater does, the configuration that one command
@@ -287,6 +288,22 @@ describe("latest.json", () => {
         url: "http://example.invalid/x",
       })
     ).toThrow("not https")
+  })
+
+  it("has the release's changes as its notes, not the install steps", () => {
+    const manifest = latestJson({
+      version: "1.2.3",
+      notes: releaseNotes(["Second change", "First change"], "v1.2.2"),
+      pubDate: new Date("2026-12-08T10:00:00Z"),
+      signature: "c2lnbmF0dXJl\n",
+      url: assetUrl("someone/something", "v1.2.3", "gitool_1.2.3_aarch64.app.tar.gz"),
+    })
+    const parsed: unknown = JSON.parse(manifest)
+    expect(parsed).toMatchObject({
+      notes: "Changes since v1.2.2:\n\n- Second change\n- First change\n",
+    })
+    expect(manifest).not.toContain("xattr")
+    expect(manifest).not.toContain(INSTALL_HEADING)
   })
 
   it("takes only owner/name for the repository", () => {

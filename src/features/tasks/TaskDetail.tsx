@@ -170,7 +170,13 @@ function DetailTopBar({
 }) {
   const { t } = useTranslation()
   return (
-    <TopBar actions={actions} className="pl-2.5">
+    <TopBar
+      actions={actions}
+      // 12px: the back button's box on the line the boxes below start on (the status, the tabs,
+      // the changed-file lists' ticks), so its ground on hover neither sticks out nor sits in. The
+      // arrow stays in the middle of its box, wherever that puts its ink.
+      className="pl-3"
+    >
       <Tooltip>
         <TooltipTrigger
           render={
@@ -293,7 +299,8 @@ export function TaskDetail({
 
   if (overview.isPending)
     return (
-      <div className="flex flex-col gap-3 p-4" data-state="loading">
+      // In 12px from the side, as the page it stands in for is (the facts and tabs below).
+      <div className="flex flex-col gap-3 px-3 py-4" data-state="loading">
         <Skeleton className="h-5 w-80" />
         <Skeleton className="h-7 w-96" />
         <Skeleton className="h-64" />
@@ -452,7 +459,13 @@ export function TaskDetail({
           </>
         }
       />
-      <div className="flex min-h-9 flex-wrap items-center gap-x-4 gap-y-1.5 px-4 pb-2.5">
+      <div
+        // 12px in on both sides: the line the changed-file lists keep their boxes on (file-rows'
+        // ROW_LAYOUT) and the commit bar under the tabs its ends on, so the status and the tabs
+        // stand over the ticks.
+        className="flex min-h-9 flex-wrap items-center gap-x-4 gap-y-1.5 px-3 pb-2.5"
+        data-task-facts
+      >
         {row !== undefined && (
           <TaskStatusSelect repositoryId={repositoryId} branch={row.branch.name} note={note} />
         )}
@@ -486,7 +499,8 @@ export function TaskDetail({
       </div>
       {conflicted && (
         <p
-          className="mx-4 mb-2.5 flex min-w-0 items-center gap-2 rounded-lg bg-err-soft px-2.5 py-1.5 text-xs text-err"
+          // On the facts' and the tabs' line, 12px in (see the facts above).
+          className="mx-3 mb-2.5 flex min-w-0 items-center gap-2 rounded-lg bg-err-soft px-2.5 py-1.5 text-xs text-err"
           data-conflicts
         >
           <Dot tone="err" label={t("tasks.changes.conflictsLabel")} />
@@ -498,7 +512,8 @@ export function TaskDetail({
         </p>
       )}
       {active === undefined ? (
-        <div className="border-t border-line px-4 py-6">
+        // On the facts' line, 12px in (see the facts above).
+        <div className="border-t border-line px-3 py-6">
           <p className="text-sm text-muted-foreground" data-state="no-diffs">
             {entry === undefined ? t("tasks.detail.noDiffs") : t("tasks.detail.noWorkingTree")}
           </p>
@@ -509,7 +524,8 @@ export function TaskDetail({
           onValueChange={(value: DetailTab) => onTab(value)}
           className="min-h-0 flex-1"
         >
-          <div className="px-4 pb-2.5">
+          {/* On the facts' line, 12px in, over the list's boxes (see the facts above). */}
+          <div className="px-3 pb-2.5" data-task-tabs>
             <TabsList>
               {plan.tabs.map((candidate) => {
                 const count = candidate.tab === "uncommitted" ? uncommittedCount : candidate.changes

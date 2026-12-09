@@ -198,19 +198,52 @@ export function decide(current: string, tags: ReadonlyArray<string>): Decision {
 }
 
 /**
+ * The line that starts the install steps in a release's description: what `changesOnly` cuts at.
+ * The lines before it are a fixed heading and commit subjects each after "- ", so none of them
+ * can be it.
+ */
+export const INSTALL_HEADING = "## Installing"
+
+/**
+ * How to install a release, after README.md's "Opening it the first time" (the release page has
+ * them; the app's update dialog does not, see `changesOnly`). Markdown, as GitHub shows it.
+ */
+export const INSTALL_STEPS = [
+  INSTALL_HEADING,
+  "",
+  "1. Drag gitool to Applications.",
+  "2. Before opening it, run this in Terminal:",
+  "",
+  "   ```sh",
+  "   xattr -dr com.apple.quarantine /Applications/gitool.app",
+  "   ```",
+  "",
+  "gitool is not notarized by Apple, so macOS refuses to open a downloaded copy; this line " +
+    "removes the download mark. Do it only for a copy you got from this repository's releases.",
+  "",
+  "More in README.md, under “Releases”.",
+].join("\n")
+
+/**
  * The release's description: one line per commit subject since the previous release (oldest
- * last, as `git log` gives them), and where to read how to open an app that is not notarized.
+ * last, as `git log` gives them), then how to install it.
  */
 export function releaseNotes(subjects: ReadonlyArray<string>, previous: string | null): string {
   const heading = previous === null ? "First release." : `Changes since ${previous}:`
   const lines = subjects.map((subject) => `- ${subject}`)
-  return [
-    heading,
-    "",
-    ...lines,
-    "",
-    "Not notarized by Apple: macOS refuses to open it the first time. How to open it anyway is in " +
-      "README.md, under “Releases”.",
-    "",
-  ].join("\n")
+  return [heading, "", ...lines, "", INSTALL_STEPS, ""].join("\n")
+}
+
+/**
+ * A release's description without its install steps, for latest.json (the app's update dialog
+ * shows it as plain text, to someone who has it installed already): what comes before the line
+ * that is `INSTALL_HEADING`, its blank lines at the end dropped. Without that line, as it is.
+ */
+export function changesOnly(notes: string): string {
+  const lines = notes.split("\n")
+  const at = lines.indexOf(INSTALL_HEADING)
+  if (at === -1) return notes
+  const before = lines.slice(0, at)
+  while (before.length > 0 && before.at(-1)?.trim() === "") before.pop()
+  return `${before.join("\n")}\n`
 }

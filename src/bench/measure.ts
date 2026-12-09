@@ -222,3 +222,38 @@ export async function waitUntilPainted(
   }
   return { ms: round(performance.now() - started), frames: maxFrames, painted: false }
 }
+
+const hundredths = (value: number) => Math.round(value * 100) / 100
+
+/**
+ * Where `target` starts, in px from the content area's left edge (`<main>`, the sidebar's right),
+ * to a hundredth; null when either is not there.
+ */
+export function leftInContent(target: Element | null | undefined): number | null {
+  const main = document.querySelector("main")
+  if (target === null || target === undefined || main === null) return null
+  return hundredths(target.getBoundingClientRect().left - main.getBoundingClientRect().left)
+}
+
+/**
+ * Where an icon's ink starts, as `leftInContent` gives a box: its geometry's left edge (`getBBox`,
+ * in the icon's grid, no stroke) less half its stroke, scaled to the box the svg is drawn in.
+ * Right for an icon whose leftmost point is a round cap or join, as the arrows' is.
+ */
+export function inkLeftInContent(svg: SVGSVGElement | null | undefined): number | null {
+  const main = document.querySelector("main")
+  const stroked = svg?.querySelector("polyline, line, path")
+  if (
+    svg === null ||
+    svg === undefined ||
+    main === null ||
+    stroked === null ||
+    stroked === undefined
+  )
+    return null
+  const box = svg.getBoundingClientRect()
+  const grid = svg.viewBox.baseVal
+  const half = Number.parseFloat(getComputedStyle(stroked).strokeWidth) / 2
+  const ink = box.left + (svg.getBBox().x - half - grid.x) * (box.width / grid.width)
+  return hundredths(ink - main.getBoundingClientRect().left)
+}

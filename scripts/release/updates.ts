@@ -13,6 +13,8 @@
 // from node_modules.
 import { createHash, createPublicKey, verify } from "node:crypto"
 
+import { changesOnly } from "./version.ts"
+
 /** The release build's configuration, merged in with `--config`. */
 export const RELEASE_CONFIG = "src-tauri/tauri.release.conf.json"
 
@@ -181,7 +183,9 @@ export function assetUrl(repository: string, tag: string, file: string): string 
 /**
  * The release's latest.json, in the updater's format: the version, the notes, when it was
  * published (RFC 3339) and, for the one platform, the update file's address and the contents of
- * its `.sig` file. The app reads it from `releases/latest/download/latest.json`.
+ * its `.sig` file. The app reads it from `releases/latest/download/latest.json`. The notes are the
+ * release page's description without its install steps (`changesOnly`): the app shows them in its
+ * update dialog, to someone who has it installed.
  */
 export function latestJson(release: {
   version: string
@@ -194,7 +198,7 @@ export function latestJson(release: {
   if (Number.isNaN(release.pubDate.getTime())) throw new Error("the publication date is invalid")
   const manifest = {
     version: release.version,
-    notes: release.notes,
+    notes: changesOnly(release.notes),
     pub_date: release.pubDate.toISOString(),
     platforms: { [PLATFORM]: { signature: release.signature.trim(), url: release.url } },
   }

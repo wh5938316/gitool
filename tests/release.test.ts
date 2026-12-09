@@ -6,7 +6,10 @@ import { dirname, join, resolve } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import {
+  INSTALL_HEADING,
+  INSTALL_STEPS,
   PLACES,
+  changesOnly,
   checkVersions,
   compareVersions,
   decide,
@@ -196,7 +199,35 @@ describe("release notes", () => {
       "- Second change",
       "- First change",
     ])
-    expect(notes).toContain("Releases")
+  })
+
+  it("ends with the install steps, the command in a code block", () => {
+    const notes = releaseNotes(["Only change"], "v0.1.0")
+    expect(notes).toBe(`Changes since v0.1.0:\n\n- Only change\n\n${INSTALL_STEPS}\n`)
+    expect(notes.split("\n")).toContain(INSTALL_HEADING)
+    expect(notes).toContain(
+      "   ```sh\n   xattr -dr com.apple.quarantine /Applications/gitool.app\n   ```\n"
+    )
+    expect(notes).toContain("README.md, under “Releases”")
+    expect(notes).not.toContain("How to open it anyway")
+  })
+
+  it("leaves the install steps out of what the app shows", () => {
+    expect(changesOnly(releaseNotes(["Second change", "First change"], "v0.1.0"))).toBe(
+      "Changes since v0.1.0:\n\n- Second change\n- First change\n"
+    )
+    expect(changesOnly(releaseNotes(["Only change"], null))).toBe(
+      "First release.\n\n- Only change\n"
+    )
+  })
+
+  it("passes notes without the install steps through as they are", () => {
+    for (const notes of [
+      "Changes since v1.2.2:\n\n- one\n",
+      "- ## Installing is a subject here\n",
+      "",
+    ])
+      expect(changesOnly(notes)).toBe(notes)
   })
 
   it("says when it is the first release", () => {

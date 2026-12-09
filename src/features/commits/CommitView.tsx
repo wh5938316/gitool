@@ -136,7 +136,8 @@ export function CommitView({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header
-        className="flex shrink-0 flex-col gap-1 border-b border-line px-4 pt-1.5 pb-2"
+        // 12px in: on the task page's line (its tabs just above) and its diff's file list's.
+        className="flex shrink-0 flex-col gap-1 border-b border-line px-3 pt-1.5 pb-2"
         data-commit-header={id}
         data-reading={reading}
       >

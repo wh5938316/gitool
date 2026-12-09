@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
 import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
-import { looksBlank, nextFrame } from "@/bench/measure"
+import { inkLeftInContent, leftInContent, looksBlank, nextFrame } from "@/bench/measure"
 import { press } from "@/bench/pointer"
 import { animationsEnded, pollUntil, seconds, within } from "@/bench/wait"
 import { preferences, setPreference } from "@/features/appearance/preferences"
@@ -57,6 +57,8 @@ type Report = Record<string, unknown>
 
 const RUN_MS = 300_000
 const WAIT_MS = 15_000
+/** How long the first file's title is given to be drawn after the diff has loaded. */
+const TITLE_MS = 5000
 /** How long the runner is given to read the index after a cue, before the next tick. */
 const RUNNER_MS = 1500
 const COMMIT_MESSAGE = "Tick lines, a run and files\n\nMade by the staging self-test."
@@ -218,7 +220,8 @@ async function openTask(router: AnyRouter, id: number, search: Record<string, st
  * The list's rows and heading as the owner asked for them (2026-12-08): each file's type icon
  * before its name, the kind of change as the row's last thing with the line counts before it, no
  * "n/m" of the lines staged, the ground of a row across the whole column with no corners; the
- * heading 36px high with the box that ticks everything in the column of the rows' boxes.
+ * heading 36px high with the box that ticks everything in the column of the rows' boxes (and the
+ * rows above the tabs on that column too: `rowsLineUp`).
  */
 function listRows(checks: Checks, report: Report) {
   const rows = all("[data-stage-row]")
@@ -276,6 +279,65 @@ function listRows(checks: Checks, report: Report) {
     one("[data-stage-all]")?.dataset["stageAll"] === "mixed" &&
     headBox?.getAttribute("aria-label") === "Stage all changes"
   checks["theListIsFlatAsSet"] = list?.dataset["stagingList"] === "list"
+}
+
+/** All there, and their left edges within half a pixel of each other. */
+const lined = (lefts: ReadonlyArray<number | null>) => {
+  const known = lefts.filter((left) => left !== null)
+  return known.length === lefts.length && Math.max(...known) - Math.min(...known) <= 0.5
+}
+
+const BACK = '[data-top-bar] [data-action="back"]'
+
+/**
+ * The rows over the Uncommitted list (the owner, 2026-12-09: the status and the tabs did not
+ * line up with the boxes below, nor the back button): the status select's box, the tabs' box and
+ * the list's head box start within half a pixel of each other, and so does the top bar's back
+ * button's box (its ground on hover; the arrow is in its middle, its ink only reported). The
+ * controls move the two rows back to 16px in and the top bar back to 10px, as they were, and the
+ * same measurements must see them off the line.
+ */
+async function rowsLineUp(checks: Checks, report: Report) {
+  log("the back button, the status and the tabs over the list's boxes")
+  await animationsEnded()
+  const status = () => leftInContent(one("[data-note-status]"))
+  const tabs = () => leftInContent(one('[data-slot="tabs-list"]'))
+  const backButton = () => leftInContent(one(BACK))
+  const headBox = leftInContent(one("[data-stage-all]"))
+  const shown = { status: status(), tabs: tabs(), headBox, backButton: backButton() }
+  const rows = [one("[data-task-facts]"), one("[data-task-tabs]")]
+  const bar = one("[data-top-bar]")
+  let control: Record<string, unknown> = { rows: rows.filter((shifted) => shifted !== null).length }
+  try {
+    for (const shifted of rows) shifted?.style.setProperty("padding-left", "16px")
+    bar?.style.setProperty("padding-left", "10px")
+    const moved = { status: status(), tabs: tabs(), headBox, backButton: backButton() }
+    control = {
+      ...control,
+      ...moved,
+      lined: lined([moved.status, moved.tabs, moved.headBox]),
+      backLined: lined([moved.backButton, moved.headBox]),
+    }
+  } finally {
+    for (const shifted of rows) shifted?.style.removeProperty("padding-left")
+    bar?.style.removeProperty("padding-left")
+  }
+  await frames()
+  report["rowsLineUp"] = {
+    ...shown,
+    arrowBox: leftInContent(one(`${BACK} svg`)),
+    arrowInk: inkLeftInContent(document.querySelector<SVGSVGElement>(`${BACK} svg`)),
+    control,
+  }
+  checks["theStatusAndTheTabsStandOverTheListsBoxes"] = lined([
+    shown.status,
+    shown.tabs,
+    shown.headBox,
+  ])
+  checks["theBackButtonStandsOverTheListsBoxes"] = lined([shown.backButton, shown.headBox])
+  checks["rowsLineUpControlSeesThemOffTheLine"] =
+    control["rows"] === 2 && control["lined"] === false
+  checks["backButtonControlSeesItOffTheLine"] = bar !== null && control["backLined"] === false
 }
 
 /**
@@ -475,19 +537,33 @@ async function theList(checks: Checks, report: Report) {
       "added.txt": "-0 +1",
       "logo.png": "none",
     })
-  // Unscrolled, the first file's title is where it sticks when scrolling: at the very top.
+  // Unscrolled, the first file's title is where it sticks when scrolling: at the very top. The
+  // viewer draws its files a moment after the diff has loaded (twice the title was not there yet
+  // when read at once), so it is waited for, at most TITLE_MS, and read once a frame has shown it.
   const scroller = view().probe.scroller()
-  const firstId = view().probe.items()[0]?.id
-  const firstTitle = view()
-    .probe.renderedItems()
-    .find((item) => item.id === firstId)
-    ?.element.shadowRoot?.querySelector("[data-diffs-header]")
+  const firstTitleShown = () => {
+    const firstId = view().probe.items()[0]?.id
+    return (
+      view()
+        .probe.renderedItems()
+        .find((item) => item.id === firstId)
+        ?.element.shadowRoot?.querySelector("[data-diffs-header]") ?? null
+    )
+  }
+  const waitFrom = performance.now()
+  const drawn = await eventually(
+    "the first file's title to be drawn",
+    () => firstTitleShown() !== null,
+    TITLE_MS
+  )
+  const waitedMs = Math.round(performance.now() - waitFrom)
+  if (drawn) await frames()
   const titleTop = {
     scrollTop: scroller?.scrollTop,
     scroller: scroller?.getBoundingClientRect().top,
-    title: firstTitle?.getBoundingClientRect().top,
+    title: firstTitleShown()?.getBoundingClientRect().top,
   }
-  report["firstTitle"] = titleTop
+  report["firstTitle"] = { ...titleTop, drawn, waitedMs }
   // The bar of the file at the top is as high as the list's header row: their bottoms meet.
   const barBottom = one("[data-diff-top-bar]")?.getBoundingClientRect().bottom
   const listHeaderBottom = one("[data-staging-list] > div:first-child")?.getBoundingClientRect()
@@ -1633,6 +1709,13 @@ async function blocked(router: AnyRouter, id: number, checks: Checks, report: Re
   // diff a plain diff, no switch on any line.
   await showItem("conflict.txt")
   const marked = rowsOf("conflict.txt")?.querySelectorAll(`[${STAGE_ATTRIBUTE}]`).length ?? -1
+  // The line naming the conflicts starts where the tabs and the list's boxes do.
+  await eventually("the conflicts line", () => one("[data-conflicts]") !== null)
+  const lefts = [
+    leftInContent(one("[data-conflicts]")),
+    leftInContent(one('[data-slot="tabs-list"]')),
+    leftInContent(one("[data-stage-all]")),
+  ]
   report["blocked"] = {
     said,
     boxes: boxes.length,
@@ -1640,7 +1723,9 @@ async function blocked(router: AnyRouter, id: number, checks: Checks, report: Re
     conflict: one('[data-stage-conflict="conflict.txt"]') !== null,
     summary: one("[data-staged-summary]")?.textContent,
     marked,
+    lefts,
   }
+  checks["theConflictsLineStandsOverTheListsBoxes"] = lined(lefts)
   checks["mergeUnderWayIsSaidInWords"] =
     said.some((line) => line.includes("a merge is under way in this folder")) &&
     said.some((line) => line.includes("1 file has unresolved conflicts"))
@@ -1705,6 +1790,7 @@ export async function runStagingCheck(
     checks["opensOnUncommitted"] =
       one('[data-tab="uncommitted"]')?.getAttribute("aria-selected") === "true"
     await theList(checks, report)
+    await rowsLineUp(checks, report)
     await treeView(checks, report)
     await topBarFollowsTheTop(checks, report)
     // Everything so far only read: the runner checks that the index was not written.

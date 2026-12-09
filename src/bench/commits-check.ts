@@ -3,8 +3,9 @@ import type { AnyRouter } from "@tanstack/react-router"
 
 import { judgeRun, trackedChecks } from "@/bench/frames"
 import { type CommitCalls, watchCommitReads } from "@/bench/hold-still"
+import { inkLeftInContent, leftInContent } from "@/bench/measure"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
-import { pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { firstPageCount } from "@/features/commits/model"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
@@ -13,7 +14,8 @@ import { backend } from "@/lib/backend"
 
 /**
  * The `commits` self-test: a task's Commits tab on bench/make-commits-sample.mjs. The order,
- * the marks, copying, the hover card and the menu; the history shared with the base a page at
+ * the marks, copying, the hover card and the menu; the cards and a commit's top starting where
+ * the tabs above them do; the history shared with the base a page at
  * a time without rows moving; a commit's own view (a merge against its first parent, the first
  * commit against nothing) and the way back to the same place; the base's own list; the shape
  * kept while answers are held back (`watchCommitReads`); and what makes the list read again:
@@ -187,6 +189,34 @@ const sinceCalls = (before: CommitCalls, after: CommitCalls) => ({
   pages: after.pages.slice(before.pages.length),
 })
 
+/** Where a box starts, from the content area's left edge; NaN (never near anything) when gone. */
+const leftOf = (target: Element | null) => leftInContent(target) ?? Number.NaN
+
+/**
+ * The task's own commits start where the tabs above them do (12px in, the task page's line;
+ * the window narrower than a page's widest content). The control moves the tabs to a page's
+ * 16px, and the same measurement must see the two apart.
+ */
+async function cardsOnTheTabsLine(checks: Checks, report: Report) {
+  log("the cards start on the tabs' line")
+  // The list settles in from below (`mp-view`); only its left edge is read, but at rest.
+  await animationsEnded()
+  const tabs = () => leftOf(one('[data-slot="tabs-list"]'))
+  const card = leftOf(one('[data-commit-card-list="own"]'))
+  const shown = tabs()
+  const tabsRow = one("[data-task-tabs]")
+  let moved = Number.NaN
+  try {
+    tabsRow?.style.setProperty("padding-left", "16px")
+    moved = tabs()
+  } finally {
+    tabsRow?.style.removeProperty("padding-left")
+  }
+  report["cardsOnTheTabsLine"] = { tabs: shown, card, control: { tabs: moved, card } }
+  checks["theCommitCardsStartOnTheTabsLine"] = Math.abs(shown - card) <= 0.5
+  checks["cardsLineControlSeesThemApart"] = Math.abs(moved - card) >= 3.5
+}
+
 async function ledgerList(
   router: AnyRouter,
   id: number,
@@ -204,6 +234,7 @@ async function ledgerList(
   press(await element("the Commits tab", '[data-tab="commits"]'))
   await required("the task's own commits", () => partReady("own"))
   checks["theTabIsInTheUrl"] = searchOf(router).tab === "commits"
+  await cardsOnTheTabsLine(checks, report)
 
   log("order and marks")
   const own = rowsOf("own")
@@ -324,6 +355,20 @@ async function oneCommit(router: AnyRouter, args: CommitsArgs, checks: Checks, r
   await openCommit(router, ledger.merge)
   const files = await diffFiles("the merge")
   report["mergeFiles"] = files
+  // The commit's top starts on the task page's line too: its byline where the tabs above start.
+  const lefts = {
+    tabs: leftOf(one('[data-slot="tabs-list"]')),
+    author: leftOf(one("[data-commit-header] [data-commit-author]")),
+  }
+  // Reported, not judged: where the way back's arrow starts, its button pulled out by -ml-2.
+  const wayBack = '[data-commit-header] [data-action="commit-back"]'
+  report["commitTopLefts"] = {
+    ...lefts,
+    backButton: leftInContent(one(wayBack)),
+    arrowBox: leftInContent(one(`${wayBack} svg`)),
+    arrowInk: inkLeftInContent(document.querySelector<SVGSVGElement>(`${wayBack} svg`)),
+  }
+  checks["theCommitsTopStartsOnTheTabsLine"] = Math.abs(lefts.tabs - lefts.author) <= 0.5
   checks["aMergeShowsWhatItBroughtAgainstItsFirstParent"] =
     same(files, ["rates.txt"]) &&
     one('[data-commit-header] [data-commit-mark="merge"]') !== null &&

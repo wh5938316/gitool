@@ -731,9 +731,10 @@ yet is replaced by the newest one):
 3. `publish` (Linux) decides again (a re-run can come after the tags moved), creates a draft
    release `v<version>` with `gitool_<version>_aarch64.dmg` (with updates on, also
    `gitool_<version>_aarch64.app.tar.gz`, its `.sig` and `latest.json`) and notes made of the
-   commit subjects since the previous release, and publishes it once every file is up, as the
-   latest release. Publishing creates the tag. A draft that an earlier, failed attempt left for
-   the same version is deleted first.
+   commit subjects since the previous release followed by how to install it (`latest.json`,
+   which the app's update dialog shows, carries the subjects only), and publishes it once every
+   file is up, as the latest release. Publishing creates the tag. A draft that an earlier,
+   failed attempt left for the same version is deleted first.
 
 The workflow does not run `pnpm check`: run it before pushing. "Run workflow" on the workflow's
 page (from `main`) runs the same steps by hand, for instance after a failure; so does "Re-run
@@ -758,11 +759,25 @@ AppleScript. The build also replaces `target/release/gitool`; `pnpm tauri build 
 puts the everyday build back.
 
 **Opening it the first time.** The app is not notarized by Apple, so macOS refuses to open a
-downloaded copy at first. Try to open it once, then in System Settings › Privacy & Security,
-under Security, click "Open Anyway" (offered for about an hour after the attempt) and enter your
-password. Since macOS 15, Control-click › Open no longer skips this. If macOS says instead that
-the app "is damaged", remove the download mark from a copy you got from this repository's
-releases: `xattr -dr com.apple.quarantine /Applications/gitool.app`.
+downloaded copy. After dragging it to Applications and before opening it, remove the download
+mark in Terminal (only from a copy you got from this repository's releases):
+
+```sh
+xattr -dr com.apple.quarantine /Applications/gitool.app
+```
+
+It then opens like any other app, with nothing to approve. The same line is the fix if macOS
+says the app "is damaged".
+
+macOS's own way is the other one: try to open the app once, then in System Settings › Privacy &
+Security, under Security, click "Open Anyway" (offered for about an hour after the attempt) and
+authenticate. Since macOS 15, Control-click › Open no longer skips this. Do not cancel that
+prompt: on macOS 27.2 it has been seen to stop responding after "Use Password" although the
+password was right, and once it was cancelled every later launch of the app hung in the Dock
+without opening, also after the download mark was removed. What cleared it: force-quit gitool,
+run the `xattr` line above, then `sudo killall syspolicyd` (the part of macOS that was still
+waiting for the prompt; macOS starts it again by itself). Restarting the Mac should do the same
+and has not been tried.
 
 **In-app updates.** A release build checks this repository's newest release by itself, a minute
 after launch and then every six hours (Settings › About turns that off and has a button to check

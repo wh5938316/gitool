@@ -167,7 +167,9 @@ export function CommitsTab({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={commit !== undefined}>
         <PageView
           memoryKey={`commits\u0000${repositoryId}\u0000${plan.branch}`}
-          className="gap-2.5 pt-2.5"
+          // 12px in, not a page's 16: the cards start where the task page's tabs above do (its
+          // rows keep the changed-file lists' line). The widest stays 1200px, as on a page.
+          className="max-w-[1224px] gap-2.5 px-3 pt-2.5"
           data-commit-list={plan.branch}
           data-list-key={key ?? ""}
         >

@@ -13,7 +13,7 @@
 //       updates on (see updates.ts).
 //   node scripts/release/ci.ts notes [<previous tag>]
 //       The release's description, from the subjects of the commits since that tag (all of them
-//       without one), to standard output.
+//       without one), then how to install it, to standard output.
 //   node scripts/release/ci.ts stage --version <version> --out <folder>
 //       After the build: copies the release's files into the folder under the names the release
 //       gives them, the disk image and, when updates are on, the update file and its signature.
@@ -23,7 +23,7 @@
 //   node scripts/release/ci.ts latest-json --version <version> --tag <tag> --notes-file <file>
 //       --dir <folder>
 //       Checks the update file's signature in the folder again and writes latest.json there, for
-//       the repository GITHUB_REPOSITORY names.
+//       the repository GITHUB_REPOSITORY names; its notes are the file's without the install steps.
 //   node scripts/release/ci.ts check-assets --dir <folder>
 //       Reads a release (as the GitHub API returns it) from standard input and exits 1 unless
 //       every file in the folder is in it, uploaded and of the same size.
