@@ -211,15 +211,15 @@ export const INSTALL_HEADING = "## Installing"
 export const INSTALL_STEPS = [
   INSTALL_HEADING,
   "",
-  "1. Drag gitool to Applications.",
-  "2. Before opening it, run this in Terminal:",
+  "Drag gitool to Applications and open it. It is signed with a Developer ID and notarized " +
+    "by Apple.",
   "",
-  "   ```sh",
-  "   xattr -dr com.apple.quarantine /Applications/gitool.app",
-  "   ```",
+  "A build without the Apple signing secrets (a fork's, say) is not notarized and macOS " +
+    "refuses to open it; for such a copy, before opening it, run in Terminal:",
   "",
-  "gitool is not notarized by Apple, so macOS refuses to open a downloaded copy; this line " +
-    "removes the download mark. Do it only for a copy you got from this repository's releases.",
+  "```sh",
+  "xattr -dr com.apple.quarantine /Applications/gitool.app",
+  "```",
   "",
   "More in README.md, under “Releases”.",
 ].join("\n")
