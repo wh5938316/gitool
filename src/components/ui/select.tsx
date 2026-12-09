@@ -35,7 +35,7 @@ function SelectTrigger({
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       className={cn(
-        "mp-press-inside flex h-7 w-fit items-center justify-between gap-1.5 rounded-lg border border-line bg-card pr-1.5 pl-2 text-sm whitespace-nowrap text-fg shadow-[0_1px_1px_rgba(0,0,0,0.04)] outline-none select-none hover:border-muted-foreground disabled:opacity-50 aria-invalid:border-err data-placeholder:text-faint data-popup-open:border-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "mp-press-inside flex h-7 w-fit items-center justify-between gap-1.5 rounded-lg border border-line bg-card pr-1.5 pl-2 text-sm whitespace-nowrap text-fg shadow-[0_1px_1px_rgba(0,0,0,0.04)] select-none hover:border-muted-foreground disabled:opacity-50 aria-invalid:border-err data-placeholder:text-faint data-popup-open:border-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0",
         className
       )}
       onPointerDown={(event) => {

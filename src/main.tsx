@@ -4,6 +4,7 @@ import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 
 import "./index.css"
+import { watchLastInput } from "@/components/last-input"
 import { ThemeProvider } from "@/components/theme-provider"
 import { DiffHighlightProvider } from "@/features/diff/highlight"
 import { createQueryClient } from "@/features/repos/query"
@@ -13,6 +14,8 @@ import { runSelftest } from "@/selftest"
 
 // Before anything renders: the first paint is already in the chosen language.
 followLanguagePreference()
+// From the start too: the keyboard's focus ring and a tooltip on focus follow the last input.
+watchLastInput()
 
 const router = createRouter({ routeTree })
 const queryClient = createQueryClient()

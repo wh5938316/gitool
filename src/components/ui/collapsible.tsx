@@ -54,7 +54,7 @@ function CollapsibleTrigger({
     <CollapsiblePrimitive.Trigger
       data-slot="collapsible-trigger"
       className={cn(
-        "group/fold mp-press-inside flex min-w-0 items-center rounded-md px-1.5 text-ctl outline-none hover:bg-pill hover:text-fg focus-visible:outline-2 focus-visible:outline-tint",
+        "group/fold mp-press-inside flex min-w-0 items-center rounded-md px-1.5 text-ctl hover:bg-pill hover:text-fg",
         SIZES[size],
         PLACEMENTS[placement]
       )}

@@ -31,6 +31,7 @@ import {
   useArchivedRepositories,
   useRepositories,
 } from "@/features/repos/queries"
+import { UpdatePill } from "@/features/update/UpdateDialog"
 import type { Repository } from "@/lib/bindings/Repository"
 import { cn } from "@/lib/utils"
 
@@ -135,7 +136,7 @@ function NoticeLine({ notice, onDismiss }: { notice: Notice | undefined; onDismi
 const SIDE_ROW =
   "group/row relative z-[1] flex h-[30px] w-full items-center rounded-lg text-sm text-fg-2 transition-colors duration-200 ease-mp hover:text-fg not-has-data-[status=active]:hover:bg-pill has-data-[status=active]:font-medium has-data-[status=active]:text-fg"
 const SIDE_LINK =
-  "flex h-full min-w-0 flex-1 items-center gap-[9px] rounded-lg px-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-tint [&>svg]:size-[15px] [&>svg]:shrink-0 [&>svg]:text-muted-foreground data-[status=active]:[&>svg]:text-fg"
+  "flex h-full min-w-0 flex-1 items-center gap-[9px] rounded-lg px-2 focus-visible:outline-offset-[-2px] [&>svg]:size-[15px] [&>svg]:shrink-0 [&>svg]:text-muted-foreground data-[status=active]:[&>svg]:text-fg"
 
 /** The repositories in the list, adding them, and the ways to the archive and Settings. */
 export function Sidebar() {
@@ -271,6 +272,7 @@ export function Sidebar() {
               <GearIcon />
               <span className="min-w-0 flex-1 truncate">{t("settings.page.title")}</span>
             </Link>
+            <UpdatePill />
           </div>
         </div>
       </div>

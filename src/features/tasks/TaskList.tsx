@@ -377,7 +377,7 @@ function OtherLocationRow({
               to="/repos/$repoId/task"
               params={{ repoId: String(repository.id) }}
               search={{ location: location.path }}
-              className="block max-w-full truncate rounded-xs font-medium text-fg decoration-faint underline-offset-[3px] outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tint"
+              className="block max-w-full truncate rounded-xs font-medium text-fg decoration-faint underline-offset-[3px] hover:underline"
             />
           }
         >
@@ -529,7 +529,7 @@ function SessionLeftovers({
   const gone = counts.goneBranches.length
   if (none === 0 && gone === 0) return null
   const link =
-    "rounded-xs text-fg-2 underline decoration-faint underline-offset-[3px] outline-none hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
+    "rounded-xs text-fg-2 underline decoration-faint underline-offset-[3px] hover:text-fg"
   return (
     <p
       className="mt-2 flex flex-wrap items-center gap-x-1.5 px-0.5 text-cap text-muted-foreground"

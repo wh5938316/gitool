@@ -42,6 +42,29 @@ export const keepsChanges = (operation: Operation): boolean =>
 export const keepOffered = (preview: Preview): boolean =>
   preview.keepChanges !== null && preview.keepChanges.blockers.length === 0
 
+/** What of an operation's dialog (`runner.ts`) decides whether its main button can be pressed. */
+export type ConfirmState = {
+  operation: Operation
+  phase: "preview" | "running" | "ended"
+  preview: Preview | null
+  reading: boolean
+  message: string
+}
+
+/**
+ * Whether the dialog's main button (Commit, Push…) can be pressed now: the preview is in, says
+ * nothing stands in the way and is not being read again, and a commit has a message. One test
+ * for the button's `disabled` and for ⌘↩ in a commit's message. While the pull that keeps the
+ * changes is offered, its own button is the main one, not this.
+ */
+export const canConfirm = (state: ConfirmState): boolean =>
+  state.phase === "preview" &&
+  state.preview !== null &&
+  state.preview.keepChanges === null &&
+  state.preview.blockers.length === 0 &&
+  !state.reading &&
+  !(state.operation.kind === "commit" && state.message.trim() === "")
+
 /**
  * What "Look again" or "Try again" reads after a run: a pull that kept the changes goes back
  * to the plain pull, whose preview offers keeping them again if they are still in the way.

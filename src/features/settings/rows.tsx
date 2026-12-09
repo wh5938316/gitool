@@ -70,8 +70,10 @@ export function Fold({
       render={<div className="flex min-w-0 flex-col" {...props} />}
     >
       <CollapsibleTrigger data-fold-toggle label={label} />
-      <CollapsiblePanel>
-        <div className="pt-1.5 pb-0.5">{children}</div>
+      {/* The panel clips what it holds (it slides): its sides are moved out and padded back in,
+          and its foot is 3px, so a field flush with its start or foot keeps its 3px focus glow. */}
+      <CollapsiblePanel className="-mx-1">
+        <div className="px-1 pt-1.5 pb-0.75">{children}</div>
       </CollapsiblePanel>
     </Collapsible>
   )

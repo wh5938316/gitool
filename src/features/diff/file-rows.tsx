@@ -190,10 +190,7 @@ export function FolderRow({
         onClick={() => {
           onToggle(row.path)
         }}
-        className={cn(
-          ROW_LAYOUT,
-          "size-full text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-tint"
-        )}
+        className={cn(ROW_LAYOUT, "size-full text-left focus-visible:outline-offset-[-2px]")}
       >
         {tickRoom && <span aria-hidden className="size-3.5 shrink-0" />}
         <span className="flex h-full shrink-0 items-center">
@@ -259,7 +256,7 @@ export function ViewSwitch({ className }: { className?: string }) {
                 value={value}
                 aria-label={t(VIEW_NAME[value])}
                 data-value={value}
-                className="mp-press relative z-[1] grid h-5 w-6 place-items-center rounded-[5px] text-muted-foreground outline-none hover:text-fg-2 data-checked:text-fg [&_svg]:size-3.5"
+                className="mp-press relative z-[1] grid h-5 w-6 place-items-center rounded-[5px] text-muted-foreground hover:text-fg-2 data-checked:text-fg [&_svg]:size-3.5"
               />
             }
           >

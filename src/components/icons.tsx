@@ -1,5 +1,13 @@
 // Icons from Nucleo's micro family (a 20px grid, 2px strokes), licensed artwork. Each is
 // named after its Nucleo label (`code-branch` is CodeBranchIcon); paths are copied unchanged.
+// Copyright © Nucleo
+// Version 1.3, January 3, 2024
+// Nucleo Icons
+// https://nucleoapp.com/
+// - Redistribution of icons is prohibited.
+// - Icons are restricted for use only within the product they are bundled with.
+// For more details:
+// https://nucleoapp.com/license
 import type * as React from "react"
 
 export type IconProps = Omit<React.ComponentProps<"svg">, "children">

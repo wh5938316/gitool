@@ -20,6 +20,7 @@ pub mod store;
 pub mod terminal;
 pub mod tools;
 mod untracked;
+pub mod update;
 pub mod watch;
 pub mod worktree;
 

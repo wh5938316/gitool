@@ -86,7 +86,7 @@ const FileRow = memo(function FileRow({
       className={cn(
         LIST_ROW,
         ROW_HOVER,
-        "text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-tint",
+        "text-left focus-visible:outline-offset-[-2px]",
         current && CURRENT_ROW
       )}
       style={{ height: ROW_HEIGHT, transform: `translateY(${top}px)` }}

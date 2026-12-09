@@ -4,6 +4,7 @@ import {
   type StepOutput,
   LINES_KEPT,
   addEvent,
+  canConfirm,
   forLookingAgain,
   isOpen,
   keepOffered,
@@ -88,6 +89,43 @@ describe("operations", () => {
       branch: "feat/x",
       form: null,
     })
+  })
+
+  it("lets the main button be pressed (or ⌘↩ press it) only when it can run", () => {
+    const commit: Operation = { kind: "commit", message: null }
+    const push: Operation = { kind: "push", branch: "main" }
+    const ready = {
+      operation: commit,
+      phase: "preview" as const,
+      preview: previewOf(commit, [], null),
+      reading: false,
+      message: "Fix the tick",
+    }
+    expect(canConfirm(ready)).toBe(true)
+    // The preview not in yet, being read again, or saying something stands in the way.
+    expect(canConfirm({ ...ready, preview: null })).toBe(false)
+    expect(canConfirm({ ...ready, reading: true })).toBe(false)
+    expect(canConfirm({ ...ready, preview: previewOf(commit, ["no"], null) })).toBe(false)
+    // A commit without a message (spaces are none).
+    expect(canConfirm({ ...ready, message: "" })).toBe(false)
+    expect(canConfirm({ ...ready, message: " \n " })).toBe(false)
+    // Running, or ended (refused, failed): the button is another, or none.
+    expect(canConfirm({ ...ready, phase: "running" })).toBe(false)
+    expect(canConfirm({ ...ready, phase: "ended" })).toBe(false)
+    // Another operation needs no message.
+    expect(
+      canConfirm({ ...ready, operation: push, preview: previewOf(push, [], null), message: "" })
+    ).toBe(true)
+    // While the pull that keeps the changes is offered, its own button is the main one.
+    const pull: Operation = { kind: "pull", branch: "main", keepChanges: false }
+    const keeping: Operation = { kind: "pull", branch: "main", keepChanges: true }
+    expect(
+      canConfirm({
+        ...ready,
+        operation: pull,
+        preview: previewOf(pull, [], previewOf(keeping, [], null)),
+      })
+    ).toBe(false)
   })
 
   it("offers the pull that keeps the changes in a pull's way only when it can run", () => {

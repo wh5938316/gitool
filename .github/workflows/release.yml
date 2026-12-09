@@ -1,0 +1,221 @@
+# On every push to main: when the app's version (src-tauri/tauri.conf.json, kept the same in every
+# place by scripts/release/set-version.ts) has no tag yet, build the macOS app and publish it as the
+# release v<version>, which creates the tag. Any other push only decides and stops. See "Releases"
+# in README.md.
+#
+# In-app updates are on when src-tauri/tauri.release.conf.json holds a public key
+# (scripts/release/enable-updates.ts): the build then signs an update file with the repository
+# secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD (given to the build step
+# only), and the release also carries that file, its signature and latest.json. Without the key
+# the release is the disk image alone. Only pushes to main and "Run workflow" start this workflow;
+# no pull request does, from a fork or not, and Actions gives no secret to a fork's runs.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time, start to finish. A run decides from the tags, and a release's tag only exists
+# once the release is published, so a run must not decide while an earlier one is still building or
+# publishing. GitHub keeps one waiting run per group: a newer push replaces a run that has not
+# started yet, and a running one is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  # No file in the repository pins Node; README's "Requirements" says Node 26.
+  NODE_VERSION: "26"
+
+defaults:
+  run:
+    # Named explicitly, Actions runs bash with -e and -o pipefail; left implicit, without pipefail.
+    shell: bash
+
+jobs:
+  decide:
+    name: Decide
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      action: ${{ steps.decide.outputs.action }}
+      version: ${{ steps.decide.outputs.version }}
+      tag: ${{ steps.decide.outputs.tag }}
+      updates: ${{ steps.decide.outputs.updates }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # every tag
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - id: decide
+        name: Release this version?
+        run: node scripts/release/ci.ts decide
+
+  build:
+    name: Build (macOS, Apple silicon)
+    needs: decide
+    if: needs.decide.outputs.action == 'release' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.decide.outputs.version }}
+      UPDATES: ${{ needs.decide.outputs.updates }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: Install pnpm (the version in package.json's packageManager)
+        run: |
+          manager="$(node -p 'require("./package.json").packageManager')"
+          case "$manager" in
+            pnpm@*) ;;
+            *) echo "::error::packageManager is not pnpm: $manager"; exit 1 ;;
+          esac
+          version="${manager#pnpm@}"
+          npm install --global "pnpm@${version%%+*}"
+          pnpm --version
+      - name: Install Rust (the toolchain in rust-toolchain.toml)
+        run: |
+          rustup toolchain install
+          rustc --version
+      - run: pnpm install --frozen-lockfile
+      - name: Build the app and the disk image
+        env:
+          # The disk image script drives Finder through AppleScript unless CI is "true" (the runner
+          # sets it; written here so the build does not depend on that).
+          CI: "true"
+          # Built into the app: the repository it updates itself from (a fork's build updates from
+          # the fork), and the commit it was built from.
+          GITOOL_RELEASE_REPOSITORY: ${{ github.repository }}
+          GITOOL_BUILD_COMMIT: ${{ github.sha }}
+          # Signs the update file when updates are on. The workflow's only secrets, and only here.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ "$UPDATES" = "true" ] && [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::updates are on (a public key in src-tauri/tauri.release.conf.json), but the repository secret TAURI_SIGNING_PRIVATE_KEY is not set; see Releases in README.md"
+            exit 1
+          fi
+          GITOOL_BUILD_DATE="$(git show -s --format=%cI HEAD)"
+          export GITOOL_BUILD_DATE
+          pnpm tauri build --bundles app,dmg --config src-tauri/tauri.release.conf.json
+      - name: Check what was built
+        run: |
+          app=target/release/bundle/macos/gitool.app
+          dmg="target/release/bundle/dmg/gitool_${VERSION}_aarch64.dmg"
+          ls -l "$dmg"
+          codesign --verify --deep --strict "$app"
+          shown="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          if [ "$shown" != "$VERSION" ]; then
+            echo "::error::the app says $shown, the release is $VERSION"
+            exit 1
+          fi
+      - name: Put the release's files together
+        # The disk image and, when updates are on, the update file and its signature, checked with
+        # the configured public key first.
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          node scripts/release/ci.ts stage --version "$VERSION" --out "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-aarch64
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          compression-level: 0 # the files are compressed already
+          retention-days: 7
+          overwrite: true # a full re-run builds and uploads again
+
+  publish:
+    name: Publish
+    needs: [decide, build]
+    if: needs.decide.outputs.action == 'release' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.decide.outputs.version }}
+      TAG: ${{ needs.decide.outputs.tag }}
+      UPDATES: ${{ needs.decide.outputs.updates }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # every tag, and the commits for the notes
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - id: again
+        name: Still release this version?
+        # "Re-run failed jobs" keeps the decide job's answer from the first attempt; the tags may
+        # have moved since.
+        run: node scripts/release/ci.ts decide --expect "$VERSION"
+      - name: Write the release notes
+        env:
+          PREVIOUS: ${{ steps.again.outputs.previous }}
+        run: node scripts/release/ci.ts notes "$PREVIOUS" > "$RUNNER_TEMP/notes.md"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-aarch64
+          path: ${{ runner.temp }}/files
+      - name: Write latest.json
+        # What the app reads to learn of this release (releases/latest/download/latest.json),
+        # after checking the update file's signature once more.
+        run: |
+          if [ "$UPDATES" = "true" ]; then
+            node scripts/release/ci.ts latest-json --version "$VERSION" --tag "$TAG" \
+              --notes-file "$RUNNER_TEMP/notes.md" --dir "$RUNNER_TEMP/files"
+          else
+            echo "updates are off: no latest.json"
+          fi
+      - name: Remove drafts an earlier attempt left
+        # A draft has no tag until it is published, so the decision cannot see one. Drafts of this
+        # version are only ever this workflow's own unfinished attempts.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq -r --arg tag "$TAG" '.[] | select(.draft and .tag_name == $tag) | .id' \
+            | while read -r id; do
+                echo "deleting draft release $id"
+                gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}"
+              done
+      - name: Create the release as a draft, with its files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "gitool ${VERSION}" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP"/files/*
+      - name: Publish it once every file is up
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq -r --arg tag "$TAG" '.[] | select(.draft and .tag_name == $tag) | .id' \
+            > "$RUNNER_TEMP/drafts"
+          if [ "$(wc -l < "$RUNNER_TEMP/drafts")" -ne 1 ]; then
+            echo "::error::expected one draft of $TAG, found: $(tr '\n' ' ' < "$RUNNER_TEMP/drafts")"
+            exit 1
+          fi
+          id="$(cat "$RUNNER_TEMP/drafts")"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${id}" \
+            | node scripts/release/ci.ts check-assets --dir "$RUNNER_TEMP/files"
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${id}" \
+            -F draft=false -f make_latest=true --jq '.html_url'

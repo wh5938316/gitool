@@ -15,7 +15,7 @@ export function InfoTip({ children, label }: { children: React.ReactNode; label?
             type="button"
             aria-label={label ?? t("common.infoTip.label")}
             data-info-tip
-            className="inline-flex size-4 items-center justify-center rounded-full text-faint outline-none hover:text-muted-foreground"
+            className="inline-flex size-4 items-center justify-center rounded-full text-faint hover:text-muted-foreground"
           />
         }
       >

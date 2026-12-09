@@ -46,7 +46,7 @@ export function Segmented<T extends string>({
           value={option.value}
           lang={option.lang}
           data-value={option.value}
-          className="mp-press relative z-[1] inline-flex h-[22px] items-center rounded-md px-2.5 text-xs whitespace-nowrap text-muted-foreground outline-none hover:text-fg-2 data-checked:text-fg"
+          className="mp-press relative z-[1] inline-flex h-[22px] items-center rounded-md px-2.5 text-xs whitespace-nowrap text-muted-foreground hover:text-fg-2 data-checked:text-fg"
         >
           {option.label}
         </Radio.Root>

@@ -158,7 +158,7 @@ export function SessionCount({
             aria-label={t("sessions.count.show", { count: group.count })}
             onClick={onOpen}
             className={cn(
-              "mp-press inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-1.5 text-cap whitespace-nowrap text-fg-2 tabular-nums outline-none hover:bg-pill hover:text-fg",
+              "mp-press inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-1.5 text-cap whitespace-nowrap text-fg-2 tabular-nums hover:bg-pill hover:text-fg",
               className
             )}
           />
@@ -257,7 +257,7 @@ function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
           data-click={opensWith === null ? "copy" : "open"}
           data-copied={copy ?? ""}
           className={cn(
-            "block max-w-full min-w-0 truncate rounded-xs text-left font-medium tracking-[-0.005em] decoration-faint decoration-dotted underline-offset-[3px] outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tint",
+            "block max-w-full min-w-0 truncate rounded-xs text-left font-medium tracking-[-0.005em] decoration-faint decoration-dotted underline-offset-[3px] hover:underline",
             opensWith === null ? "cursor-copy" : "cursor-pointer",
             untitled ? "text-fg-2" : "text-fg"
           )}

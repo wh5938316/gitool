@@ -40,7 +40,7 @@ export function HashButton({ id, className }: { id: string; className?: string }
               void copyAndSay(id, t("commits.menu.hashCopied"), t("commits.menu.hashNotCopied"))
             }}
             className={cn(
-              "mp-press h-6 shrink-0 rounded-md px-1.5 font-mono text-cap text-fg-2 tabular-nums outline-none hover:bg-pill hover:text-fg",
+              "mp-press h-6 shrink-0 rounded-md px-1.5 font-mono text-cap text-fg-2 tabular-nums hover:bg-pill hover:text-fg",
               className
             )}
           />
@@ -255,7 +255,7 @@ export function CommitRow({
                     subject: commit.subject,
                   })}
                   onClick={open}
-                  className="min-w-0 truncate rounded-xs text-left font-medium tracking-[-0.005em] text-fg decoration-faint underline-offset-[3px] outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tint"
+                  className="min-w-0 truncate rounded-xs text-left font-medium tracking-[-0.005em] text-fg decoration-faint underline-offset-[3px] hover:underline"
                 />
               }
             >
@@ -320,7 +320,7 @@ export function MoreRow({
         data-action={action}
         onClick={onMore}
         disabled={disabled}
-        className="mp-press -ml-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-ctl outline-none hover:bg-pill hover:text-fg focus-visible:outline-2 focus-visible:outline-tint disabled:pointer-events-none disabled:opacity-50"
+        className="mp-press -ml-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-ctl hover:bg-pill hover:text-fg disabled:pointer-events-none disabled:opacity-50"
       >
         {label}
       </button>

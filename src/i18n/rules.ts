@@ -148,7 +148,7 @@ const TIGHT_KEYS: ReadonlyArray<RegExp> = [/^time\.short\./]
  * writes them as "无法…", never "未…" (which reads as "nothing to do", or as the state
  * "unstaged").
  */
-const FAILURE_TITLE = /^Not (saved|changed|added|used|moved|staged|unstaged|fetched)\b/
+const FAILURE_TITLE = /^Not (saved|changed|added|used|moved|staged|unstaged|fetched|restarted)\b/
 
 /**
  * Values that are free text, often Chinese (a session's name, a commit's subject): in the

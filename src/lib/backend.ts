@@ -14,10 +14,12 @@ import type { PatchStreamSummary } from "@/lib/bindings/PatchStreamSummary"
 import type { Preview } from "@/lib/bindings/Preview"
 import type { PreviewAnswer } from "@/lib/bindings/PreviewAnswer"
 import type { RefreshReason } from "@/lib/bindings/RefreshReason"
+import type { Rehearsal } from "@/lib/bindings/Rehearsal"
 import type { Repository } from "@/lib/bindings/Repository"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 import type { RepositoryPullRequests } from "@/lib/bindings/RepositoryPullRequests"
 import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
+import type { RestartAnswer } from "@/lib/bindings/RestartAnswer"
 import type { RunEvent } from "@/lib/bindings/RunEvent"
 import type { RunResult } from "@/lib/bindings/RunResult"
 import type { ScanStatus } from "@/lib/bindings/ScanStatus"
@@ -32,6 +34,8 @@ import type { TerminalChoice } from "@/lib/bindings/TerminalChoice"
 import type { Tool } from "@/lib/bindings/Tool"
 import type { ToolsReport } from "@/lib/bindings/ToolsReport"
 import type { Uncommitted } from "@/lib/bindings/Uncommitted"
+import type { UpdateInfo } from "@/lib/bindings/UpdateInfo"
+import type { UpdateState } from "@/lib/bindings/UpdateState"
 import type { WatchStatus } from "@/lib/bindings/WatchStatus"
 
 /** What the app was asked to check when launched in self-test mode. */
@@ -349,6 +353,54 @@ export const backend = {
 
   /** Puts `text` on the clipboard; works whether or not the window has focus. */
   clipboardWrite: (text: string) => invoke<null>("clipboard_write", { text }),
+
+  /** The app's version and build, whether updates are checked by themselves, and their state. */
+  updateInfo: () => invoke<UpdateInfo>("update_info"),
+
+  /**
+   * Calls `onState` with the update state now and whenever it changes (download progress at
+   * most every 100 ms). Subscribed once, by src/features/update/store.ts: a second
+   * subscription replaces the first.
+   */
+  updateSubscribe: (onState: (state: UpdateState) => void) => {
+    const channel = new Channel<UpdateState>()
+    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- a Tauri Channel is not an EventTarget
+    channel.onmessage = onState
+    return invoke<null>("update_subscribe", { onState: channel })
+  },
+
+  /** Checks for a newer release now (and downloads it when it can be installed). */
+  updateCheck: () => invoke<UpdateState>("update_check"),
+
+  /** Downloads the update again, after a download or an install failed. */
+  updateDownload: () => invoke<UpdateState>("update_download"),
+
+  /**
+   * Installs the downloaded update and restarts the app, unless an operation is running
+   * (`busy` names them). On success the app quits; the answer may never arrive.
+   */
+  updateRestart: () => invoke<RestartAnswer>("update_restart"),
+
+  /** Turns automatic update checks on or off, and keeps the choice. */
+  updateAutoSet: (on: boolean) => invoke<null>("update_auto_set", { on }),
+
+  /**
+   * Opens the newest release's page in the browser (its address is the core's, from the
+   * repository the build knows). In a self-test nothing opens: the address comes back.
+   */
+  updateOpenReleasePage: () => invoke<string | null>("update_open_release_page"),
+
+  /** Self-test only: sets the update state, what checks and downloads rehearse, the repository. */
+  selftestUpdateSet: (change: {
+    state?: UpdateState
+    rehearsal?: Rehearsal
+    repository?: string
+  }) =>
+    invoke<null>("selftest_update_set", {
+      state: change.state ?? null,
+      rehearsal: change.rehearsal ?? null,
+      repository: change.repository ?? null,
+    }),
 
   /** The native folder picker (the dialog plugin, not a command of ours). Null: cancelled. */
   pickFolder: (title: string) => open({ directory: true, multiple: false, title }),

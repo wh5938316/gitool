@@ -274,7 +274,7 @@ export function TaskLink({
             search={{ branch: branch.name }}
             data-task-link={branch.name}
             className={cn(
-              "min-w-0 truncate rounded-xs font-medium tracking-[-0.005em] text-fg decoration-faint underline-offset-[3px] outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tint",
+              "min-w-0 truncate rounded-xs font-medium tracking-[-0.005em] text-fg decoration-faint underline-offset-[3px] hover:underline",
               className
             )}
           />

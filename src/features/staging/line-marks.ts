@@ -361,6 +361,14 @@ export function redraw(viewer: CodeView, changed: (fileDiff: FileDiffMetadata) =
   return asked
 }
 
+// Copyright © Nucleo
+// Version 1.3, January 3, 2024
+// Nucleo Icons
+// https://nucleoapp.com/
+// - Redistribution of icons is prohibited.
+// - Icons are restricted for use only within the product they are bundled with.
+// For more details:
+// https://nucleoapp.com/license
 /**
  * The Nucleo micro `check` icon (its polyline as the icon has it; black, as a mask takes only
  * its shape), for the shadow root: the viewer's rows are not React, so the icon component

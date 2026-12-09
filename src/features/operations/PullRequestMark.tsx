@@ -48,7 +48,7 @@ export function PullRequestMark({
               void openPullRequest(repositoryId, pull)
             }}
             className={cn(
-              "mp-press flex h-5 shrink-0 items-center gap-1 rounded-md px-1 text-cap tabular-nums outline-none hover:bg-pill focus-visible:outline-2 focus-visible:outline-tint",
+              "mp-press flex h-5 shrink-0 items-center gap-1 rounded-md px-1 text-cap tabular-nums hover:bg-pill",
               pull.state === "open" && "text-ok",
               pull.state === "merged" && "text-tint",
               (pull.state === "draft" || pull.state === "closed") && "text-muted-foreground"

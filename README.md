@@ -695,6 +695,147 @@ pnpm tauri build --no-bundle   # release binary at target/release/gitool
 
 Formatting and linting are oxfmt and oxlint (type-aware); Rust uses rustfmt and clippy.
 
+## Releases
+
+A push to `main` whose version has not been released yet builds the macOS app and publishes it
+as a GitHub release of this repository (`.github/workflows/release.yml`). Every other push only
+checks and stops.
+
+**The version** is written in five places: `src-tauri/tauri.conf.json` (the one the app and the
+release take), `package.json`, the workspace version in `Cargo.toml` and the two workspace
+packages in `Cargo.lock`. One command changes all of them, and nothing else in those files:
+
+```sh
+node scripts/release/set-version.ts 0.2.0     # then commit and push to main
+node scripts/release/set-version.ts --check   # print the version; exit 1 if the places disagree
+```
+
+Only `MAJOR.MINOR.PATCH` with digits is taken (no `-beta.1`): the version becomes the app's
+`CFBundleShortVersionString`, which macOS defines as three integers. `pnpm check` fails when the
+places disagree (`tests/release.test.ts`, the same code the workflow runs).
+
+**After a push to `main`**, one run at a time (a newer push waits; a run that has not started
+yet is replaced by the newest one):
+
+1. `decide` (Linux, under a minute) compares the version with the repository's tags
+   (`scripts/release/ci.ts decide`). Tag `v<version>` exists: stop, quietly. The version is
+   lower than the highest released one, or not `MAJOR.MINOR.PATCH`: the run fails. Otherwise:
+2. `build` (macOS, Apple silicon, `macos-26`) installs Node 26, the pnpm of `packageManager` in
+   `package.json` and the Rust of `rust-toolchain.toml`, then runs
+   `pnpm tauri build --bundles app,dmg --config src-tauri/tauri.release.conf.json` and checks the
+   app's signature and version. The app is built knowing this repository (`github.repository`,
+   where it looks for updates) and the commit. With updates on (below), the build also makes
+   `gitool.app.tar.gz` and signs it, and `scripts/release/ci.ts stage` checks that signature
+   with the public key in the configuration before anything is handed on. Nothing is cached
+   between runs.
+3. `publish` (Linux) decides again (a re-run can come after the tags moved), creates a draft
+   release `v<version>` with `gitool_<version>_aarch64.dmg` (with updates on, also
+   `gitool_<version>_aarch64.app.tar.gz`, its `.sig` and `latest.json`) and notes made of the
+   commit subjects since the previous release, and publishes it once every file is up, as the
+   latest release. Publishing creates the tag. A draft that an earlier, failed attempt left for
+   the same version is deleted first.
+
+The workflow does not run `pnpm check`: run it before pushing. "Run workflow" on the workflow's
+page (from `main`) runs the same steps by hand, for instance after a failure; so does "Re-run
+all jobs". "Re-run failed jobs" should reuse the disk image of a build that succeeded (kept 7
+days); that has not been tried yet.
+
+**The release build** differs from `pnpm tauri build --no-bundle` only through
+`src-tauri/tauri.release.conf.json`, merged in with `--config`: it makes `gitool.app` and the
+disk image, gives the app its icons and category, signs it ad hoc (`signingIdentity: "-"`, no
+Apple certificate) and sets the oldest macOS it runs on to 14.0. 14.0 because the page is built
+for Safari 17 (`build.target` in `vite.config.ts`), which came with macOS 14; Tailwind 4 alone
+would need Safari 16.4 (macOS 13.3), Rust on Apple silicon macOS 11, Tauri 10.13. The same build
+locally:
+
+```sh
+CI=true pnpm tauri build --bundles app,dmg --config src-tauri/tauri.release.conf.json
+# target/release/bundle/macos/gitool.app, target/release/bundle/dmg/gitool_<version>_aarch64.dmg
+```
+
+`CI=true` matters: without it the disk image script lays out its window by driving Finder with
+AppleScript. The build also replaces `target/release/gitool`; `pnpm tauri build --no-bundle`
+puts the everyday build back.
+
+**Opening it the first time.** The app is not notarized by Apple, so macOS refuses to open a
+downloaded copy at first. Try to open it once, then in System Settings › Privacy & Security,
+under Security, click "Open Anyway" (offered for about an hour after the attempt) and enter your
+password. Since macOS 15, Control-click › Open no longer skips this. If macOS says instead that
+the app "is damaged", remove the download mark from a copy you got from this repository's
+releases: `xattr -dr com.apple.quarantine /Applications/gitool.app`.
+
+**In-app updates.** A release build checks this repository's newest release by itself, a minute
+after launch and then every six hours (Settings › About turns that off and has a button to check
+now): it reads `https://github.com/<repository>/releases/latest/download/latest.json`, where
+`<repository>` is the one the workflow built it from, so a fork's build updates from the fork.
+A newer version is downloaded at once and its signature checked against the public key built
+into the app; it is installed only when you click "Restart to update" (never on quit). An app
+that cannot replace itself says why and offers the release page instead: opened from the disk
+image or from Downloads without being moved to Applications first (macOS then runs it from a
+hidden read-only copy), or in a folder you may not write. A build made on your machine, or one
+without the public key, never checks.
+
+Updates are off until the configuration holds a public key. To turn them on (once):
+
+1. In your own terminal, make the key pair, with a password when it asks:
+
+   ```sh
+   pnpm tauri signer generate -w ~/.tauri/gitool-updates.key
+   ```
+
+   This writes the private key to `~/.tauri/gitool-updates.key` and the public key beside it
+   (`.key.pub`), and prints both. Never commit the private key, paste it anywhere else or share
+   the password.
+
+2. Back up the private key file and its password, apart from each other (a password manager is
+   fine for both).
+3. Give them to the workflow as the repository's two secrets, before the public key goes in
+   (a release built with the key but without the secrets fails):
+
+   ```sh
+   gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/gitool-updates.key
+   gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD   # asks for the password
+   gh secret list                                     # both names, no values
+   ```
+
+   Only the build step gets them (`tests/release-workflow.test.ts` checks that no other step and
+   no other secret appears). Only pushes to `main` and "Run workflow" start the workflow; a pull
+   request, from a fork or not, never does, and Actions gives no secret to a fork's own runs.
+
+4. Write the public key into `src-tauri/tauri.release.conf.json` (the command checks it is one):
+
+   ```sh
+   node scripts/release/enable-updates.ts "$(cat ~/.tauri/gitool-updates.key.pub)"
+   node scripts/release/enable-updates.ts --check   # updates are on, key <id>
+   ```
+
+   Commit it with the next version (`set-version.ts`) and push. That release and every one after
+   it carries the update files. Apps from before it have no updater: install that release by
+   hand once; from then on they update themselves.
+
+With updates on, the local release build above needs the key too, or it stops:
+`TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/gitool-updates.key)"` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD=…` in front of the command.
+
+**Losing** the private key or its password: no release can be signed for the apps already out,
+and they accept no other key, so they never update themselves again; everyone downloads the next
+release by hand, built with a new key pair (repeat the steps). **Leaking** both: whoever has them
+can sign a file every installed app accepts as an update. It still has to come from this
+repository's latest release (which needs write access to the repository) or from someone able to
+impersonate github.com; make a new key pair, replace both secrets and the public key, and
+release. Either way, the release that brings a new key must be signed with the old one for the
+installed apps to take it, which this workflow does not do (it checks the signature against the
+new key): after a change of key everyone installs one release by hand.
+
+**Cost.** The repository is public, and GitHub's standard runners are free and unlimited in
+public repositories, macOS included (`macos-26` is a standard runner: Apple silicon, three
+cores); only the larger runners are billed. A release takes one macOS job, which builds
+everything from scratch, and two short Linux jobs; any other push one Linux job of under a
+minute. How long the macOS job takes has not been measured yet (an estimate: 15 to 30 minutes;
+the first run's time on the workflow's page tells). Were the repository private again, the
+minutes would be paid from the account's monthly credit (at the time of writing $0.062 a macOS
+minute and $0.006 a Linux minute, each job rounded up to whole minutes).
+
 ## Self-test mode
 
 Launched with `GITOOL_SELFTEST=<check>`, the app runs that check in its real window,
@@ -731,6 +872,9 @@ the keyboard). A check without a runner of its own goes through the same gate wi
 node bench/launch.mjs ping                       # page-to-Rust round trip, gated
 node bench/launch.mjs frames                     # is the window getting animation frames
 GITOOL_SELFTEST=ping ./target/release/gitool     # the same, not gated
+# another binary, gated: the one inside a bundled app (see "Releases")
+GITOOL_SELFTEST_APP=target/release/bundle/macos/gitool.app/Contents/MacOS/gitool \
+  node bench/launch.mjs ping
 ```
 
 ```sh
@@ -835,6 +979,16 @@ node bench/ui-selftest.mjs /tmp/gitool-ui
 # (`staging-cue`), which checks every index entry with git against what it works out itself
 # from the sample's contents; whether only reading wrote the index is reported (a known issue).
 node bench/staging-selftest.mjs "$TMPDIR/gitool-staging"
+
+# in-app updates on screen, offline: a self-test never asks the network (it starts with
+# updates off), so the page has the backend rehearse what a check finds and how a download
+# ends, through the same state machine. Settings › About in every state (the card, the line
+# and the one button stay put), a check that finds nothing, one that finds a version that then
+# downloads by itself (progress in percent, the status pill, the sidebar's pill), the dialog
+# (release notes as plain text, fixed at the top), "Restart to update" rehearsed (nothing is
+# installed), a download that fails and its retry, a copy that cannot replace itself (the
+# release page instead, the reason written out in the dialog), automatic checks off and on.
+node bench/update-selftest.mjs "$TMPDIR/gitool-update"
 
 # ASK BEFORE RUNNING IT (it opens a window and ticks in a large diff for about a minute; with
 # one display, the window comes to the front): what a tick costs on the page with many

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query"
 import type * as React from "react"
-import { Fragment, useId, useState } from "react"
+import { Fragment, useEffect, useId, useState } from "react"
 import { Trans, useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
@@ -19,9 +19,19 @@ import {
 } from "@/components/ui/dialog"
 import { Input, Textarea } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useStore } from "@/features/diff/store"
 import {
+  COMMIT_SHORTCUT_ARIA,
+  COMMIT_SHORTCUT_KEYS,
+  type FocusPlace,
+  SUMMARY_LIMIT,
+  pressesCommit,
+  summaryOverLimit,
+} from "@/features/operations/commit-message"
+import {
   type StepOutput,
+  canConfirm,
   keepOffered,
   lastLine,
   outcomeLabel,
@@ -34,11 +44,11 @@ import {
   cancelOperation,
   closeOperation,
   confirmKeepingChanges,
-  confirmOperation,
   editForm,
   editMessage,
   lookAgain,
   operationDialog,
+  pressConfirm,
 } from "@/features/operations/runner"
 import { PathLabel, TextWithPaths } from "@/features/paths/PathLabel"
 import type { CommitState } from "@/lib/bindings/CommitState"
@@ -191,7 +201,7 @@ function Output({ steps, paths }: { steps: Array<StepOutput>; paths: Array<strin
               t("operations.dialog.outputNotCopied")
             )
           }}
-          className="mp-press flex h-6 items-center gap-1 self-start rounded-md px-1.5 text-cap text-ctl outline-none hover:bg-card hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
+          className="mp-press flex h-6 items-center gap-1 self-start rounded-md px-1.5 text-cap text-ctl hover:bg-card hover:text-fg"
         >
           <CloneIcon className="size-3" />
           {t("operations.dialog.copyOutput")}
@@ -333,28 +343,67 @@ function PullRequestFields({
 /**
  * The commit's message: one box, the summary on its first line. It takes typing from the start
  * (nothing in it comes from the preview), and the same element stays while the preview is read
- * and after, so nothing typed or focused is lost when it comes.
+ * and after, so nothing typed or focused is lost when it comes (⌘↩ in it presses Commit: see
+ * `OperationDialog`). A first line past 72 characters is counted on the label's line, at its end:
+ * room no one uses, held whether or not the count is there (it takes no room of its own), so
+ * nothing moves when it comes or goes.
  */
 function CommitFields({ message, disabled }: { message: string; disabled: boolean }) {
   const { t } = useTranslation()
   const id = useId()
+  const length = summaryOverLimit(message)
   return (
-    <div className="flex flex-col gap-1" data-commit-form>
+    <div className="relative flex flex-col gap-1" data-commit-form>
       <label htmlFor={`${id}-message`} className="text-cap font-medium text-muted-foreground">
         {t("staging.commit.message")}
       </label>
+      {length !== null && <SummaryLength id={`${id}-length`} length={length} />}
       <Textarea
         id={`${id}-message`}
         value={message}
         disabled={disabled}
         data-field="message"
         placeholder={t("staging.commit.messagePlaceholder")}
+        aria-describedby={length === null ? undefined : `${id}-length`}
         className="max-h-48 min-h-20"
         onChange={(event) => {
           editMessage(event.target.value)
         }}
       />
     </div>
+  )
+}
+
+/**
+ * The first line's length past the limit ("73/72"), in the warning's colour, why on hover. Only a
+ * reminder: the commit can be made all the same. Read out by its name when it is reached (it is
+ * also the message box's description), not as it changes: no live region, so a screen reader
+ * does not speak at every key.
+ */
+function SummaryLength({ id, length }: { id: string; length: number }) {
+  const { t } = useTranslation()
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            data-summary-length={length}
+            className="absolute top-0 right-0 text-cap font-medium text-warn tabular-nums"
+          />
+        }
+      >
+        <span aria-hidden>
+          {length}/{SUMMARY_LIMIT}
+        </span>
+        {/* The box's description points here (Base UI gives the trigger an id of its own). */}
+        <span id={id} className="sr-only">
+          {t("staging.commit.summaryLength", { length, limit: SUMMARY_LIMIT })}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="text-pretty">
+        {t("staging.commit.summaryLongHelp", { limit: SUMMARY_LIMIT })}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -625,7 +674,7 @@ function Ending({ result, paths }: { result: RunResult; paths: Array<string> }) 
                 t("operations.ending.saidNotCopied", { tool: who })
               )
             }}
-            className="mp-press flex h-6 items-center gap-1 self-start rounded-md px-1.5 text-cap text-ctl outline-none hover:bg-pill hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
+            className="mp-press flex h-6 items-center gap-1 self-start rounded-md px-1.5 text-cap text-ctl hover:bg-pill hover:text-fg"
           >
             <CloneIcon className="size-3" />
             {t("operations.ending.copySaid", { tool: who })}
@@ -751,37 +800,77 @@ function Footer({ state }: { state: DialogState }) {
         </Button>
       </DialogFooter>
     )
-  // A commit's message is checked here, not by previewing again on every key.
-  const messageMissing = state.operation.kind === "commit" && state.message.trim() === ""
-  const available =
-    preview !== null && preview.blockers.length === 0 && !state.reading && !messageMissing
+  // A commit's message is checked here (`canConfirm`), not by previewing again on every key.
+  const commit = state.operation.kind === "commit"
+  const confirm = (
+    <Button
+      data-action="operation-confirm"
+      disabled={!canConfirm(state)}
+      aria-keyshortcuts={commit ? COMMIT_SHORTCUT_ARIA : undefined}
+      onClick={() => {
+        pressConfirm(client)
+      }}
+    >
+      {verb(state.operation)}
+    </Button>
+  )
   return (
     <DialogFooter>
       <Button variant="outline" data-action="operation-cancel" onClick={closeOperation}>
         {t("common.dialog.cancel")}
       </Button>
-      <Button
-        data-action="operation-confirm"
-        disabled={!available}
-        onClick={() => {
-          void confirmOperation(client)
-        }}
-      >
-        {verb(state.operation)}
-      </Button>
+      {commit ? (
+        // The shortcut's keys only, no words. The dialog opens with the message focused (the
+        // first control in it), so this does not show on its own when the dialog opens.
+        <Tooltip>
+          <TooltipTrigger render={confirm} />
+          <TooltipContent data-commit-shortcut>{COMMIT_SHORTCUT_KEYS}</TooltipContent>
+        </Tooltip>
+      ) : (
+        confirm
+      )}
     </DialogFooter>
   )
+}
+
+/** Where in the commit dialog a key was pressed (`dialog`: the popup the handler is on). */
+function focusPlace(target: EventTarget, dialog: EventTarget): FocusPlace {
+  if (target === dialog) return "dialog"
+  return target instanceof HTMLTextAreaElement && target.dataset["field"] === "message"
+    ? "message"
+    : "control"
 }
 
 /**
  * The confirmation of an operation: what it does and where in plain words, the commands a
  * fold away, a yes; then its output a fold away while it runs, Cancel for a network step;
  * done, it closes and the status pill says so; anything else stays with git's own words.
+ *
+ * A commit's dialog takes ⌘↩ as a press of Commit (`pressConfirm`: nothing while the button
+ * cannot be pressed), with the focus in the message or on no control (`pressesCommit`): on the
+ * dialog itself (heard on its element), or on the page's body, as after a click on a fold's
+ * toggle, if the focus falls there (heard on the document, only while a commit's dialog is open).
  */
 export function OperationDialog() {
   // Subscribed for the title: until the preview comes it is the verb, in the interface's language.
   useTranslation()
+  const client = useQueryClient()
   const state = useStore(operationDialog)
+  const committing = state?.operation.kind === "commit"
+  useEffect(() => {
+    if (!committing) return undefined
+    const onKey = (event: KeyboardEvent) => {
+      // Only a focus on no element: what is inside the dialog comes through its own handler.
+      if (event.target !== document.body && event.target !== document.documentElement) return
+      if (event.defaultPrevented || !pressesCommit(event, "dialog")) return
+      event.preventDefault()
+      pressConfirm(client)
+    }
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("keydown", onKey)
+    }
+  }, [committing, client])
   return (
     <Dialog
       open={state !== null}
@@ -796,6 +885,19 @@ export function OperationDialog() {
           data-phase={state.phase}
           data-reading={state.reading}
           showCloseButton={state.phase !== "running"}
+          onKeyDown={
+            state.operation.kind === "commit"
+              ? (event) => {
+                  if (
+                    !pressesCommit(event.nativeEvent, focusPlace(event.target, event.currentTarget))
+                  )
+                    return
+                  // Never a new line, whether or not the commit can be made now.
+                  event.preventDefault()
+                  pressConfirm(client)
+                }
+              : undefined
+          }
         >
           <DialogHeader className="pr-12">
             <DialogTitle data-operation-title>

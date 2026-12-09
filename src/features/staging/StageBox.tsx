@@ -56,7 +56,7 @@ export function StageBox({
           onTick(event.shiftKey)
         }}
         onChange={() => {}}
-        className="peer absolute inset-0 m-0 cursor-pointer appearance-none rounded-[4px] outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tint disabled:cursor-default"
+        className="peer absolute inset-0 m-0 cursor-pointer appearance-none rounded-[4px] disabled:cursor-default"
         {...props}
       />
       <span

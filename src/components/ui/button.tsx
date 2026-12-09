@@ -8,7 +8,7 @@ import { cn } from "cn"
  * (`destructive`), and square icon buttons. Focus is the app's outline ring (index.css).
  */
 const buttonVariants = cva(
-  "group/button mp-press inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap outline-none select-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+  "group/button mp-press inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap select-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
   {
     variants: {
       variant: {

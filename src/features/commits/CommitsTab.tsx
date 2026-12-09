@@ -217,7 +217,7 @@ export function CommitsTab({
                         sharedShown.add(sharedName)
                         setShowShared(true)
                       }}
-                      className="mp-press flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-ctl outline-none hover:bg-pill hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
+                      className="mp-press flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-ctl hover:bg-pill hover:text-fg"
                     >
                       <ChevronDownIcon className="size-3" />
                       {t("commits.list.earlier", { base })}

@@ -820,6 +820,11 @@ export const en = {
   /** That box's placeholder. */
   "staging.commit.messagePlaceholder":
     "What this commit does: a summary on the first line, details below",
+  /** Not shown: what a screen reader says for the count at the end of the label's line ("73/72", shown only while the message's first line is longer than {{limit}}), and the box's description meanwhile. {{length}}: how many characters the first line has; {{limit}}: 72. */
+  "staging.commit.summaryLength": "First line: {{length}} characters, more than {{limit}}",
+  /** That count's tooltip. A reminder only: the commit can be made all the same. The tools that list commits are other places that show a repository's commits, such as GitHub's list of commits: not the list of files in this dialog, nor this app's Commits tab (which shortens a title to the width it has). {{limit}}: 72. */
+  "staging.commit.summaryLongHelp":
+    "The first line is the commit's title. Tools that list commits, such as GitHub, often truncate a title longer than {{limit}} characters. Put the details on the lines below.",
   /** A fold's label: the files the commit takes. {{count}}: how many. */
   "staging.commit.files_one": "File · {{count, number}}",
   "staging.commit.files_other": "Files · {{count, number}}",
@@ -1134,4 +1139,132 @@ export const en = {
     "Reduced: nothing slides or springs, as with the system's Reduce Motion.",
   /** The row and its control. The other two choices are "English" and "简体中文", each always in its own language. */
   "settings.appearance.language": "Language",
+
+  // @where Settings page, About section (last on the page): the app's version, where updating stands with one button, automatic checks
+  "settings.about.title": "About",
+  "settings.about.version": "Version",
+  /** Tooltip of the version number. {{commit}}: the first seven characters of a commit id; {{date}}: a date in the interface's language. */
+  "settings.about.builtFrom": "Built from {{commit}} on {{date}}",
+  /** Tooltip of the version number, in a copy not made by the release workflow. */
+  "settings.about.builtHere": "Built outside the release workflow",
+  /** Screen-reader name of the version number, which copies itself on click. {{version}}: like 1.2.3. */
+  "settings.about.copyVersion": "Copy the version, {{version}}",
+  /** Status pill after clicking the version number. */
+  "settings.about.versionCopied": "Copied the version",
+  "settings.about.versionNotCopied": "Could not copy the version",
+  "settings.about.updates": "Updates",
+  "settings.about.autoCheck": "Check automatically",
+  /** Status pill when turning automatic checks on or off failed. {{reason}}: the error's own words, in English. */
+  "settings.about.autoCheckNotSaved": "Could not save the setting: {{reason}}",
+  /** Below "Check automatically". A downloaded version is installed only by the "Restart to update" button (update.action.restart); quitting and opening gitool again installs nothing. */
+  "settings.about.autoCheckHelp":
+    "A minute after gitool starts, then every six hours. A new version downloads by itself; it is installed only when you click “Restart to update”.",
+  /** A choice in the "Check automatically" segmented control (it has room for a few words). */
+  "settings.about.on": "On",
+  /** A choice in the "Check automatically" segmented control (it has room for a few words). */
+  "settings.about.off": "Off",
+
+  // @where Updates: the one line saying where updating stands (Settings › About and the update dialog), one line that shortens with "…"
+  "update.state.localBuild": "This is a local build; it does not update itself.",
+  /** A build made by the release workflow but released without in-app updates. Say only that, in the same plain way as the two lines beside it; do not mention keys, signing or settings. */
+  "update.state.notConfigured":
+    "This build was released without in-app updates; it does not update itself.",
+  /** The program runs on its own, not from inside gitool.app. */
+  "update.state.notInAppBundle": "This copy runs outside an app bundle; it does not update itself.",
+  /** Only seen in the app's own tests. */
+  "update.state.offline": "Updates are off while testing.",
+  "update.state.idle": "Not checked for updates yet.",
+  "update.state.checking": "Checking for updates…",
+  /** {{time}}: a time of day in the interface's language, like 14:05. */
+  "update.state.upToDate": "gitool is up to date (checked at {{time}}).",
+  /** {{version}}: like 1.2.3. */
+  "update.state.available": "gitool {{version}} is available.",
+  /** {{percent}}: how much has arrived, like 45%. */
+  "update.state.downloadingPercent": "Downloading gitool {{version}}: {{percent}}",
+  /** When the size is not known. {{size}}: how much has arrived, like 3.2 MB. */
+  "update.state.downloadingSize": "Downloading gitool {{version}}: {{size}}",
+  "update.state.verifying": "Checking the signature of gitool {{version}}…",
+  /** The "Restart to update" button (update.action.restart) is right beside this line and installs it; quitting and opening gitool again does not. */
+  "update.state.ready": "gitool {{version}} is downloaded and ready to install.",
+  "update.state.installing": "Installing gitool {{version}}…",
+  "update.state.cannotReplace":
+    "gitool {{version}} is available, but this copy cannot replace itself.",
+
+  // @where Updates: why this copy cannot replace itself (hover on the (i) beside the line in Settings › About; written out under the line in the update dialog)
+  "update.cannotReplace.translocated":
+    "macOS runs this copy from a hidden read-only place because it was opened where it was downloaded. Move gitool to Applications and open it from there.",
+  "update.cannotReplace.readOnlyVolume":
+    "This copy runs from a read-only volume, such as the disk image. Copy gitool to Applications and open it from there.",
+  "update.cannotReplace.notWritable":
+    "You do not have permission to change this copy of gitool or the folder it is in.",
+
+  // @where Updates: the line when a step failed (Settings › About and the update dialog); the error's own words show on hover
+  "update.failed.checkNetwork": "Could not reach GitHub to check for updates.",
+  "update.failed.noManifest": "The newest release has no update information.",
+  "update.failed.checkUnreadable": "The newest release's update information cannot be read.",
+  "update.failed.check": "Could not check for updates.",
+  /** {{version}}: like 1.2.3. */
+  "update.failed.downloadNetwork":
+    "The download of gitool {{version}} stopped: GitHub could not be reached.",
+  "update.failed.downloadUnreadable":
+    "The download of gitool {{version}} is not an app gitool can install.",
+  "update.failed.badSignature":
+    "The download of gitool {{version}} is not signed with gitool's key, so it was not installed.",
+  "update.failed.download": "Could not download gitool {{version}}.",
+  "update.failed.install": "gitool {{version}} could not be installed; this copy is unchanged.",
+  /** Tooltip heading above the error's own words (in English). */
+  "update.failed.detail": "What the updater said",
+
+  // @where Updates: the one button beside the line (Settings › About) and the update dialog's main button
+  /** Narrow: a button of fixed width. */
+  "update.action.check": "Check now",
+  /** Narrow: a button of fixed width. */
+  "update.action.download": "Download",
+  /** Narrow: a button of fixed width. Installs the downloaded version and starts gitool again. */
+  "update.action.restart": "Restart to update",
+  /** Narrow: a button of fixed width. */
+  "update.action.retry": "Try again",
+  /** Narrow: a button of fixed width. Opens the newest release's page on GitHub in the browser. */
+  "update.action.releasePage": "Open release page",
+
+  // @where Updates: the status pill at the foot of the window after "Restart to update" did not restart, after a download, or when a button's request failed
+  /** {{operations}}: a list like "a pull and a commit" (update.operation.*), joined by the language's own list format. */
+  "update.restart.busy": "Not restarted: waiting for {{operations}} to finish",
+  "update.restart.dialogOpen":
+    "Another dialog is open and what is in it would be lost; click again to restart",
+  /** The update was not downloaded completely after all (rare); the line beside the button says where updating stands. */
+  "update.restart.notReady": "Not restarted: the update is not ready",
+  /** The line beside the button then says why (update.state.cannotReplace). */
+  "update.restart.cannotReplace": "Not restarted: this copy of gitool cannot replace itself",
+  /** {{reason}}: the error's own words, in English. */
+  "update.restart.error": "Could not restart: {{reason}}",
+  /** {{reason}}: the error's own words, in English. */
+  "update.announce.releasePageNotOpened": "Could not open the release page: {{reason}}",
+  /** gitool itself could not start a check or a download (before GitHub was asked at all). {{reason}}: the error's own words, in English. */
+  "update.announce.notAsked": "Could not start the check or download: {{reason}}",
+  /** A download finished by itself, wherever the person is. {{version}}: like 1.2.3. */
+  "update.announce.ready": "gitool {{version}} is downloaded; restart to update",
+  /** An operation a restart waits for, as an item of update.restart.busy's list. */
+  "update.operation.fetch": "a fetch",
+  "update.operation.pull": "a pull",
+  "update.operation.push": "a push",
+  "update.operation.merge": "a merge",
+  "update.operation.openPullRequest": "a pull request being opened",
+  "update.operation.stage": "staging",
+  "update.operation.unstage": "unstaging",
+  "update.operation.commit": "a commit",
+
+  // @where Updates: the small pill at the end of the sidebar's Settings row when a new version is known, and the dialog it opens
+  /** Narrow: a pill a few letters wide at the end of the Settings row. */
+  "update.pill.label": "Update",
+  /** Tooltip of the pill. {{version}}: like 1.2.3. */
+  "update.pill.tooltip": "gitool {{version}} is available",
+  /** The dialog's title. {{version}}: like 1.2.3. */
+  "update.dialog.title": "gitool {{version}}",
+  /** {{date}}: a date in the interface's language. */
+  "update.dialog.released": "Released {{date}}",
+  /** Heading above the release's notes, which are shown as written (in English). */
+  "update.dialog.notes": "Release notes",
+  "update.dialog.noNotes": "This release has no notes.",
+  "update.dialog.later": "Later",
 } as const

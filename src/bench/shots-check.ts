@@ -19,6 +19,7 @@ import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 import type { RepositoryPullRequests } from "@/lib/bindings/RepositoryPullRequests"
 import type { SessionRoot } from "@/lib/bindings/SessionRoot"
 import type { TaskStatus } from "@/lib/bindings/TaskStatus"
+import type { UpdateState } from "@/lib/bindings/UpdateState"
 
 /**
  * The `shots` self-test: walks the pages on a synthetic sample and saves a picture of the
@@ -555,6 +556,47 @@ async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) 
   await snap("detail", "conflict")
 }
 
+/** Sets the update state whole and waits for About to show it. */
+async function showUpdate(state: UpdateState) {
+  await backend.selftestUpdateSet({ state, repository: "someone/something" })
+  await waitFor(
+    `the About line to say ${state.state}`,
+    () => one(`[data-about] [data-update-line="${state.state}"]`) !== null
+  )
+}
+
+/**
+ * Settings › About, the sidebar's pill and the update dialog, in states set whole (a self-test
+ * asks no network; `update` checks the states as they follow each other). Ends with updates
+ * off again, as a self-test starts.
+ */
+async function aboutStates() {
+  log(`${scheme}: About`)
+  const release = {
+    version: "0.2.0",
+    notes:
+      "Changes since v0.1.0:\n\n- Restart to update from Settings or the sidebar\n- Stage a folder from the file tree\n- Fix the file name at the top of the diff",
+    date: "2026-12-01T10:00:00.000Z",
+  }
+  // Set before scrolling: a build that updates itself has one row more than a self-test.
+  await showUpdate({ state: "upToDate", checkedAt: new Date(2026, 11, 8, 14, 5).getTime() })
+  const about = await element("the About section", "[data-about]")
+  // A wheel first, as a person scrolls: the page keeps its place otherwise (src/features/scroll).
+  about.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
+  about.scrollIntoView({ block: "end" })
+  await snap("settings", "about-up-to-date")
+  await showUpdate({ state: "ready", release })
+  await element("the sidebar's pill", '[data-update-pill="ready"]')
+  await snap("settings", "about-ready")
+  press(await element("the sidebar's pill", '[data-update-pill="ready"]'))
+  await element("the update dialog", '[data-dialog="update"]')
+  await snap("update", "dialog")
+  await closePopups()
+  await showUpdate({ state: "disabled", reason: "localBuild" })
+  await snap("settings", "about-local-build")
+  await showUpdate({ state: "disabled", reason: "offline" })
+}
+
 async function otherPages(router: AnyRouter, args: ShotsArgs, _sample: number) {
   log(`${scheme}: a diff git cannot read`)
   await go(router, "/diff", undefined, { repo: args.notARepository })
@@ -597,6 +639,8 @@ async function otherPages(router: AnyRouter, args: ShotsArgs, _sample: number) {
   // off whatever the preference says.
   await pollUntil(() => document.documentElement.dataset["motion"] === undefined, 2000)
   document.documentElement.dataset["motion"] = "reduce"
+
+  await aboutStates()
 
   log(`${scheme}: an empty archive`)
   await go(router, "/archive")
@@ -1492,6 +1536,20 @@ async function stagingPhase(router: AnyRouter, queryClient: QueryClient, args: S
     press(await element("the staged files' fold", '[data-fold-toggle="staged-files"]'))
     await sleep(300)
     await snap("staging", "commit")
+    // A first line past 72 characters: its count on the label's line, why in its tooltip.
+    if (field instanceof HTMLTextAreaElement) {
+      typeInto(
+        field,
+        "Keep the sample's lines in step with what the pictures tick, one line after the other\n\nTicked from the pictures."
+      )
+      hover(await element("the first line's count", "[data-summary-length]"))
+      await element("its tooltip", "[data-slot=tooltip-content]")
+      await snap("staging", "commit-long-summary")
+      leave(await element("the first line's count", "[data-summary-length]"))
+      // Not by Escape (closePopups): that would close the dialog too.
+      await waitFor("its tooltip to go", () => one("[data-slot=tooltip-content]") === null, 5000)
+      typeInto(field, "Keep the sample's lines in step\n\nTicked from the pictures.")
+    }
     press(await element("Commit", '[data-action="operation-confirm"]'))
     await waitFor("the commit to be made", () => one('[data-dialog="operation"]') === null, 30_000)
     await element("the status pill", "[data-status-pill]")

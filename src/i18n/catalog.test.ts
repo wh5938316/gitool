@@ -27,6 +27,8 @@ const englishKeys = Object.keys(english)
 const SAME_AS_ENGLISH: ReadonlySet<string> = new Set<string>([
   // Two values and a space: nothing in it is a word.
   "sessions.time.whatAndWhen",
+  // The app's name and a version number.
+  "update.dialog.title",
 ])
 
 const isCount = (holder: string) => placeholderName(holder) === "count"

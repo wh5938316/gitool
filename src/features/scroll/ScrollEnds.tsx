@@ -90,7 +90,7 @@ export function ScrollEnds({ scroller }: { scroller: HTMLElement | null }) {
   }
 
   const button =
-    "flex h-6 w-[26px] items-center justify-center rounded-lg text-fg-2 outline-none hover:bg-pill-hover hover:text-fg aria-disabled:bg-transparent aria-disabled:text-faint [&_svg]:size-3.5"
+    "flex h-6 w-[26px] items-center justify-center rounded-lg text-fg-2 hover:bg-pill-hover hover:text-fg aria-disabled:bg-transparent aria-disabled:text-faint [&_svg]:size-3.5"
   return (
     <div
       ref={box}

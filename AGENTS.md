@@ -7,7 +7,7 @@
 - `crates/gitool-core`：git、会话、存储的全部逻辑。**不能依赖 Tauri**，这样不开窗口也能测。
 - `src-tauri`：薄壳。命令只做参数转换和转发，值得测试的东西都放进核心 crate。
 - `src/lib/backend.ts`：页面调后端的唯一入口，每个命令一个带类型的函数。新增或删除命令时，`src-tauri/src/lib.rs` 的 `generate_handler!` 和这里要一起改，`tests/backend-commands.test.ts` 会检查。
-- `src/lib/bindings`：`cargo test` 用 ts-rs 生成的类型，不要手改。给传到页面的 Rust 类型加 `#[derive(TS)]` 和 `#[ts(export)]`。
+- `src/lib/bindings`：`cargo test` 用 ts-rs 生成的类型，不要手改。给传到页面的 Rust 类型加 `#[derive(TS)]` 和 `#[ts(export)]`。类型名在整个工作区里必须唯一：生成的文件按类型名命名，同名的会互相覆盖（更新模块的 `Step` 就盖掉过操作模块的 `Step.ts`，所以它叫 `UpdateStep`）。
 
 ## 必须遵守
 
@@ -17,11 +17,12 @@
 - **agent 会话目录只读**（`~/.claude`、`~/.codex`、Desktop 的 `claude-code-sessions` 等扫描根）：扫描器绝不往里写。测试、自测、样本一律用手写合成的目录树放在系统临时目录，靠可配置的扫描根指过去；自测模式下索引器不会自己扫描（`Schedule::manual()`），自测必须先 `sessionRootsSet` 再 `sessionScan`。会打开设置页的自测也要先 `sessionRootsSet`（合成目录或空数组）：设置页会查每个扫描根是否存在，而默认的扫描根是本人的目录。在真实目录上测性能只能用 `examples/sessions.rs scan`，数据库放临时目录、跑完删除，只输出汇总数字；它的输出和扫描摘要（`ScanSummary`）都只有计数，不要往里加路径、id、标题或错误原文。
 - **会话的归属不入库**：会话属于哪个仓库、任务、位置，每次查询时对着 `git worktree list` 和分支列表现算（`sessions::for_repository`），库里只存扫到的事实和手动绑定。
 - **改仓库的操作只有一个入口**：fetch、pull、push、合并、开 PR 一律经 `operations::preview`（只读）和 `operations::run`。`run` 接收预览时读到的快照，执行前重读一遍，有任何不同就拒绝。每一步的命令用 `git::step_command` 加 `prompt_free` 构造（没有终端、不等编辑器和提示），gh 一律经 `github::gh_command`。预览显示的命令和执行的命令出自同一个 `plan()`。不要在别处拼会写仓库或联网的命令，也不要加任何形式的强推。
-  - **保留更改并拉取**（`Operation::Pull { keep_changes }`，`operations/keep.rs`；负责人 2026-12-08 同意做成受限的形态）：普通拉取在**确定** git 会因为快进要覆盖未提交的改动而拒绝时，预览里直接拦下并给出这个选项；拿不准的一律不拦、照原来只警告，由 git 自己决定。这个选项只在预测能干净放回时提供：预览用 `merge-tree` 在系统临时目录里自己的对象库和 index 上只读地算，不写仓库。不提供的情况逐条说明：有任何已暂存的内容或 `add -N` 的条目（git 的 autostash 放回时不保留已暂存和未暂存的区分）、仓库会运行 `post-merge` hook（它运行时改动是移开的状态）、未跟踪的文件挡路、两边都改了却不能按内容合并、遗留的 `MERGE_AUTOSTASH`、git 低于 2.38。执行的命令是 `merge --ff-only --autostash <预览时的提交>`，不自己拼 stash 三步；fetch 之后上游不是预览时那个提交就停下。git 在放回冲突时退出码仍是 0，所以执行完不看退出码，读分支、`MERGE_AUTOSTASH`、新增的 stash 和未合并的条目来判断结局。不要放宽成“撞了也拉”：应用里没有解决冲突和管理 stash 的界面。
+  - **保留更改并拉取**（`Operation::Pull { keep_changes }`，`operations/keep.rs`；负责人 2026-12-08 同意做成受限的形态）：普通拉取在**确定** git 会因为快进要覆盖未提交的改动而拒绝时，预览里直接拦下并给出这个选项；拿不准的一律不拦、照原来只警告，由 git 自己决定。这个选项只在预测能干净放回时提供：预览用 `merge-tree` 在系统临时目录里自己的对象库和 index 上只读地算，不写仓库。已暂存的内容和文件夹里的一样时照样提供，但带一条警告：拉取之后它们按文件夹里的样子回来，不再是已暂存的，要重新暂存（git 的 autostash 放回时不保留已暂存和未暂存的区分；负责人 2026-12-08 选的，原话“选2”）。不提供的情况逐条说明：暂存之后又改过或撤掉的内容（放回时会丢掉其中一份）、`git rm --cached` 而文件还在、`add -N` 的条目、仓库会运行 `post-merge` hook（它运行时改动是移开的状态）、未跟踪的文件挡路、两边都改了却不能按内容合并、遗留的 `MERGE_AUTOSTASH`、git 低于 2.38。执行的命令是 `merge --ff-only --autostash <预览时的提交>`，不自己拼 stash 三步；fetch 之后上游不是预览时那个提交就停下。git 在放回冲突时退出码仍是 0，所以执行完不看退出码，读分支、`MERGE_AUTOSTASH`、新增的 stash 和未合并的条目来判断结局。不要放宽成“撞了也拉”：应用里没有解决冲突和管理 stash 的界面。
   - 暂存、取消暂存、提交也是这个入口里的操作（`Operation::Stage`、`Unstage`、`Commit`）。暂存和取消暂存在界面上不弹确认框，经 `operations::run_now`（先 preview、再用那份快照 run，所以读两遍）；提交照常先预览、确认。不要在别处写索引。
   - 页面只传位置和指纹（哪个文件、旧侧或新侧的行号），不传补丁文本。暂存的内容由核心拼出新版本（`staging/lines.rs`），用 `git hash-object -w` 和 `git update-index --index-info` 写入，不要改用补丁加 `git apply`。
   - `diff.rs` 的 `UNCOMMITTED_PINNED`（Uncommitted 目标钉死的 diff 选项）不要随手改：页面画的 diff 和核心暂存时读的 diff 必须逐行一致。
   - 提交不加 `--no-verify`、`--amend`、`--allow-empty`、`-a`；`index.lock` 被占时失败一次并带回 git 的原话，不重试，不碰锁文件。
+  - 提交对话框里 ⌘↩ 等于点了底部的主按钮（负责人 2026-12-08 要的）：能不能点由 `src/features/operations/model.ts` 的 `canConfirm` 一处判断，按钮的点击和快捷键调的是 `runner.ts` 里同一个 `pressConfirm`，页面上没有第二条提交的路径，不要另写。输入法组字中、重复按键、带别的修饰键都不触发；别的操作的对话框没有这个快捷键。说明第一行超过 72 个字（按字素数，`commit-message.ts`）时标签那一行右端出现计数，只提醒、不拦，不占布局。
   - **打勾的交互**（`src/features/staging`，负责人 2026-12-08 边试边定的，照 GitHub Desktop）：右侧 diff 里行号那一格本身就是开关，已暂存是强调色底加对号，未暂存是灰底，代码一侧照旧红绿；按下就切换这一行、不等松开，按着拖过的行一起变（往回拖会缩回去），松开时合成一次 `run_now` 发出，不需要任何修饰键，也不带“配对的那一行”。每一块左边一条窄条管整块；新增、删除、未跟踪的文件整个算一块。按住 Shift 是区间（点行号是同一文件里的行，点窄条是块、可以跨文件，左侧列表里是文件）。左侧列表每个文件只有一行和它的三态勾，不展开出块，也不放“只能整个文件勾”的提示；列表默认是树形，文件夹行也有三态的勾（管它下面全部文件，不管折叠没有），表头有全选的勾，这两种都合成一次操作。右侧没有任何 checkbox：没有行可点的文件（二进制、只改权限、空文件）在文件标题下面有一行占位，左侧是和普通行一样的窄条和行号格开关，右侧写这是什么（`src/features/diff/placeholder.ts` 在文件交给 diff 之前给它加一行替身改动行，只有 Uncommitted 视图这样做）；内容和权限都改了的文件，权限单独占第一行之前的一行（用库的插行接口）。负责人的原话是“右侧不要用一堆checkbox”和“不要用checkbox，可以在文件标题下放一个占位空间，左侧和普通文本一样”。
   - 勾的状态只按核心读回的画，不做乐观更新；唯一的例外是按行号（含拖动）和按权限那一行：按下就画成切换后的样子，暂存进行中也按目标状态画，读回之后按真实状态画，被拒绝就退回（否则松开时会闪一下，负责人指出过）。在这个文件以外松开、窗口失焦、按 Escape、按着时 diff 被重读，都什么也不发（`drag.ts` 是不碰 DOM 的状态机）。拖动中只给已画出的格子加属性，不读布局、不重画。打勾按顺序一个个执行，每个都用上一个做完后重读的列表来决定做什么、带哪个指纹（`controller.ts`）；重读不接已经在进行中的读取。打勾不能让 diff 重载，也不调 `afterOperation`。
   - 行上的标记只在 `src/features/staging/line-marks.ts` 里用 `@pierre/diffs` 没写进文档的行装饰钩子，所以这个库锁了精确版本，升级前先确认钩子还在（`line-marks.test.ts` 会在它消失时失败；运行时找不到就退回只按文件和块勾）。标记里的对号和减号用 CSS 遮罩画，是“图标只用 `icons.tsx` 的组件”唯一的例外：shadow root 里用不了组件，路径数据出自 Nucleo micro 的 `check` 和 `minus`，用脚本核对过。
@@ -37,11 +38,30 @@
   - 自测里“装了哪些终端”是固定的合成名单（`Installed::synthetic`），否则截图里会出现这台机器上装了什么。
   - 两条链接都不是有文档承诺的稳定接口：`claude://resume` 是负责人观察到可用的，官方文档只在 “Couldn't open Claude Desktop” 那条报错示例里出现，等价做法是 `claude --desktop --resume <id>`；`codex://threads/<id>` 写在 Codex 文档 Commands 页的 Deep links 里。Warp 运行 `.command` 有文档（Files and links 页的 Scripts），其余终端的行为只在各自的源码里读到。
   - 自测在合成的 home 下跑：窗口里 Desktop 起的只有 D2（Desktop 有索引、没有 transcript）、Codex 的只有 `sessions-ui` 的 runner 写进合成 `~/.codex` 的 CX 有这一项；终端起的会话都有（恢复命令里带着配置目录）。
+- **推送一个新的版本号就是发布**（`.github/workflows/release.yml`、`scripts/release/`，2026-12-08；负责人的原话：“让github增加action，main更新根据是否有版本号增加，编译mac文件可供下载”）：每次推送到 `main`，workflow 先在 Linux 上判断，版本没有对应的 `v<版本>` tag 就在 macOS 上构建、把 dmg 发布成这个仓库的 release（发布时才生成 tag），仓库 2026-12-08 起是公开的，发布包谁都能下载（公开仓库用标准 runner 不计费）。所以没有负责人同意不改版本号。
+  - 版本号写在五处（`src-tauri/tauri.conf.json` 为准，`package.json`、`Cargo.toml` 的 workspace 版本、`Cargo.lock` 里两个包），只用 `node scripts/release/set-version.ts <版本>` 改，不手改；只收纯数字的 `MAJOR.MINOR.PATCH`。`tests/release.test.ts` 检查五处一致，和 workflow 里跑的是同一份代码（`scripts/release/version.ts`，不 import `node_modules` 里的东西，CI 不装依赖就能跑）。
+  - workflow 的规矩由 `tests/release-workflow.test.ts` 按文本检查：action 只用 `actions/*`、一律钉到提交 SHA、行尾注释写版本（SHA 现查：`gh api repos/<o>/<r>/git/ref/tags/<tag>`，带注释的 tag 要再解一层）；顶层 `permissions: {}`，每个 job 只给要用的；`run:` 里不写 `${{ }}`，值经 `env:` 传；不用缓存；并发组在 workflow 一级（判断只看 tag，而草稿在发布前没有 tag，所以后一次运行必须等前一次发布完）。逻辑写进 `scripts/release/` 里能测的函数，workflow 只调用。
+  - 只用于发布的设置放在 `src-tauri/tauri.release.conf.json`，经 `--config` 合并。不要起名叫 `tauri.macos.conf.json`：那个名字会被自动合并进每一次构建，包括 `--no-bundle`。`minimumSystemVersion`（现在 14.0）跟着 `vite.config.ts` 的 `build.target`（`safari17`）走，两处一起改。
+  - 本机打包只能用 `CI=true pnpm tauri build --bundles app,dmg --config src-tauri/tauri.release.conf.json`：不带 `CI=true`，打 dmg 的脚本会用 AppleScript 驱动 Finder。打完删掉 `target/release/bundle`（否则系统里登记出第二个 gitool.app），再跑一遍 `pnpm tauri build --no-bundle` 让 `target/release/gitool` 回到平时的构建。不要用 `open` 或双击打开打出来的 `.app`；要验证它能启动，经 runner：`GITOOL_SELFTEST_APP=<.app 里的二进制> node bench/launch.mjs ping`。
+  - 不要手动建名为 `v<版本>` 的草稿 release（workflow 发布前会删掉同名草稿），也不要给还没发布的版本手动打 tag（workflow 会当它已经发布而跳过）。
+  - 包是 ad-hoc 签名、没有公证（负责人没有 Apple 开发者账号），只出 Apple Silicon。**更新包只在 `src-tauri/tauri.release.conf.json` 里有公钥时才出**（只用 `scripts/release/enable-updates.ts` 写入，不手改；负责人 2026-12-08 生成了密钥、存了两个 secret、写入了公钥，所以**现在是开着的**，下一次发布就带更新包。这个文件开着时 `createUpdaterArtifacts` 必须是 `bundle` 里最后一项、`plugins` 是最外层最后一项，也就是命令写出来的样子：`tests/release-updates.test.ts` 逐字节比较，要加别的设置就加在它们前面。本机带打包的构建从此要私钥才能跑，私钥只在负责人手里，不要去读 `~/.tauri` 下的密钥文件）：那时构建多出 `.app.tar.gz` 和 `.sig`，发布多一个 `latest.json`，所有文件随草稿传完、核对过大小才发布。workflow 只有两个 secret（`TAURI_SIGNING_PRIVATE_KEY` 和它的密码），只出现在构建那一步的 `env:`；有公钥而没有私钥时构建直接失败。触发方式只有推送到 `main` 和手动运行，不要加 `pull_request` 之类的触发（仓库是公开的）。这些由 `tests/release-workflow.test.ts` 按文本检查。
+- **应用内更新只经 `update.rs`**（核心 `crates/gitool-core/src/update.rs` 管状态机、排程、资格；外壳 `src-tauri/src/update.rs` 调官方的 `tauri-plugin-updater`；2026-12-08，负责人的原话：“可以从app内进行更新，想magpie一样”）：
+  - **只有满足全部条件的进程才联网、才安装**：编译时带着发布的仓库名（workflow 注入的 `GITOOL_RELEASE_REPOSITORY`，更新源的地址也由它拼，所以 fork 的构建更新的是 fork 自己）、配置里有公钥、可执行文件在 `*.app/Contents/MacOS/` 里、不是测试也不是自测。这几条在核心的 `eligibility` 一处判断，结果是 `Target`；外壳只拿着 `Target` 才去问、只拿着 `can_replace` 给的 `Replaceable` 才安装。**不要另开一条调插件的路**：从没有打包的二进制调插件的安装会把可执行文件所在的整个目录换掉。
+  - 页面拿不到插件的命令：不给任何 `updater:*` 权限，不装插件的 npm 包，页面只经 `backend.ts` 调我们自己的命令。没有公钥的构建根本不注册插件。
+  - 只在用户点“重启以更新”时安装并重启，退出时不装。有改仓库的操作在跑时拒绝重启并说出是哪些：新的改仓库操作要在 `Updates::enter(RunningOperation)` 期间运行，否则重启不会等它。安装前停文件监听，失败就恢复。
+  - 换不了应用包时（被系统转移、只读卷、不可写）不下载、不安装，说明原因并给发布页（地址由核心拼，页面不能传）。这道检查在下载前和重启前各做一次。
+  - 失败和“换不了”由核心给原因代码，句子由页面按语言出，不要加核心产生的英文句子。发布说明是自由文本，原样显示、不翻译。
+  - 自测和截图里的“检查”“下载”是走同一个状态机演一遍（`Rehearsal`），重启在安装之前就返回，永不联网、永不安装。
+  - 读“自动检查”的设置在启动时不等数据库锁（`store::setting_in`）。
 - **大数据不走 JSON**：补丁这类内容用 `tauri::ipc::Response`（原始字节）或 `Channel` 流式传。
 - **依赖版本现查**：`npm view <包> version`、`cargo info <crate>`。Tauri 相关包锁精确版本，其余用最新稳定版。
 - **大 diff 的滚动测试默认不跑**：基准（`bench/run.mjs`）、`bench/wheel-selftest.mjs`、`bench/line-marks-selftest.mjs` 都会在侧屏开窗口滚动大 diff。负责人 2026-12-07 的原话：“后面不需要再进行大规模diff滚动测试了，不是已经过了嘛，再反复测试也没有意义，还在侧屏晃的我不舒服”。下面的具体做法是主会话据这句话定的，负责人没有逐条确认。改了 diff 的加载、渲染或滚动、认为确实可能变慢时，不要自己跑：在汇报里写明为什么想跑，由主会话去问负责人，同意了才跑一遍；没跑就在汇报里写“没有测滚动性能”。命令在 `README.md`。基准同时检查代码是否真的上了色：只看帧率会被"什么都没画"的配置骗。
 - **界面信息分层展示**（`docs/requirements.md` 的"界面"一节）：默认只显示够用的那一小部分，细节放进 tooltip、hover card、drawer。路径一律不完整显示：只显示最后一段，悬停看完整路径，点击复制并给出反馈。自测不能写用户真实的剪贴板。
 - **界面按 Magpie 的设计语言**（`docs/ui-magpie-reference.md`，令牌在 `src/index.css`）：行的操作放进行尾的 "…" 菜单（`src/components/row-menu.tsx`），右键打开同一个菜单，不要在行里排一排按钮；悬停才出现的控件也要在键盘焦点和其菜单打开时出现。自测只能检查"菜单打开时出现"：页面里造不出 `:hover`，也造不出键盘焦点（自测窗口不是 key window，`:focus` 和 `:focus-visible` 都不匹配），这两项要人按 Tab 看。菜单项做完的事用底部状态胶囊说（`announce`/`copyAndSay`）。
+- **焦点怎么画**（2026-12-08，负责人指出提交说明的输入框一聚焦边框就没了）：
+  - 键盘焦点环是 `src/index.css` 里全局的那一条（2px 强调色、偏移 1px），**只在最后一次输入是按键时画**：`<html data-input>` 由 `src/components/last-input.ts` 维护（提示用的是同一份判断，单按修饰键不算），不靠 WebKit 对 `:focus-visible` 的猜测，所以点击之后由程序移动的焦点不出环；指针状态下连 WebKit 自带的环也去掉。**要焦点环就不要写 `outline-none`**：Tailwind 4 的 `outline-none`、`outline-hidden` 把 `--tw-outline-style` 设成 `none`，同一个元素上的 `focus-visible:outline-*` 全部失效，全局的环也被盖掉。需要不同的环时只改 `focus-visible:outline-offset-*`。`tests/focus-ring.test.ts` 查写在一起的情况；查不到的是类名放在常量里到调用处才拼起来的、经 `className` 传进去的。只写 `outline-none` 的地方应当是有意不画环的（对话框、抽屉、弹层、菜单和菜单项）。
+  - 文本框（`src/components/ui/input.tsx` 的 `Input`、`Textarea`，共用 `FIELD`）不画环：聚焦时边框留着、变成强调色，外面加 3px 的柔光（`shadow-field-glow`，标为无效时是错误色的那一个），照 Magpie 自己的文本框；用 `:focus` 不用 `:focus-visible`。盒子的尺寸和文字的位置聚焦前后不变。不要再写“聚焦时边框变透明”。放进带 `overflow` 的容器时四周要留出 3px（折叠面板 `.mp-collapse` 是 `overflow: hidden`，设置页的折叠为此把面板外扩了 4px）。
+  - 这些在自测里都看不到（造不出键盘焦点，`:focus` 也不匹配），要人点进去、按 Tab 看。
 - **提示只在悬停和键盘焦点时出现**：`src/components/ui/tooltip.tsx` 只在最后一次输入是按键时才让“获得焦点”打开提示（悬停照常），所以点击之后由程序移动的焦点不会弹提示；别在别处另写一套。抽屉、对话框打开时的初始焦点不要放在带提示的元素上（会话抽屉放在抽屉本身）。负责人 2026-12-07 指出过：打开会话抽屉，第一条会话的提示自己弹了出来。悬停卡片（HoverCard）走的是同一套焦点逻辑，还没有加这道判断。
 - **多语言**（英文、简体中文；做法、术语表和写法约定在 `docs/i18n.md`）：界面文字一律写进 `src/i18n/en.ts`（英文是源头，键和参数有类型检查），组件里用 `useTranslation()` 的 `t` 或 `<Trans>`，`.tsx` 里不 import `@/i18n` 的 `t`。模块级的文字表和 `Intl` 实例要按当前语言取，不能在模块加载时定死。
   - 中文（`src/i18n/zh-Hans.json`）只经 `scripts/i18n` 交给 Codex 的 astra 模型翻译、`merge.ts` 校验后合并，再由另开的子会话验收；不手改译文，开发的子会话也不要顺手翻。负责人 2026-12-07 的原话：“使用codex 的 astra 模型（高effort）翻译，开启的子session（opus xhigh）来验收，注意专有名词应当保留”“注意翻译要复合当地语言习惯”。调 Codex 时工作目录用 `mktemp -d` 的随机目录，只发界面文字、术语表和规则。
@@ -50,6 +70,7 @@
   - 中文条目里占位符旁一律写一个空格，值以汉字开头或结尾时由 `src/i18n/spacing.ts` 在运行时去掉；`interpolation.escapeValue` 是 `true` 加自定义的 hook（不做 HTML 转义），不要改回。会话名、提交标题这类自由文本的占位符叫 `{{session}}`、`{{subject}}`，在中文里必须放在“”里或冒号后面。窄位置的条目注释以 `Narrow:` 开头，只有它们有宽度限制。
   - 状态胶囊用 `copyAndSay` 传整句。新文字写成整句加参数，不拼碎片；有分支的句子放在 `.ts` 里一个函数出一整句（`src/features/staging/sentences.ts`）。
   - 核心 crate 产生的句子（操作对话框的说明、拒绝的原因、操作后的提示、错误原文）和原生菜单栏现在仍是英文；页面把核心原话嵌进自己句子的地方列在 `docs/i18n.md` 里。系统文件夹选择框的标题跟界面语言。画进 diff 里的文字（没有行可点的文件的占位行、文件模式那一行、“暂存内容对不上”的说明行）也跟着语言走：切换时只把这几种行重做一遍，不重读 git，做法写在 `docs/i18n.md`。
+- **仓库是公开的**（负责人 2026-12-08 改的）：推送的任何东西所有人都看得到，提交前照旧扫一遍个人信息（用户名、带用户名的路径、邮箱、真实的仓库名和会话 id、令牌）。Nucleo 的图标在公开的源文件里不能超过 100 个，并且要带版权声明（`docs/requirements.md` 的“界面”一节）。
 - **图标只用 `src/components/icons.tsx` 里的 Nucleo micro 组件**（20px 网格、2px 描边）。不要再装 lucide 或别的图标库，不要混用 Nucleo 的其他家族，不要自己画，不要给图标传 `strokeWidth`；尺寸靠 `size-*` 或父级的 `[&_svg]` 规则。
   - 加新图标：在本机 Nucleo 安装的 micro 家族数据（`~/.nucleo/skills/micro/icons.json`）里按 label 找；组件名是 label 的 PascalCase 加 `Icon`（`code-branch` 是 `CodeBranchIcon`）；元素和属性原样搬，只把 SVG 属性名换成 JSX 写法，保留 `data-color="color-2"`。用脚本搬、用脚本逐字核对，不手敲路径；脚本放临时目录、不进仓库；仓库里的文件不出现带用户名的路径，只放用到的图标。机器上没有 Nucleo 安装时停下来问，不要换别的来源。
   - shadcn 命令行生成的组件带 `lucide-react` 引用（`components.json` 的 `iconLibrary` 仍是 lucide）。生成后把引用换成 `@/components/icons` 里对应的组件；项目里没有 lucide-react，漏换时类型检查会报错。
@@ -95,7 +116,7 @@ node bench/launch.mjs ping
 - 基准、wheel、line-marks 这三个滚动大 diff 的测试默认不跑，见上面“大 diff 的滚动测试默认不跑”。负责人同意跑的时候：跑一遍；没达标、要判断是不是变慢了，再问一次能不能用两个构建交替着比，不要拿单独的一遍下结论（同一个构建在忙的机器上 p95 会在 18 到 22 ms 之间摆动）。
 - 其他自测也会在侧屏开窗口：只跑和改动有关的，各一遍。
 - 每次运行的原始输出连同时间、负载、对应的构建留在临时目录里并在汇报中列出，主会话读日志验收，不再整套重跑。
-- 整套自测现在包括：`ping`、`operations`、`tasks`、`ui`、`tools`、`sessions`、`sessions-ui`、`watch`、`commits`、`staging`（各自的 runner 在 `bench/`），加上截图。`line-marks` 不在其中：它是按行标记的测量，评估按行提交、改 diff 的行渲染或升级 `@pierre/diffs` 时才用，而且属于先问再跑的滚动测试。 截图那一个 runner 自己要启动应用 7 次（每套样本一次），算次数时要算进去；`--only` 可以只拍其中几段（main、states、git-missing 依次依赖，选后面的会带上前面的），`--language zh-Hans` 拍中文的一遍并报告被截断的元素和残留的英文。
+- 整套自测现在包括：`ping`、`operations`、`tasks`、`ui`、`tools`、`sessions`、`sessions-ui`、`watch`、`commits`、`staging`、`update`（各自的 runner 在 `bench/`），加上截图。`line-marks` 不在其中：它是按行标记的测量，评估按行提交、改 diff 的行渲染或升级 `@pierre/diffs` 时才用，而且属于先问再跑的滚动测试。 截图那一个 runner 自己要启动应用 7 次（每套样本一次），算次数时要算进去；`--only` 可以只拍其中几段（main、states、git-missing 依次依赖，选后面的会带上前面的），`--language zh-Hans` 拍中文的一遍并报告被截断的元素和残留的英文。
 - `watch` 自测里那 30 秒空闲期间，窗口要是从外面得到了焦点（有人点了它或切到它），TanStack 会重取查询，`idleRefreshesNothing` 就失败。这种失败先看结果里的 `idle.focusAt` 和 `watchEvents`：有焦点记录而文件事件是 0，就是这个原因，重跑那一遍。
 - 改了界面时先跑截图、自己看过、修完看得见的毛病，再跑那一遍整套自测。做会话页面时是整套跑完才看截图，看出三处毛病后整套又跑了一遍。
 - 自测的结论有四种：PASS、FAIL、VOID、INCOMPLETE。VOID 是窗口没被绘制或机器睡过，什么都没法判断（runner 退出码 3，直接启动应用时是 4）；它不算通过也不算失败，条件恢复后重跑那一遍。VOID 之前已经失败的检查仍算 FAIL。`bench/run.mjs` 在产品视图没达标时退出码是 1。
@@ -131,7 +152,7 @@ node bench/launch.mjs ping
   - diff 的条目现在带高亮缓存键（`src/features/diff/patch.ts` 的 `highlightKey`），只给 `index` 行两边都是完整对象 id 的文件设（也就是 Uncommitted），键里有两边的 id、路径、模式、块数行数和占位行的文字；别的视图的文件滚出视口再滚回来仍要重新分词。缓存是库自带的最近最少使用缓存，上限 100 个结果，没有另设内存上限。
 - 提交界面（2026-12-08）：
   - **应用自己读 diff 时可能写暂存区**（原有的毛病，这时才查出来）：有文件只是 stat 变了、内容没变时，带 `--no-optional-locks` 的 `git diff`、`git diff HEAD` 照样会刷新并写 index（git 2.54.0 上实测），只有 `git status` 遵守这个参数。所以上面“读操作不能写仓库”“不抢 `index.lock`”在这种情况下并不成立。复现：`cargo test -p gitool-core -- --ignored reads_never_write`；`staging` 自测里“只读时没写暂存区”一项因此只报告、不判定。试过给读操作加 `-c diff.autoRefreshIndex=false`（不能加在所有命令上，它会传给 hook）：代价是只改了 stat 的文件要由核心自己滤掉、每次读都重算哈希。怎么修等负责人定。
-  - 现在这一版交互（行号格当开关、拖动、窄条）只进过截图那一遍窗口，`staging` 自测里为它写的检查一次都没跑过：负责人 2026-12-08 叫停了那一轮（“这波不用再测试了”），靠的是他自己两个小时的试用。同一轮里没跑的还有 `ui`（含语言切换那一项）、`operations`、`tasks`、`commits`。下次动这些地方时先各跑一遍，别把那时的失败都当成新改动造成的。 之后加的文件列表（树形、图标、文件夹和表头的勾）、顶部的文件名栏、一次只读一次列表，同样没有跑过自测；staging 的样本里没有文件夹，折叠和文件夹的勾只有截图流程走得到。
+  - 现在这一版交互（行号格当开关、拖动、窄条）只进过截图那一遍窗口，`staging` 自测里为它写的检查一次都没跑过：负责人 2026-12-08 叫停了那一轮（“这波不用再测试了”），靠的是他自己两个小时的试用。同一轮里没跑的还有 `ui`（含语言切换那一项）、`operations`、`tasks`、`commits`。2026-12-08 夜里两块屏幕在线时这几项连同 `staging`、`update` 各跑了一遍，都通过（`staging` 头一遍有两项检查自己写错了，改了检查；见下面“应用内更新”里记的那次偶发）；没跑的是 `tools`、`sessions`、`sessions-ui`、`watch` 和截图里 main 以外的几段。 之后加的文件列表（树形、图标、文件夹和表头的勾）、顶部的文件名栏、一次只读一次列表，同样没有跑过自测；staging 的样本里没有文件夹，折叠和文件夹的勾只有截图流程走得到。
   - 勾或取消一个未跟踪的整文件不再让整份 diff 重读（2026-12-08：Uncommitted 的指纹把“未跟踪”和“已加入暂存区的新文件”记成同一条，`diff.rs`）。代价是刚勾上的新文件在右侧 diff 里仍排在末尾，到下一次重读才回到按路径的位置；Shift 区间因此按屏幕上 diff 的顺序走。左侧列表按路径排序，不受影响。
   - 2026-12-08 按截图里看到的问题又改了四处，改完**没有在窗口里看过**（当时只有一块屏幕在线）：不能暂存的时候（合并、rebase 进行中，有冲突）右侧不画行号格底色和窄条、按了什么也不发，有冲突的文件在列表里显示警告标记、不计入已暂存的数；窄条按行着色（已暂存强调色、未暂存灰色，12px 宽，右边留 2px 细缝），上面不再有对号和减号；暂存内容对不上任何一行的文件在第一行之前有一行说明；diff 第一个文件标题上方的 8px（`@pierre/diffs` 的 CodeView 默认 `paddingTop`）去掉了，`src/features/diff/options.ts` 的 `DIFF_LAYOUT`。没有行可点的文件的占位行和权限行负责人看过截图、确认了。还留着的：文件第一块改动不从第 1 行开始时，“N unmodified lines” 那条横栏会排在权限行和说明行上面（库不允许在它前面插东西）；说明行是一句不换行的长句，窄窗口里会让代码那一栏横向滚动；找不到行装饰钩子时占位行、权限行都不加，只能在左侧列表里整文件勾。拖动中的预览和真的勾上了一个样子，是负责人要的“按下就切换”，不改。默认视图带着行号格的底色、窄条和点击，没有测过滚动性能。
   - 顶部那条固定的文件名栏（2026-12-08）做完没有在窗口里看过，也没有测过滚动性能：栏里的标题是用库的单文件组件对一份去掉了行的文件画出来的，第一次出现时会不会有一瞬间没有样式、切换文件时会不会晚一帧，都要人看。超大文件的 “Load diff” 按钮在栏里也有一份，能点，但栏对读屏隐藏。滚得极快时内容本身仍可能有一帧停在旧位置（库的做法），栏不受影响。
@@ -140,15 +161,31 @@ node bench/launch.mjs ping
 - 多语言（2026-12-08）：
   - 中文截图拍过一遍（2026-12-08，那时提交界面还没翻）：只有会话抽屉里没有标题的会话名被截掉几个像素。之后翻的提交界面、文件列表的切换按钮都没有拍过中文截图；在真窗口里切换语言整页是否都跟着变、diff 里的占位行和文件模式那一行是否跟着变，没人看过（`ui` 的那一项没跑），WKWebView 里的 `navigator.languages` 准不准也没验证。
   - `spacing.ts` 管不到的：`<path/>` 这类标签渲染出中文名字时两边的空格；值的边缘是全角标点时。
+  - 翻译的高 effort（2026-12-08 查的，Codex CLI 0.174.0 的源码和帮助）：`scripts/i18n/translate.sh` 里 `-c model_reasoning_effort='"high"'` 的写法是对的，`--ignore-user-config` 不影响它，`high` 在 astra 支持的档位里（low、medium、high、xhigh、max、ultra；默认是 low，所以这个参数不能丢；不支持的档位会被悄悄换成较低的一档）。客户端的输出里没有任何字段回报服务端实际用的档位：不带 `--json` 时开头摘要里的 `reasoning effort` 读的是客户端自己的配置，`--json` 的事件里没有这个值；`reasoning_output_tokens` 为 0 不说明没生效。所以能证明的只到“CLI 照 high 发了请求”。查的过程中一个子会话跑过不带 `--ignore-user-config` 的 `codex debug models`，读到了本机的 Codex 配置（没有写进任何文件），已告知负责人；以后查 Codex 的问题只看 `--help`、文档和源码，不读本机配置。
   - 清点时为确认模型名试跑过一次 Codex，工作目录用了带用户名和项目名的路径，应当当作这两样已经发给了 OpenAI；已告知负责人。
   - 从中文语言环境的终端启动应用、又用 Homebrew 的 git 时，git 的报错是中文，核心识别“需要登录”“推送被拒”的关键词会失效；固定 git 的消息语言（`LANGUAGE=en`）等负责人定。
 - 图标（2026-12-07 换成 Nucleo micro）：
   - 换完后基准跑了 2 遍，两遍都以退出码 1 结束：第 1 遍默认上限视图 p95 22 ms，第 2 遍不设上限视图 p95 22 ms，其余视图和对照都是 19 ms，负载约 6，负责人自己开着的一个 gitool 也在运行。和上一个构建没有交替比过，所以没有结论。diff 相关的改动只有 `DiffStatus` 里“加载中”和“没有改动”两个图标，有文件显示出来后它们就不在页面里了。
   - 没有在应用里看过的：草稿 PR 的标记（操作样本里没有草稿 PR）、diff 加载时的转圈。它们只在图标总览图里看过。
   - `chat-bot` 在 12px 下偏糊，`id-badge` 在 14px 下和它有点像；`circle-info`、`gear`、`folder-open` 是实心的，比原来重。
+- 焦点、⌘↩、首行计数（2026-12-08）：`staging` 自测里为 ⌘↩ 和首行计数加的检查跑过、通过了；焦点的样子自测看不到。要人看的：文本框聚焦时两种配色下的样子；现在会画出来的那些焦点环（两行的链接下沿会压到下一行约 2px、对话框里折叠标题的环离裁剪边只剩 1px、侧栏和文件列表里画在里面的环会不会被高亮层盖住）；按 Escape 关掉对话框或抽屉后焦点回到原来的按钮或链接，那里现在会出现环；真实键盘上的 ⌘↩、输入法组字时按 ⌘↩；设置页的折叠外扩之后展开收起的动画。设置页两处 `Input` 传入的 `text-cap` 会让 `cn` 把 `text-fg` 去掉（原有的毛病，没改）。
+- 发布（2026-12-08）：
+  - workflow 从来没有在 GitHub 上运行过。只有推上去才知道的：macOS 构建要多久（估计 15 到 30 分钟）；runner 上 `npm i -g pnpm`、不带参数的 `rustup toolchain install`、打 dmg 的脚本是否如预期；`GITHUB_TOKEN` 能不能建 release 和 tag、列出草稿；“Re-run failed jobs” 能不能用上一次上传的 dmg。
+  - 打包出来的 `.app`（带 hardened runtime、最低系统 14.0、跑在 bundle 里）2026-12-08 经 runner 过了一遍 `ping`，能启动；那个包是界面改动之前打的。本机带打包的构建只跑过一遍（增量，73 秒），签名、Info.plist、dmg 的内容检查过。
+  - 没有人从浏览器下载过这个包：第一次打开是出现“仍要打开”还是提示“已损坏”，不知道；README 两种都写了处理办法。
+  - 先后推了两个新版本号、前一个还没开始构建时，前一个不会发布（并发组只留一个排队的运行）。
+  - 应用内更新（2026-12-08 做完，只在自测的演练里走过）：
+    - 没有验证的：真的从 GitHub 下载、真的安装并重启、更新后第一次打开时 Gatekeeper 的表现、隐私授权会不会重问。这些要发过两个版本之后在真机上才知道。窗口里没走过的：操作进行中拒绝重启、开着别的对话框时要按两次、点版本号复制、“未配置”和“不在应用包内”两句状态。
+    - **插件有一条关不掉的退路**：替换应用包失败时，它在 macOS 上会改用带管理员权限的 AppleScript 再试（弹密码框）。我们用 `can_replace` 在前面拦（被转移、只读卷、`access` 不可写、真的建一个探测目录），拦不住的有 App Management 权限、immutable 标志、检查和替换之间的竞争。要彻底去掉得给插件打补丁或向上游提，等负责人定。
+    - 签名的私钥在构建那一步的环境里，构建时运行的依赖（vite 插件、cargo 构建脚本）都读得到。
+    - 换密钥没有自动化：换了之后每个人要手动装一次新版；私钥或密码丢了也是。
+    - 仓库里存的密码 secret 和私钥对不对得上，要到第一次发布的构建才知道（对不上时构建失败，不会发布）。开着更新的状态下，`ci.ts` 的 `stage`、`latest-json`、`check-assets` 只用一次性密钥在本机走过，没有用真的密钥走过。
+    - 侧栏的“Update”药丸从发现新版本一直显示到安装中，下载失败但知道版本、或这个副本换不了自己时也显示（点开对话框说明怎么办）。
+    - `update` 自测里“位置不动”那一项是从卡片左上角量按钮和状态行的，看不出整页有没有移动。
+    - 2026-12-08 那一轮 `staging` 自测头一遍挂了 `firstFileTitleIsAtTheTopUnscrolled`（量的那一刻第一个文件的标题还没画出来），第二遍过了，原因没查到；那一轮页面根组件多挂了更新对话框和一个订阅。再出现时先看是不是量早了。
 - 操作（拉取、推送、合并、开 PR）：
   - 没有被任何测试执行过的：真的推送、真的 `gh pr create`、解析真的 `gh pr list` 输出（字段取自 `--help`，假 gh 和解析代码出自同一个作者）、真的凭证失败时的提示（关键词按 git 和 ssh 的常见输出写的）、在真实的联网步骤上点取消。第一次要在可以丢弃的仓库上试。
-  - 保留更改并拉取（2026-12-08）：对话框和菜单里的新状态从来没有在窗口里渲染过，operations 自测和截图里为它加的检查没跑过；git 的行为只在 2.54.0 上试过（2.38 到 2.53 没试）；没试过的还有 `submodule.recurse=true`、`core.fileMode=false`、Git LFS、真实仓库上预测要多久。第一次要在可以丢弃的仓库上用。核心给的说明、不提供的原因、三种结局的话都是英文。
+  - 保留更改并拉取（2026-12-08）：operations 自测里为它加的检查跑过、通过了（含已暂存内容带警告的那一项），截图里的那几张没拍；git 的行为只在 2.54.0 上试过（2.38 到 2.53 没试）；没试过的还有 `submodule.recurse=true`、`core.fileMode=false`、Git LFS、真实仓库上预测要多久。第一次要在可以丢弃的仓库上用。核心给的说明、不提供的原因、三种结局的话都是英文。
   - 合并不能取消，运行中对话框也不能关。hook 挂住时，对话框会停在那里直到 300 秒的时限。
   - 钥匙串、1Password、pinentry 这类图形授权窗口仍然可能弹出，最多等到时限。
   - “已合并”的局限：快进合并、而本机没有这个分支的 reflog 时（过期了，或分支是取来的）显示未合并；从别的任务的 tip 新建的分支，在那个任务经合并提交进了基线之后会显示已合并；PR 只查最近 200 个。400 个分支都是快进合入时，这项判断让总览多花约 70 ms。

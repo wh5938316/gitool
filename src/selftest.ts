@@ -17,6 +17,7 @@ import { type TasksArgs, runTasksCheck } from "@/bench/tasks-check"
 import { type TickArgs, runTickCheck } from "@/bench/tick-check"
 import { type ToolsArgs, runToolsCheck } from "@/bench/tools-check"
 import { type UiArgs, runUiCheck } from "@/bench/ui-check"
+import { runUpdateCheck } from "@/bench/update-check"
 import { type WatchArgs, runWatchCheck } from "@/bench/watch-check"
 import { type WheelArgs, runWheelCheck } from "@/bench/wheel-check"
 import { keepPreferencesInMemory } from "@/features/appearance/preferences"
@@ -230,6 +231,10 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const args = asRecord(config.args) as StagingArgs
       await backend.selftestReport(await runStagingCheck(router, queryClient, args))
+    } else if (config.mode === "update") {
+      // In-app updates on screen, offline: rehearsed checks, downloads and a restart
+      // (bench/update-selftest.mjs).
+      await backend.selftestReport(await runUpdateCheck(router))
     } else if (config.mode === "ticks") {
       // What a tick costs with many uncommitted files (bench/tick-selftest.mjs, a measurement
       // that is asked for before it is run), against bench/make-tick-sample.mjs's repository.

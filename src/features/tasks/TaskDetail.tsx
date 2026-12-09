@@ -195,7 +195,7 @@ function DetailTopBar({
         <Link
           to="/repos/$repoId"
           params={{ repoId: String(repositoryId) }}
-          className="max-w-48 shrink-0 truncate rounded-xs text-muted-foreground outline-none hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
+          className="max-w-48 shrink-0 truncate rounded-xs text-muted-foreground hover:text-fg"
         >
           {repositoryName}
         </Link>
@@ -474,7 +474,7 @@ export function TaskDetail({
             type="button"
             data-note-text={row.branch.name}
             onClick={() => setDetailsOpen(true)}
-            className="min-w-0 flex-1 basis-40 truncate rounded-xs text-left text-xs text-muted-foreground outline-none hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
+            className="min-w-0 flex-1 basis-40 truncate rounded-xs text-left text-xs text-muted-foreground hover:text-fg"
           >
             {note !== undefined && note.description !== "" ? (
               note.description

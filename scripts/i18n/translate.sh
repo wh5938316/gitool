@@ -19,9 +19,13 @@ T=$(mktemp -d)
 mkdir "$T/work"
 node "$here/prompt.ts" "$batch" "$T" >/dev/null || exit 1
 
+# The model and its effort, kept as written on the command line for the record (audit.txt): the
+# model's own default effort is low, so the setting must not be lost.
+model=(-m gpt-6.2-astra -c 'model_reasoning_effort="high"')
+version=$(codex --version 2>&1)
 start=$(date +%s)
 cat "$T/prompt.md" "$T/source.json" | codex exec \
-  -m gpt-6.2-astra -c model_reasoning_effort='"high"' \
+  "${model[@]}" \
   -c approval_policy='"never"' -c web_search='"disabled"' \
   -s read-only -C "$T/work" --skip-git-repo-check \
   --ephemeral --ignore-user-config --color never \
@@ -34,7 +38,12 @@ for file in prompt.md source.json schema.json events.jsonl stderr.txt out.json; 
   [ -f "$T/$file" ] && cp "$T/$file" "$keep/$file"
 done
 {
+  echo "codex: $version"
+  printf 'model arguments:'
+  printf ' %s' "${model[@]}"
+  echo
   echo "codex exit: $status, seconds: $((end - start))"
+  echo "turn.completed: $(grep '"type":"turn.completed"' "$T/events.jsonl" 2>/dev/null)"
   node "$here/audit.ts" "$T/events.jsonl"
 } >"$keep/audit.txt" 2>&1
 audited=$?

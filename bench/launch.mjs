@@ -27,6 +27,9 @@ export const ONE_DISPLAY_ENV = "GITOOL_SELFTEST_ONE_DISPLAY_OK"
  */
 export const NOT_LAUNCHED_EXIT = 5
 
+/** Another binary for `node bench/launch.mjs <check>` to launch instead of the release build. */
+export const APP_ENV = "GITOOL_SELFTEST_APP"
+
 /**
  * What `ioreg -r -k AppleClamshellState -d 1` says about the lid: "open", "closed", or
  * undefined when it names no lid (not a MacBook) or prints something else.
@@ -325,14 +328,15 @@ export function voidLine(name, reports) {
  * `node bench/launch.mjs <check>`: one gated launch of the release build with
  * `GITOOL_SELFTEST=<check>` (and `GITOOL_SELFTEST_ARGS` and the rest of this environment as
  * they are), for checks that have no runner of their own, such as `ping`. Prints the report
- * and ends with PASS (0), FAIL (1), VOID (3) or NOT LAUNCHED (5).
+ * and ends with PASS (0), FAIL (1), VOID (3) or NOT LAUNCHED (5). `APP_ENV` names another
+ * binary to launch, such as the one inside a bundled `gitool.app`.
  */
 async function main(check) {
   if (check === undefined || check.startsWith("-")) {
     console.error("usage: node bench/launch.mjs <check>")
     process.exit(2)
   }
-  const app = resolve(import.meta.dirname, "../target/release/gitool")
+  const app = process.env[APP_ENV] ?? resolve(import.meta.dirname, "../target/release/gitool")
   const report = await launchApp({
     app,
     check,

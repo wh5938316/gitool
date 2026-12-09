@@ -31,6 +31,10 @@ tauri = { version = "=3.0.0-alpha.6", features = [] }
 tauri-plugin-dialog = { version = "=3.0.0-alpha.4" }
 # In Tauri 3 the webview runtime is a direct dependency chosen in code (see src/lib.rs).
 tauri-runtime-wry = { version = "=3.0.0-alpha.6" }
+# In-app updates (src/update.rs): reads the release's latest.json, downloads the app, checks its
+# signature and swaps the bundle. Registered only in builds that carry the update key. Pinned
+# like every tauri crate.
+tauri-plugin-updater = { version = "=3.0.0-alpha.3" }
 
 # Self-test mode only: finding the built-in display to put the window on, and saving a
 # picture of the window's own web view (see src/selftest.rs). Already in the build through

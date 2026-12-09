@@ -23,6 +23,7 @@ import type { PathForm } from "@/features/paths/short-path"
 import { SessionSettings } from "@/features/sessions/SessionSettings"
 import { useSetToolPath, useTools, useWatchStatus } from "@/features/settings/queries"
 import { Fold, SettingRow, toggleFoldOnClick } from "@/features/settings/rows"
+import { AboutSection } from "@/features/update/AboutSection"
 import type { PathKind } from "@/lib/bindings/PathKind"
 import type { PathSource } from "@/lib/bindings/PathSource"
 import type { Tool } from "@/lib/bindings/Tool"
@@ -435,7 +436,7 @@ function Appearance() {
 
 /**
  * Which git and gh gitool runs, where their PATH came from, and choosing them by hand; what is
- * watched; where agent sessions are read from; the appearance.
+ * watched; where agent sessions are read from; the appearance; the version and its updates.
  */
 export function SettingsPage() {
   const { t } = useTranslation()
@@ -467,6 +468,7 @@ export function SettingsPage() {
         <Watching />
         <SessionSettings />
         <Appearance />
+        <AboutSection />
       </PageView>
     </>
   )

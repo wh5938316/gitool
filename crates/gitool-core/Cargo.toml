@@ -23,6 +23,9 @@ process-wrap = { version = "11.0.0", default-features = false, features = [
   "std",
   "process-session",
 ] }
+# Whether the app bundle can be replaced by an update (see src/update.rs): access(2) and
+# statvfs(2) without unsafe code. Already in the build through tempfile.
+rustix = { version = "1.1.6", features = ["fs"] }
 # Bundled SQLite: the app does not depend on whatever libsqlite3 the system has.
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

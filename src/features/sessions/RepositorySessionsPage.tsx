@@ -86,7 +86,7 @@ function GroupHead({
             to="/repos/$repoId/task"
             params={{ repoId: String(repositoryId) }}
             search={{ branch: item.groupKey }}
-            className="min-w-0 truncate rounded-xs decoration-faint underline-offset-[3px] outline-none hover:underline focus-visible:outline-2 focus-visible:outline-tint"
+            className="min-w-0 truncate rounded-xs decoration-faint underline-offset-[3px] hover:underline"
           >
             {item.groupKey}
           </Link>
@@ -299,7 +299,7 @@ export function RepositorySessionsPage({
           <Link
             to="/repos/$repoId"
             params={{ repoId: String(repository.id) }}
-            className="max-w-48 shrink-0 truncate rounded-xs text-muted-foreground outline-none hover:text-fg focus-visible:outline-2 focus-visible:outline-tint"
+            className="max-w-48 shrink-0 truncate rounded-xs text-muted-foreground hover:text-fg"
           >
             {repository.name}
           </Link>

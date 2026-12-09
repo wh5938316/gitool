@@ -2,6 +2,7 @@
 //! lives there.
 
 mod selftest;
+mod update;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,9 @@ use gitool_core::status::{self, LocationStatus};
 use gitool_core::store::{self, Store, TaskNote, TaskStatus};
 use gitool_core::terminal::{self, TerminalApp, TerminalChoice};
 use gitool_core::tools::{self, Resolution, Tool, ToolsReport};
+use gitool_core::update::{
+    Rehearsal, RestartAnswer, RunningOperation, UpdateInfo, UpdateState, auto_check_value,
+};
 use gitool_core::watch::{ChangeBatch, WatchStatus, WatchedRepository, Watcher};
 use tauri::Manager;
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
@@ -407,6 +411,9 @@ async fn operation_run(
     folder: Option<PathBuf>,
 ) -> Result<RunResult, String> {
     let path = operation_target(app.clone(), id, folder).await?;
+    // Until it ends, a restart into an update waits (and says for what).
+    let updates = app.state::<update::Updates>();
+    let _running = updates.enter(RunningOperation::of(&operation));
     let cancel = Cancel::new();
     locked(&app.state::<AppState>().runs).insert(run, cancel.clone());
     let handle = app.clone();
@@ -440,7 +447,9 @@ async fn operation_run_now(
     folder: PathBuf,
     operation: Operation,
 ) -> Result<RunResult, String> {
-    let path = operation_target(app, id, Some(folder)).await?;
+    let path = operation_target(app.clone(), id, Some(folder)).await?;
+    let updates = app.state::<update::Updates>();
+    let _running = updates.enter(RunningOperation::of(&operation));
     blocking(move || {
         Ok::<_, String>(operations::run_now(
             &Context::current(),
@@ -450,6 +459,92 @@ async fn operation_run_now(
         ))
     })
     .await
+}
+
+/// The app's version and build, and where updating stands (see update.rs).
+#[tauri::command]
+fn update_info(app: tauri::AppHandle) -> UpdateInfo {
+    let version = app.package_info().version.to_string();
+    app.state::<update::Updates>().info(version)
+}
+
+/// Sends every update state to `on_state` from now on, the current one first. A second
+/// subscription (the page reloaded) replaces the first.
+#[tauri::command]
+fn update_subscribe(app: tauri::AppHandle, on_state: Channel<UpdateState>) {
+    app.state::<update::Updates>().subscribe(on_state);
+}
+
+/// Checks for a newer release now, when a check may start (and downloads what it finds);
+/// answers the state.
+#[tauri::command]
+fn update_check(app: tauri::AppHandle) -> UpdateState {
+    update::start_check(&app)
+}
+
+/// Downloads the update found again, after a download or an install failed.
+#[tauri::command]
+fn update_download(app: tauri::AppHandle) -> UpdateState {
+    update::start_download(&app)
+}
+
+/// Installs the downloaded update and restarts, unless an operation is running. The file
+/// watcher stops just before installing (and starts again if installing fails).
+#[tauri::command]
+async fn update_restart(app: tauri::AppHandle) -> Result<RestartAnswer, String> {
+    blocking(move || {
+        let stop = || drop(locked(&app.state::<AppState>().watcher).take());
+        let start = || start_watching(&app);
+        Ok::<_, String>(update::restart(&app, stop, start))
+    })
+    .await
+}
+
+/// Turns automatic update checks on or off, and keeps the choice.
+#[tauri::command]
+async fn update_auto_set(app: tauri::AppHandle, on: bool) -> Result<(), String> {
+    with_store(app.clone(), move |store| {
+        store
+            .set_setting(
+                gitool_core::update::AUTO_CHECK_SETTING,
+                auto_check_value(on),
+            )
+            .map_err(|error| error.to_string())
+    })
+    .await?;
+    app.state::<update::Updates>().set_auto(on);
+    Ok(())
+}
+
+/// Opens the newest release's page (built in the core from the repository the build knows) in
+/// the browser. In a self-test it opens nothing and gives the address back.
+#[tauri::command]
+async fn update_open_release_page(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let url = app
+        .state::<update::Updates>()
+        .release_page()
+        .ok_or("this build does not know where its releases are")?;
+    if selftest::active() {
+        return Ok(Some(url));
+    }
+    blocking(move || gitool_core::opener::open_url(&url)).await?;
+    Ok(None)
+}
+
+/// Self-tests only: sets the update state whole, what checks and downloads rehearse instead
+/// of asking the network, and the repository whose release page is named.
+#[tauri::command]
+fn selftest_update_set(
+    app: tauri::AppHandle,
+    state: Option<UpdateState>,
+    rehearsal: Option<Rehearsal>,
+    repository: Option<String>,
+) -> Result<(), String> {
+    if !selftest::active() {
+        return Err("only in a self-test".into());
+    }
+    app.state::<update::Updates>()
+        .rehearse(state, rehearsal, repository)
 }
 
 /// Stops a running operation at its network step (fetching, pushing); other steps run to
@@ -957,14 +1052,24 @@ async fn session_roots_set(
 pub fn run() {
     let mut context = tauri::generate_context!();
     selftest::adjust_config(context.config_mut());
+    let updates_configured = update::configured(context.config());
     let builder = tauri::Builder::default();
     // A self-test must not take the keyboard from the app in front (see selftest.rs);
     // a normal launch activates as it always has.
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(!selftest::active());
-    builder
+    let builder = builder
         .runtime(tauri_runtime_wry::Wry::default())
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_dialog::init());
+    // The updater only in a build that carries the update key (the release configuration's):
+    // it does not start without one. The page gets none of its commands (no `updater:`
+    // permission); updating goes through update.rs.
+    let builder = if updates_configured {
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+        builder
+    };
+    builder
         .invoke_handler(tauri::generate_handler![
             ping,
             repo_list,
@@ -1012,6 +1117,14 @@ pub fn run() {
             pull_requests_refresh,
             pull_request_open,
             clipboard_write,
+            update_info,
+            update_subscribe,
+            update_check,
+            update_download,
+            update_restart,
+            update_auto_set,
+            update_open_release_page,
+            selftest_update_set,
             selftest::selftest_config,
             selftest::selftest_report,
             selftest::selftest_log,
@@ -1025,7 +1138,7 @@ pub fn run() {
                 state.sessions.focused();
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             let throwaway = selftest::data_dir();
             let remembers_environment =
                 throwaway.is_none() || std::env::var_os(store::DATA_DIR_ENV).is_some();
@@ -1051,6 +1164,7 @@ pub fn run() {
                 schedule,
                 ScanLimits::default(),
             )?;
+            app.manage(update::Updates::new(updates_configured, &data_dir));
             app.manage(AppState {
                 data_dir,
                 store: OnceLock::new(),
@@ -1067,6 +1181,8 @@ pub fn run() {
             std::thread::Builder::new()
                 .name("gitool environment".into())
                 .spawn(move || prepare_environment(handle))?;
+            // Checks for updates by itself, in a build that updates itself (never offline).
+            update::start_schedule(app.handle());
             selftest::prepare(app);
             Ok(())
         })

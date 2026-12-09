@@ -28,6 +28,7 @@ const CHECKED = [
   "src/features/settings",
   "src/features/staging",
   "src/features/tasks",
+  "src/features/update",
 ]
 
 /** Within those, not yet, or not words for people. */

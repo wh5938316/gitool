@@ -4,7 +4,7 @@ import type { AnyRouter } from "@tanstack/react-router"
 import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
 import { looksBlank, nextFrame } from "@/bench/measure"
 import { press } from "@/bench/pointer"
-import { pollUntil, seconds, within } from "@/bench/wait"
+import { animationsEnded, pollUntil, seconds, within } from "@/bench/wait"
 import { preferences, setPreference } from "@/features/appearance/preferences"
 import type { DiffViewHandle } from "@/features/diff/session"
 import {
@@ -785,9 +785,14 @@ async function aLineAndARange(args: StagingArgs, checks: Checks, report: Report)
   const listBox = boxSeen.stop()
   report["listBoxWhileTicking"] = listBox
   // One change straight to the outcome: never faint (the tick was asked for in the diff), never
-  // back to how it was.
+  // back to how it was. Two of its lines ticked leave lines.txt partly staged; when it was partly
+  // staged already (a run of it is ticked above), there is nothing to change, and the box must
+  // not change at all.
+  const [boxAtStart, ...boxChanges] = listBox
   checks["theListsBoxChangesOnceForAPressInTheDiff"] =
-    listBox.length === 2 && listBox.every((state) => !state.endsWith("faint"))
+    listBox.every((state) => !state.endsWith("faint")) &&
+    listBox.at(-1) === "partly" &&
+    boxChanges.length === (boxAtStart === "partly" ? 0 : 1)
   const others = marks("lines.txt", [
     ["additions", newSecond],
     ["additions", newLast],
@@ -1371,6 +1376,37 @@ function type(input: HTMLTextAreaElement, value: string) {
   }
 }
 
+/**
+ * A key pressed on `target`, as the keyboard sends it (Return, unless `init` says). False when a
+ * handler took it (`preventDefault`): the dialog does so for every ⌘↩ it takes as Commit's.
+ */
+function keyIn(target: HTMLElement, init: KeyboardEventInit): boolean {
+  return target.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Enter",
+      code: "Enter",
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    })
+  )
+}
+
+/** Where the commit dialog's parts are (the title, the label, the box, the fold, the buttons). */
+function commitDialogPlaces() {
+  return [
+    "[data-operation-title]",
+    "[data-commit-form] label",
+    '[data-field="message"]',
+    '[data-fold-toggle="staged-files"]',
+    '[data-action="operation-cancel"]',
+    '[data-action="operation-confirm"]',
+  ].map((selector) => {
+    const box = one(selector)?.getBoundingClientRect()
+    return box === undefined ? null : [box.x, box.y, box.width, box.height]
+  })
+}
+
 async function commit(checks: Checks, report: Report) {
   log("a commit through its dialog")
   const summary = one("[data-staged-summary]")?.textContent
@@ -1381,9 +1417,61 @@ async function commit(checks: Checks, report: Report) {
     () => one('[data-dialog="operation"]')?.dataset["reading"] === "false"
   )
   const confirm = () => one('[data-action="operation-confirm"]')
+  const phase = () => one('[data-dialog="operation"]')?.dataset["phase"]
   const emptyRefused = confirm()?.hasAttribute("disabled") === true
   const field = one('[data-field="message"]')
   if (!(field instanceof HTMLTextAreaElement)) throw new Error("the commit's dialog has no message")
+
+  // ⌘↩ in the box presses Commit, under Commit's own conditions: with no message, nothing. The
+  // same with the focus on no control, the dialog itself or the page's body (after a click on a
+  // fold): taken, nothing runs.
+  const dialog = one('[data-dialog="operation"]')
+  if (dialog === null) throw new Error("the commit's dialog went away")
+  const taken = {
+    box: !keyIn(field, { metaKey: true }),
+    dialog: !keyIn(dialog, { metaKey: true }),
+    body: !keyIn(document.body, { metaKey: true }),
+  }
+  await frames()
+  report["commitShortcutTaken"] = taken
+  const shortcutWaitsForAMessage = taken.box && taken.dialog && taken.body && phase() === "preview"
+
+  // A first line past 72 characters is counted on the label's line; nothing else moves. Narrow
+  // letters, so the box does not wrap the line and grow (which is not the count's doing).
+  type(field, "i".repeat(72))
+  await frames()
+  // Measured once the dialog's entrance has ended: during it the places are still moving by
+  // fractions of a pixel.
+  const restedAt72 = await animationsEnded()
+  await frames()
+  const at72 = { counted: one("[data-summary-length]") !== null, places: commitDialogPlaces() }
+  type(field, "i".repeat(73))
+  const counted = await eventually(
+    "the first line's count",
+    () => one("[data-summary-length] [aria-hidden]")?.textContent === "73/72"
+  )
+  await frames()
+  const count = one("[data-summary-length]")?.getBoundingClientRect()
+  const label = one("[data-commit-form] label")?.getBoundingClientRect()
+  const at73 = {
+    places: commitDialogPlaces(),
+    count: count === undefined ? null : [count.x, count.y, count.width, count.height],
+    describedBy: field.getAttribute("aria-describedby"),
+    countId: one("[data-summary-length] .sr-only")?.id,
+  }
+  report["summaryLength"] = { at72, at73, restedAt72 }
+  checks["summaryCountShowsPast72WithoutMoving"] =
+    !at72.counted &&
+    counted &&
+    restedAt72 &&
+    JSON.stringify(at72.places) === JSON.stringify(at73.places) &&
+    count !== undefined &&
+    label !== undefined &&
+    Math.abs(count.top - label.top) < 1 &&
+    Math.abs(count.right - field.getBoundingClientRect().right) < 1 &&
+    at73.describedBy !== null &&
+    at73.describedBy === at73.countId
+
   type(field, COMMIT_MESSAGE)
   const enabled = await eventually(
     "Commit to be offered",
@@ -1402,14 +1490,53 @@ async function commit(checks: Checks, report: Report) {
     one("[data-operation-title]")?.textContent === "Commit to main, in app"
   const confirmButton = confirm()
   if (confirmButton === null) throw new Error("the commit's dialog has no Commit button")
-  press(confirmButton)
+  report["commitShortcut"] = { keys: confirmButton.getAttribute("aria-keyshortcuts") }
+
+  // Not the shortcut: an input method composing, a key held down, other modifiers, plain Return.
+  for (const init of [
+    { metaKey: true, isComposing: true },
+    { metaKey: true, repeat: true },
+    { metaKey: true, shiftKey: true },
+    { metaKey: true, altKey: true },
+    { ctrlKey: true },
+    {},
+  ])
+    keyIn(field, init)
+  await frames()
+  const othersIgnored = phase() === "preview" && field.value === COMMIT_MESSAGE
+  checks["commitShortcutOnlyWhenCommitCanBePressed"] = shortcutWaitsForAMessage && othersIgnored
+
+  // ⌘↩ with the focus on another control (a fold's toggle, Cancel): left to it, nothing runs.
+  const controls = [
+    one('[data-fold-toggle="staged-files"]'),
+    one('[data-action="operation-cancel"]'),
+  ]
+  const leftToControls = controls.map((control) =>
+    control === null ? null : keyIn(control, { metaKey: true })
+  )
+  await frames()
+  report["commitShortcutOnControls"] = { leftToControls }
+  checks["commitShortcutLeavesOtherControlsTheirKeys"] =
+    leftToControls.every((left) => left === true) && phase() === "preview"
+
+  // ⌘↩ now: the commit runs as Commit's click runs it (`pressConfirm`) and is made the same way.
+  keyIn(field, { metaKey: true })
+  const ran = await eventually(
+    "⌘↩ to run the commit",
+    () => phase() === "running" || one('[data-dialog="operation"]') === null
+  )
+  checks["commitShortcutPressesCommit"] =
+    ran && confirmButton.getAttribute("aria-keyshortcuts") === "Meta+Enter"
   const closed = await eventually(
     "the commit to be made",
     () => one('[data-dialog="operation"]') === null,
     30_000
   )
   const pill = one("[data-status-pill]")?.textContent ?? ""
-  report["commit"] = { closed, pill }
+  // The dialog closed, nothing of it listens: ⌘↩ on the page is left alone.
+  const leftAfterClosing = keyIn(document.body, { metaKey: true })
+  checks["commitShortcutGoesWithTheDialog"] = closed && leftAfterClosing
+  report["commit"] = { closed, pill, leftAfterClosing }
   checks["commitIsMadeAndSaid"] = closed && /^Committed [0-9a-f]{7} to main/.test(pill)
   await cue("snapshot commit")
   // Wholly staged and committed: gone. Partly staged: the rest stays, nothing staged. Judged

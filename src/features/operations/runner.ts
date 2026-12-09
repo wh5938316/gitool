@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import { announce } from "@/components/status-pill"
 import { messageOf } from "@/features/diff/load"
 import { createStore } from "@/features/diff/store"
-import { type StepOutput, addEvent, forLookingAgain } from "@/features/operations/model"
+import { type StepOutput, addEvent, canConfirm, forLookingAgain } from "@/features/operations/model"
 import { afterOperation } from "@/features/operations/queries"
 import { t } from "@/i18n"
 import { backend } from "@/lib/backend"
@@ -177,8 +177,21 @@ export function cancelOperation() {
   void backend.operationCancel(current.run)
 }
 
-/** Runs what the dialog shows. Done: the dialog closes and says so below; otherwise it stays. */
-export async function confirmOperation(client: QueryClient) {
+/**
+ * The dialog's main button pressed: by a click, or by ⌘↩ in a commit's message. Runs what the
+ * dialog shows if the button can be pressed as the dialog is now (`canConfirm`), else nothing.
+ */
+export function pressConfirm(client: QueryClient) {
+  const current = operationDialog.get()
+  if (current === null || !canConfirm(current)) return
+  void confirmOperation(client)
+}
+
+/**
+ * Runs what the dialog shows. Done: the dialog closes and says so below; otherwise it stays.
+ * The page goes through `pressConfirm`, which checks first that the button can be pressed.
+ */
+async function confirmOperation(client: QueryClient) {
   const current = operationDialog.get()
   if (current?.phase !== "preview" || current.preview === null || current.reading) return
   clearTimeout(formTimer)

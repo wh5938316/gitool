@@ -63,7 +63,7 @@ function Name({ path, tree, onClick }: { path: string; tree: boolean; onClick?: 
       type="button"
       title={path}
       onClick={onClick}
-      className="flex min-w-0 flex-1 rounded-xs text-left outline-none focus-visible:outline-2 focus-visible:outline-tint"
+      className="flex min-w-0 flex-1 rounded-xs text-left"
     >
       {shown}
     </button>

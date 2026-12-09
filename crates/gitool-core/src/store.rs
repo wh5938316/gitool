@@ -690,6 +690,24 @@ pub fn startup_settings_in(dir: &Path) -> StartupSettings {
     read().unwrap_or_default()
 }
 
+/// One setting, read from the database in `dir` like [`startup_settings_in`]: without writing
+/// or upgrading it, and without the app's shared connection (startup work must not wait for
+/// it). A database that does not exist yet or cannot be read has none.
+#[must_use]
+pub fn setting_in(dir: &Path, key: &str) -> Option<String> {
+    let path = dir.join(DATABASE_FILE);
+    if !path.exists() {
+        return None;
+    }
+    let read = || -> Result<Option<String>, StoreError> {
+        let connection =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        Store { connection }.setting(key)
+    };
+    read().ok().flatten()
+}
+
 /// Keeps a login shell's answer in the database in `dir` (created if needed), through a
 /// connection of its own: the app's shared one may be held by a command waiting for git.
 ///
@@ -990,6 +1008,19 @@ mod tests {
             startup_settings_in(&dir).manual.gh.as_deref(),
             Some("/x/bin/gh")
         );
+    }
+
+    #[test]
+    fn one_setting_is_read_without_creating_the_database_or_waiting_for_its_connection() {
+        let scratch = scratch();
+        let dir = scratch.path.join("data");
+        assert_eq!(setting_in(&dir, "update.autoCheck"), None);
+        assert!(!dir.exists(), "nothing was created");
+        // Read while the app's own connection is open, as at startup.
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(setting_in(&dir, "update.autoCheck"), None);
+        store.set_setting("update.autoCheck", Some("off")).unwrap();
+        assert_eq!(setting_in(&dir, "update.autoCheck").as_deref(), Some("off"));
     }
 
     #[test]
