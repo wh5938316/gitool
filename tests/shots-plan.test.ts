@@ -176,7 +176,7 @@ describe("choosing pictures", () => {
   const drawer = picture("light-85-sessions-drawer.png")
 
   it("lists every picture of a full run, light before dark", () => {
-    expect(all).toHaveLength(274)
+    expect(all).toHaveLength(280)
     expect(all.slice(0, 2).map((each) => each.file)).toEqual([
       "light-01-home-empty.png",
       "dark-01-home-empty.png",
@@ -240,7 +240,7 @@ describe("choosing pictures", () => {
     // --scheme alone: every picture of it.
     expect(
       chooseTargets({ patterns: undefined, only: ["commits"], scheme: "light" }).targets
-    ).toHaveLength(11)
+    ).toHaveLength(14)
     expect(splitPatterns(" sessions-drawer, ,85 ,")).toEqual(["sessions-drawer", "85"])
   })
 

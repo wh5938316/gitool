@@ -11,8 +11,13 @@
 //! hundred thousand commits costs what the first page of a small one does.
 //!
 //! A page's size does not grow with what the commits say: subjects, names and the start of
-//! each message are cut to a fixed length; the whole message of one commit is asked for on
-//! its own ([`details`]).
+//! each message are cut to a fixed length, and so is the number of co-authors; the whole
+//! message of one commit is asked for on its own ([`details`]).
+//!
+//! Trailers (`Co-authored-by: …`, `Signed-off-by: …` at a message's end) are read by git
+//! itself, in the same `git log` (`%(trailers…)`), never guessed at here: which paragraph is a
+//! trailer block, what a key is, how a folded value goes on, and the configuration that changes
+//! any of it (`trailer.*`) are git's.
 
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
@@ -38,6 +43,14 @@ const PREVIEW_CHARS: usize = 1200;
 const NAME_CHARS: usize = 200;
 /// The most of one commit's message [`details`] returns.
 const MESSAGE_BYTES: usize = 64 * 1024;
+/// The most co-authors a commit carries; the rest are only counted.
+const MOST_CO_AUTHORS: usize = 20;
+/// The most trailers other than co-authors [`details`] returns, and how much of each.
+const MOST_TRAILERS: usize = 50;
+const TRAILER_KEY_CHARS: usize = 100;
+const TRAILER_VALUE_CHARS: usize = 1000;
+/// The trailer that names a co-author (git matches keys whatever their case).
+const CO_AUTHORED_BY: &str = "Co-authored-by";
 
 /// Which commits a page lists. Branches are named without `refs/heads/`; `base` is a full ref
 /// name, as `BaseBranch::ref_name` has it (`refs/remotes/origin/main`).
@@ -62,6 +75,49 @@ impl CommitRange {
     }
 }
 
+/// A person a commit names: its author, or someone a `Co-authored-by` trailer names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CommitPerson {
+    /// As written; may be empty (a trailer with only an address).
+    pub name: String,
+    /// As written, without the angle brackets; empty when a trailer gives none.
+    pub email: String,
+    /// Where a picture of them is, when one is known. Nothing fills it yet: a picture is
+    /// drawn from the name and address (or an agent's mark) until GitHub is asked for theirs.
+    pub avatar_url: Option<String>,
+}
+
+impl CommitPerson {
+    fn new(name: &str, email: &str) -> Self {
+        Self {
+            name: cut_chars(name, NAME_CHARS).0,
+            email: cut_chars(email, NAME_CHARS).0,
+            avatar_url: None,
+        }
+    }
+
+    /// What tells two people apart: the address whatever its case, or the name without one.
+    fn identity(&self) -> String {
+        if self.email.is_empty() {
+            format!("name\u{0}{}", self.name)
+        } else {
+            self.email.to_lowercase()
+        }
+    }
+}
+
+/// One trailer of a commit's message, as git reads it (a folded value on one line).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CommitTrailer {
+    /// As written (`Signed-off-by`, `Refs`), never translated.
+    pub key: String,
+    pub value: String,
+}
+
 /// One commit as a row shows it, with what its hover card needs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -73,8 +129,12 @@ pub struct CommitSummary {
     pub parents: Vec<String>,
     /// More than one parent.
     pub merge: bool,
-    pub author_name: String,
-    pub author_email: String,
+    pub author: CommitPerson,
+    /// The people its `Co-authored-by` trailers name, in their order: each once (by address
+    /// whatever its case, or by name when there is no address), never the author, at most 20.
+    pub co_authors: Vec<CommitPerson>,
+    /// How many more co-authors the trailers name than `co_authors` holds.
+    pub co_authors_left_out: u32,
     /// When it was written, in seconds since 1970.
     #[ts(type = "number")]
     pub author_time: i64,
@@ -85,9 +145,11 @@ pub struct CommitSummary {
     pub subject: String,
     /// The subject was longer than this and was cut.
     pub subject_cut: bool,
-    /// The start of the rest of the message, after the subject's paragraph.
+    /// The start of the rest of the message, after the subject's paragraph and without the
+    /// trailers git finds at its end (as [`CommitDetails::body`]): empty when there are only
+    /// trailers.
     pub body_preview: String,
-    /// The rest of the message is longer than `body_preview`; [`details`] has it whole.
+    /// That body is longer than `body_preview`; [`details`] has it whole.
     pub body_cut: bool,
     /// The branch's push target (see [`PushTarget`]) does not have it. Always false when the
     /// page has no push target.
@@ -142,9 +204,18 @@ pub struct CommitPage {
 #[ts(export)]
 pub struct CommitDetails {
     pub summary: CommitSummary,
-    /// The message as written, at most 64 KiB of it.
+    /// The message as written, trailers and all, at most 64 KiB of it (what "Copy message"
+    /// copies).
     pub message: String,
     pub message_cut: bool,
+    /// The message after its subject's paragraph, without the trailers git finds at its end:
+    /// what is shown as the message's text. Lines of the trailer block that are no trailer
+    /// (a `(cherry picked from commit …)` line, a line of prose git counted in the block) are
+    /// kept, as its last paragraph. At most 64 KiB.
+    pub body: String,
+    /// The trailers other than `Co-authored-by` (those are `summary.co_authors`), in their
+    /// order, at most 50.
+    pub trailers: Vec<CommitTrailer>,
     /// What `summary.unpushed` was measured against, when a branch was named.
     pub pushed_to: Option<PushTarget>,
 }
@@ -164,9 +235,19 @@ fn checked_branch(name: &str) -> Result<&str, GitError> {
 }
 
 /// Fields of a commit in `git log -z`, NUL between them; `-z` ends each commit with one more.
-/// A message cannot hold a NUL (git ends it there), so the fields line up.
-const LOG_FORMAT: &str = "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%B";
-const LOG_FIELDS: usize = 7;
+/// A message cannot hold a NUL (git ends it there), so the fields line up. Before the message,
+/// three readings of its trailers by git:
+/// - the values of its `Co-authored-by` trailers (`key=` matches the key whatever its case and
+///   leaves the other trailers out; `unfold` puts a folded value on one line), a line each;
+/// - the trailer block as written (`%(trailers)`: the block's lines as they are, the lines git
+///   counts in the block that are no trailer among them);
+/// - the block read item by item (a line each: a trailer as its key, US, and its unfolded value;
+///   a line of the block that is no trailer as it is).
+///
+/// The list and one commit's view read the same fields: a row's preview of the body leaves the
+/// trailers out as the view's body does.
+const LOG_FORMAT: &str = "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%(trailers:key=Co-authored-by,unfold,valueonly)%x00%(trailers)%x00%(trailers:only=no,unfold,key_value_separator=%x1f)%x00%B";
+const LOG_FIELDS: usize = 10;
 
 /// `git log` arguments that keep its output what [`LOG_FORMAT`] says whatever the user's
 /// configuration: no colour, no signature check printed between commits.
@@ -176,6 +257,10 @@ const LOG_ARGS: [&str; 4] = ["log", "--no-color", "--no-show-signature", "-z"];
 struct Logged {
     summary: CommitSummary,
     message: String,
+    /// What follows the subject's paragraph, without the trailers ([`body_of`]), whole.
+    body: String,
+    /// Its trailers other than co-authors.
+    trailers: Vec<CommitTrailer>,
 }
 
 fn cut_chars(text: &str, limit: usize) -> (String, bool) {
@@ -185,21 +270,132 @@ fn cut_chars(text: &str, limit: usize) -> (String, bool) {
     }
 }
 
+/// A line with nothing on it but white space (a `\r` included), as git's `is_blank_line`.
+fn blank(line: &str) -> bool {
+    line.trim().is_empty()
+}
+
 /// The subject (the first paragraph, its lines joined by spaces, as `%s` makes it) and the
-/// rest of the message.
+/// rest of the message. A paragraph ends at a line with nothing but white space on it, as in
+/// git, so a message written with CRLF splits where one written with LF does.
 fn split_message(message: &str) -> (String, &str) {
-    let message = message.trim_start_matches(['\n', '\r']);
-    let (first, rest) = match message.find("\n\n") {
-        Some(at) => (&message[..at], &message[at + 2..]),
-        None => (message, ""),
+    let mut lines = message.split_inclusive('\n').peekable();
+    let mut at = 0;
+    while let Some(line) = lines.next_if(|line| blank(line)) {
+        at += line.len();
+    }
+    let mut subject: Vec<&str> = Vec::new();
+    for line in lines.by_ref() {
+        at += line.len();
+        if blank(line) {
+            break;
+        }
+        subject.push(line.trim());
+    }
+    (
+        subject.join(" "),
+        message[at..].trim_matches(['\n', '\r', ' ', '\t']),
+    )
+}
+
+/// A person as a trailer names them, `Name <address>`: the name is what comes before the
+/// first `<`, the address what is between it and the next `>`. Without both brackets the whole
+/// value is the name.
+fn person_from(value: &str) -> CommitPerson {
+    let value = value.trim();
+    if let Some(open) = value.find('<')
+        && let Some(close) = value[open..].find('>')
+    {
+        return CommitPerson::new(value[..open].trim(), value[open + 1..open + close].trim());
+    }
+    CommitPerson::new(value, "")
+}
+
+/// The co-authors `values` (one trailer value a line, as [`LOG_FORMAT`] has them) name, each
+/// once and never `author`; at most [`MOST_CO_AUTHORS`] of them, and how many more there are.
+fn co_authors(values: &str, author: &CommitPerson) -> (Vec<CommitPerson>, u32) {
+    let mut seen: HashSet<String> = HashSet::from([author.identity()]);
+    let mut people = Vec::new();
+    let mut left_out: u32 = 0;
+    for value in values.lines() {
+        let person = person_from(value);
+        if (person.name.is_empty() && person.email.is_empty()) || !seen.insert(person.identity()) {
+            continue;
+        }
+        if people.len() < MOST_CO_AUTHORS {
+            people.push(person);
+        } else {
+            left_out = left_out.saturating_add(1);
+        }
+    }
+    (people, left_out)
+}
+
+/// The trailer block read item by item ([`LOG_FORMAT`]): its trailers other than
+/// co-authors (at most [`MOST_TRAILERS`], each cut), and its lines that are no trailer.
+///
+/// An item is a trailer when it has a US with a key before it (git's keys are letters, digits
+/// and `-`; a folded value is on one line, so no item spans two).
+fn block_items(items: &str) -> (Vec<CommitTrailer>, Vec<&str>) {
+    let mut trailers = Vec::new();
+    let mut stray = Vec::new();
+    for item in items.lines() {
+        match item.split_once('\u{1f}') {
+            Some((key, value)) if !key.is_empty() && !key.contains(char::is_whitespace) => {
+                if key.eq_ignore_ascii_case(CO_AUTHORED_BY) || trailers.len() >= MOST_TRAILERS {
+                    continue;
+                }
+                trailers.push(CommitTrailer {
+                    key: cut_chars(key, TRAILER_KEY_CHARS).0,
+                    value: cut_chars(value.trim(), TRAILER_VALUE_CHARS).0,
+                });
+            }
+            _ => {
+                if !blank(item) {
+                    stray.push(item.trim_end());
+                }
+            }
+        }
+    }
+    (trailers, stray)
+}
+
+/// The text a commit's view shows of `message`: what follows the subject's paragraph, without
+/// the trailer block `block` (as `%(trailers)` printed it), and with the block's lines that
+/// are no trailer (`stray`) put back as its last paragraph. The block is taken away only when
+/// it is exactly the end of the message, starting a line; otherwise nothing is.
+fn body_of(message: &str, block: &str, stray: &[&str]) -> String {
+    let (_, rest) = split_message(message);
+    // Trimmed as `rest` is, so that their ends compare.
+    let block = block.trim_end_matches(['\n', '\r', ' ', '\t']);
+    let start = rest.len().checked_sub(block.len());
+    let head = match start {
+        Some(start)
+            if !block.is_empty()
+                && rest.ends_with(block)
+                && (start == 0 || rest[..start].ends_with('\n')) =>
+        {
+            rest[..start].trim_end()
+        }
+        _ => return rest.to_owned(),
     };
-    let subject = first
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    (subject, rest.trim_matches(['\n', '\r', ' ', '\t']))
+    match (head.is_empty(), stray.is_empty()) {
+        (_, true) => head.to_owned(),
+        (true, false) => stray.join("\n"),
+        (false, false) => format!("{head}\n\n{}", stray.join("\n")),
+    }
+}
+
+/// `text` cut to at most `limit` bytes, on a character's boundary.
+fn cut_bytes(text: String, limit: usize) -> (String, bool) {
+    if text.len() <= limit {
+        return (text, false);
+    }
+    let mut at = limit;
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    (text[..at].to_owned(), true)
 }
 
 /// The start of a body: so many lines, so many characters.
@@ -214,6 +410,7 @@ fn preview(body: &str) -> (String, bool) {
 /// Reads `git log` output in [`LOG_FORMAT`]. Text that is not UTF-8 (an author's name in
 /// Latin-1, an old message) is decoded with replacement characters rather than failing.
 fn parse_log(raw: &[u8]) -> Result<Vec<Logged>, GitError> {
+    let count = LOG_FIELDS;
     if raw.is_empty() {
         return Ok(Vec::new());
     }
@@ -222,15 +419,15 @@ fn parse_log(raw: &[u8]) -> Result<Vec<Logged>, GitError> {
     if fields.last().is_some_and(|last| last.is_empty()) {
         fields.pop();
     }
-    if !fields.len().is_multiple_of(LOG_FIELDS) {
+    if !fields.len().is_multiple_of(count) {
         return Err(GitError::Unparsed(format!(
-            "git log printed {} fields, not a multiple of {LOG_FIELDS}",
+            "git log printed {} fields, not a multiple of {count}",
             fields.len()
         )));
     }
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     fields
-        .chunks(LOG_FIELDS)
+        .chunks(count)
         .map(|record| {
             let id = text(record[0]).trim_start_matches('\n').to_owned();
             if id.len() < 40 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -240,17 +437,23 @@ fn parse_log(raw: &[u8]) -> Result<Vec<Logged>, GitError> {
                 .split_whitespace()
                 .map(str::to_owned)
                 .collect();
-            let message = text(record[6]);
-            let (subject, body) = split_message(&message);
+            let message = text(record[count - 1]);
+            let (subject, _) = split_message(&message);
             let (subject, subject_cut) = cut_chars(&subject, SUBJECT_CHARS);
-            let (body_preview, body_cut) = preview(body);
+            let items = text(record[8]);
+            let (trailers, stray) = block_items(&items);
+            let body = body_of(&message, &text(record[7]), &stray);
+            let (body_preview, body_cut) = preview(&body);
+            let author = CommitPerson::new(&text(record[2]), &text(record[3]));
+            let (co_authors, co_authors_left_out) = co_authors(&text(record[6]), &author);
             Ok(Logged {
                 summary: CommitSummary {
                     merge: parents.len() > 1,
                     id,
                     parents,
-                    author_name: cut_chars(&text(record[2]), NAME_CHARS).0,
-                    author_email: cut_chars(&text(record[3]), NAME_CHARS).0,
+                    author,
+                    co_authors,
+                    co_authors_left_out,
                     author_time: text(record[4]).trim().parse().unwrap_or(0),
                     commit_time: text(record[5]).trim().parse().unwrap_or(0),
                     subject,
@@ -260,6 +463,8 @@ fn parse_log(raw: &[u8]) -> Result<Vec<Logged>, GitError> {
                     unpushed: false,
                 },
                 message: message.trim_end().to_owned(),
+                body,
+                trailers,
             })
         })
         .collect()
@@ -578,12 +783,15 @@ pub fn details(repo: &Path, id: &str, branch: Option<&str>) -> Result<CommitDeta
     let Some(Logged {
         mut summary,
         message,
+        body,
+        trailers,
     }) = logged.pop()
     else {
         return Err(GitError::Unparsed(format!(
             "git log printed nothing for {id}"
         )));
     };
+    let (body, _) = cut_bytes(body, MESSAGE_BYTES);
     let mut pushed_to = None;
     if let Some(branch) = branch
         && let Some(compare) = push_compare(repo, checked_branch(branch)?)?
@@ -592,20 +800,13 @@ pub fn details(repo: &Path, id: &str, branch: Option<&str>) -> Result<CommitDeta
             not_on(repo, &[summary.id.as_str()], &compare.args)?.contains(&summary.id);
         pushed_to = Some(compare.target);
     }
-    let message_cut = message.len() > MESSAGE_BYTES;
-    let message = if message_cut {
-        let mut at = MESSAGE_BYTES;
-        while !message.is_char_boundary(at) {
-            at -= 1;
-        }
-        message[..at].to_owned()
-    } else {
-        message
-    };
+    let (message, message_cut) = cut_bytes(message, MESSAGE_BYTES);
     Ok(CommitDetails {
         summary,
         message,
         message_cut,
+        body,
+        trailers,
         pushed_to,
     })
 }

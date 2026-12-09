@@ -462,11 +462,15 @@ export const en = {
   "commits.row.noMessage": "(no message)",
   /** The short hash's screen-reader name; a click copies the whole hash. {{id}}: the whole hash. */
   "commits.hash.copyLabel": "Copy commit hash {{id}}",
+  /** The screen-reader name of the faces under a row's subject (the author's, then the co-authors'), which show a card of who they are. {{names}}: their names, already joined as a list in the interface's language ("Ada, Grace and Claude"). */
+  "commits.row.people": "Written by {{names}}",
+  /** Read out after the type of a subject written as "type!: …" (the "!" is drawn in red): the commit breaks something that used to work. */
+  "commits.subject.breaking": "Breaking change",
   /** Narrow: a small badge at a commit row's end: the commit is not on the remote yet. */
   "commits.mark.unpushed": "not pushed",
   /** Narrow: a small badge after a commit's subject: it is a merge commit. */
   "commits.mark.merge": "merge",
-  /** Labels in the hover card (left column). */
+  /** Labels in the hover card (left column). "Author" is also the role beside the author's name in the card of a commit's people and in the tip on their name at the top of a commit (the other role is "Co-author"). */
   "commits.card.author": "Author",
   /** When the commit was written (its author time); also names that time in tooltips. */
   "commits.card.written": "Written",
@@ -507,6 +511,36 @@ export const en = {
   /** After the author and time, for a commit with no parent: everything in it is shown as added. */
   "commits.view.firstCommit": "the first commit, shown against nothing",
   "commits.view.unreadable": "Could not read this commit",
+  /** At the end of the unfolded message when it was too long to show whole. */
+  "commits.view.messageCut": "The message goes on: only its first 64 KiB are shown.",
+  /** The screen-reader name of the list under the message of its trailers other than co-authors (lines such as "Signed-off-by: …" or "Refs: …" at its end; their keys are shown as written, never translated). */
+  "commits.view.trailers": "Trailers",
+
+  // @where The people of a commit (its author and its co-authors, named by "Co-authored-by" lines at the end of its message): a card on hovering their faces in a commit's row; a tip on each of them at the top of one commit
+  /** The role beside a co-author's name (the author's is "Author"). */
+  "commits.people.coAuthor": "Co-author",
+  /** The screen-reader name of a person's e-mail address, or of their name at the top of a commit: a click copies the address. {{email}}: the address. */
+  "commits.people.copyAddress": "Copy {{email}}",
+  /** In the status pill after a click on an address (a person's, or a mail link in a message). */
+  "commits.people.addressCopied": "Copied the address",
+  "commits.people.addressNotCopied": "Could not copy the address",
+  /** In place of the address of a co-author whose line gives only a name. */
+  "commits.people.noAddress": "No e-mail address",
+  /** The screen-reader name of the "+N" after the names at the top of a commit (which shows a card of the rest); also shown at the foot of a card of a commit's people when the commit names more co-authors than are listed. {{count}}: how many more people. */
+  "commits.people.more_one": "{{count}} more person",
+  "commits.people.more_other": "{{count}} more people",
+
+  // @where One commit's message, unfolded at its top: drawn from its Markdown (links copy their address when clicked, images are never loaded)
+  /** A link's screen-reader name. {{url}}: where it goes. */
+  "commits.message.copyLink": "Copy link {{url}}",
+  /** In the status pill after a click on a link. */
+  "commits.message.linkCopied": "Copied the link",
+  "commits.message.linkNotCopied": "Could not copy the link",
+  /** Shown in place of an image, which is never loaded. {{what}}: the image's description as the message gives it, or its address when it has none (free text). */
+  "commits.message.image": "Image: {{what}}",
+  /** Screen-reader names of a task list's boxes, ticked and not. */
+  "commits.message.taskDone": "Done",
+  "commits.message.taskOpen": "Not done",
 
   // @where A diff (a branch's tabs, a commit): the list of changed files on its left
   /** The list's name for screen readers. Also the name of the list beside the Uncommitted diff (where files are ticked). */

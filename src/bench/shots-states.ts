@@ -211,6 +211,9 @@ export const SHOT_LIST: ReadonlyArray<ListedPhase> = [
       shot("commits", "no-own-commits"),
       shot("commits", "list-reading"),
       shot("commits", "commit-reading"),
+      shot("commits", "conventional-list", COMMIT_HASHES),
+      shot("commits", "people-card", COMMIT_HASHES),
+      shot("commits", "markdown-message", COMMIT_HASHES),
     ],
   },
   {

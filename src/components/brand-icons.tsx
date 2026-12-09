@@ -1,5 +1,7 @@
 // Trademarks of Anthropic (Claude Code, Claude) and OpenAI (Codex), used only to show which
-// tool a session came from. The artwork was supplied by the project's owner.
+// tool a session came from, or that a commit's co-author is that tool's agent (the face of a
+// person the commit names, features/commits/People.tsx). The artwork was supplied by the
+// project's owner.
 import type * as React from "react"
 
 import type { IconProps } from "@/components/icons"

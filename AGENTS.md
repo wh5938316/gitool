@@ -70,6 +70,13 @@
   - 文本框（`src/components/ui/input.tsx` 的 `Input`、`Textarea`，共用 `FIELD`）不画环：聚焦时边框留着、变成强调色，外面加 3px 的柔光（`shadow-field-glow`，标为无效时是错误色的那一个），照 Magpie 自己的文本框；用 `:focus` 不用 `:focus-visible`。盒子的尺寸和文字的位置聚焦前后不变。不要再写“聚焦时边框变透明”。放进带 `overflow` 的容器时四周要留出 3px（折叠面板 `.mp-collapse` 是 `overflow: hidden`，设置页的折叠为此把面板外扩了 4px）。
   - 这些在自测里都看不到（造不出键盘焦点，`:focus` 也不匹配），要人点进去、按 Tab 看。
 - **提示只在悬停和键盘焦点时出现**：`src/components/ui/tooltip.tsx` 只在最后一次输入是按键时才让“获得焦点”打开提示（悬停照常），所以点击之后由程序移动的焦点不会弹提示；别在别处另写一套。抽屉、对话框打开时的初始焦点不要放在带提示的元素上（会话抽屉放在抽屉本身）。负责人 2026-12-07 指出过：打开会话抽屉，第一条会话的提示自己弹了出来。悬停卡片（HoverCard）走的是同一套焦点逻辑，还没有加这道判断。
+- **提交记录的显示**（2026-12-09，负责人的原话：“提交标题 feat(scope): xxxx，可以进行解析增加样式”“提交说明增加markdown，另外末尾Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>可以解析”“提交作者+co author增加头像”）：
+  - 标题按 Conventional Commits 的形状拆（`src/features/commits/conventional.ts`，纯函数）：类型做成小标签，范围用弱一些的字，`!` 是破坏性标记；形状不符的（`Merge branch …`、普通句子）原样显示，不硬拆。复制、提示用的都是原文，行高和截断方式不变。
+  - 说明按 Markdown 画，但**不经 HTML**：读成 mdast 语法树，页面自己用 React 元素画（`MessageMarkdown.tsx`），不用 `innerHTML`。原始 HTML 当文字显示；图片不加载；链接只认 http、https、mailto，点了是复制地址、不打开（负责人：“复制吧”）。提交说明是不可信的输入。
+  - 读 Markdown 只在 worker 里做（`message-worker.ts`，限时 3 秒；超时、出错、拿到不认识的东西都显示纯文本并停掉 worker）：micromark 对一些输入是平方级的，实测 64 KiB 的说明能卡 3 到 13 秒。不要把 `message-parse.ts` 引进页面的线程。另有三道上限：节点超过 2 万显示纯文本，链接超过 200 个后面的当文字，嵌套超过 16 层当文字。`vite.config.ts` 把 `decode-named-character-reference` 指向查表的那一版（它的浏览器版用 `innerHTML`）；换库或升级之后 grep 构建产物里的 `innerHTML`，不能比原来多。
+  - trailer 由 git 解析（`commits.rs` 的 `LOG_FORMAT` 里那几段 `%(trailers…)`），核心和页面都不自己用正则认。说明的正文和列表悬停卡片里的预览都是去掉 trailer 之后的；`Co-authored-by` 的人和作者排在一起，其余 trailer 在说明下面单独一小块，键名原样、不翻译。“Copy message” 复制的仍是完整的原文。
+  - 作者和 co-author 的头像现在只有本地的画法（`person.ts`、`People.tsx`）：确知是 agent 的地址用它的标志（名单 `AGENTS`，现在只有 `noreply@anthropic.com`，不猜别家的），其余是名字首字母加按邮箱定的颜色。`CommitPerson.avatarUrl` 是留给下一段的（经 gh 向 GitHub 问头像），现在没有任何地方填它，页面不向任何外部地址发请求。
+  - 这件事不往数据库里存东西，也不要为它加迁移（开发构建和装着的发布版共用一个库文件，见上面讲表名 `task_notes` 的那一条）。
 - **多语言**（英文、简体中文；做法、术语表和写法约定在 `docs/i18n.md`）：界面文字一律写进 `src/i18n/en.ts`（英文是源头，键和参数有类型检查），组件里用 `useTranslation()` 的 `t` 或 `<Trans>`，`.tsx` 里不 import `@/i18n` 的 `t`。模块级的文字表和 `Intl` 实例要按当前语言取，不能在模块加载时定死。
   - 中文（`src/i18n/zh-Hans.json`）只经 `scripts/i18n` 交给 Codex 的 astra 模型翻译、`merge.ts` 校验后合并，再由另开的子会话验收；不手改译文，开发的子会话也不要顺手翻。负责人 2026-12-07 的原话：“使用codex 的 astra 模型（高effort）翻译，开启的子session（opus xhigh）来验收，注意专有名词应当保留”“注意翻译要复合当地语言习惯”。调 Codex 时工作目录用 `mktemp -d` 的随机目录，只发界面文字、术语表和规则。
   - 英文里删掉的键，中文里用 `node scripts/i18n/prune.ts` 去掉（`--dry` 只列不写）：它只删键，留下的条目、顺序、格式逐字节不变，不算手改译文（主会话 2026-12-09 定的，`tests/i18n-prune.test.ts`）。
@@ -82,7 +89,7 @@
 - **图标只用 `src/components/icons.tsx` 里的 Nucleo micro 组件**（20px 网格、2px 描边）。不要再装 lucide 或别的图标库，不要混用 Nucleo 的其他家族，不要自己画，不要给图标传 `strokeWidth`；尺寸靠 `size-*` 或父级的 `[&_svg]` 规则。
   - 加新图标：在本机 Nucleo 安装的 micro 家族数据（`~/.nucleo/skills/micro/icons.json`）里按 label 找；组件名是 label 的 PascalCase 加 `Icon`（`code-branch` 是 `CodeBranchIcon`）；元素和属性原样搬，只把 SVG 属性名换成 JSX 写法，保留 `data-color="color-2"`。用脚本搬、用脚本逐字核对，不手敲路径；脚本放临时目录、不进仓库；仓库里的文件不出现带用户名的路径，只放用到的图标。机器上没有 Nucleo 安装时停下来问，不要换别的来源。
   - shadcn 命令行生成的组件带 `lucide-react` 引用（`components.json` 的 `iconLibrary` 仍是 lucide）。生成后把引用换成 `@/components/icons` 里对应的组件；项目里没有 lucide-react，漏换时类型检查会报错。
-  - 会话来源的三个标志在 `src/components/brand-icons.tsx`，是 Anthropic 和 OpenAI 的商标，只用来标明会话出自哪个工具，不当通用图标用；Codex 的跟随正文颜色。表示“会话”这个概念的通用图标是 `ChatBotIcon`。
+  - 会话来源的三个标志在 `src/components/brand-icons.tsx`，是 Anthropic 和 OpenAI 的商标，只用来标明会话出自哪个工具、或提交的 co-author 是哪个工具的 agent，不当通用图标用；Codex 的跟随正文颜色。表示“会话”这个概念的通用图标是 `ChatBotIcon`。
   - 文件类型的图标是另一个例外（负责人 2026-12-08 要的）：出自开源的 Symbols（`miguelsolorio/vscode-symbols`，MIT），固定在一个提交上，由 `scripts/file-icons/update.ts` 取回并逐字核对（`--check`），放在 `public/file-icons/`（228 个，带许可文本），对应表是 `src/features/diff/file-icons.json`，组件在 `src/components/file-type-icons.tsx`。只用来标文件是什么类型，用 `<img>` 从应用自己的文件加载（有的图标带按 id 引用的 mask，不能内联）；其中几十个画的是别家的标志，和上一条是同一类商标问题。两种配色用同一套，浅色下有些偏淡。
   - 许可上的限制见 `docs/requirements.md` 的“界面”一节：仓库公开之前要先看那一条。
 - **改了界面要截图自己看，只拍、只读受影响的那几张**（负责人 2026-12-09：“我觉得截图检查可以有参数，指定目标，不然每次都完整截图解析一次，又慢又消耗token”）：
@@ -219,6 +226,14 @@ node bench/launch.mjs ping
   - 窗口里没走过的：长到要滚动的 Sessions 标签页（分支页里的虚拟列表和滚动胶囊）；会话数读到之前标签上不显示数字的那一刻；停在 Sessions 或 Info 上按“重新读取”（它重取概览、提交和 PR，不重取会话列表，会话列表跟着扫描更新）。
   - 分支列表里“不在任何分支上的检出”那几行去掉了行首的文件夹图标，名字和上面的分支名在同一条线上；负责人没有专门看过这一处。
   - 截图流程里 states 那一段的旧图编号和 main 的新编号有重号（文件名不同，不互相覆盖）；`216-staging-detached-info` 是旧版式，以 `29-detail-info-detached` 为准，下次整套重拍时会对上。
+- 提交记录的显示（2026-12-09，第一段）：
+  - 窗口里跑过一轮（只有一块屏）：`commits` 自测 54 项通过；读不完的说明等了约 3 秒后改成纯文本，其间最长的帧间隔 18 ms。只在合成样本上看过。
+  - 没人看过的：Tab 走到头像和说明里的链接时的焦点；说明还没读完时的骨架；真实仓库里长说明的样子；中文界面下只拍了新加的三个状态。
+  - 列表行里人物卡片中的复制按钮键盘到不了（悬停卡片的老问题）；详情头部每个人是按钮，键盘能复制邮箱。
+  - 16px 的头像里汉字首字很难认；等接上 GitHub 的头像之后再定要不要放大。
+  - 硬换行的几行会合成一段，这是 Markdown 的标准规则；本来就想一行一句、中间没有空行的说明因此会连成一段。
+  - 说明区有最大高度，超出的在框里滚动。展开后的标题来自列表数据，超过 300 字符会被截断（完整的在 “Copy message” 里）。trailer 块里 `#` 开头的行 git 自己就丢掉了，页面上不显示。co-author 最多列 20 个，其余 trailer 最多 50 条。
+  - 列表的 git 输出每 51 条提交从约 12 KB 涨到约 16.5 KB，第一页的耗时没有量出差别（约 4.6 ms）。
 - 截图工具、单屏和锁屏（2026-12-09）：
   - 指定目标的拍摄在窗口里验证过一轮（只有一块屏）：`--shot` 拍的设置页三张、`git-missing` 一张和整套里的同名图逐像素相同（只被依赖的段只做交接，结果等价），同样的目标拍两次逐字节相同，不带新参数的 `--only main` 文件名和张数不变。实测：只拍一张约 5 秒，设置页那三张 27 秒，`--only main` 57 秒，整套约 195 秒；时间花在走到目标之前的步骤和每张拍前的等待上（约 0.27 秒一张），拍照本身约 50 ms 一张。
   - 没在窗口里验证的：中途没启动、作废时的收尾（只有单测和不开窗口的注入）；`--shot` 加 `--language zh-Hans`；整套正常跑完时清掉旧名字。小毛病：输出里 “1 pictures” 单复数不对；没有差异时不生成 `changed/`。

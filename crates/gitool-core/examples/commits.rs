@@ -5,14 +5,15 @@
 //!
 //! main has the commits in a line, `origin/main` (a remote-tracking ref, so "not pushed" has
 //! something to be measured against) stops 1,000 before main's tip, and `feat/x` has 30 commits
-//! of its own on main's tip. Prints the median of each call over the runs, and the size of a
-//! page as the page receives it (JSON).
+//! of its own on main's tip. Every third commit ends with a `Co-authored-by` and a
+//! `Signed-off-by` trailer, as agents' commits do. Prints the median of each call over the runs,
+//! and the size of a page as the page receives it (JSON).
 //!
 //!   cargo run -p gitool-core --example commits -- --sample <dir>
 //!
 //! instead reads bench/make-commits-sample.mjs's sample in `<dir>` and checks what the commits
-//! self-test will expect of it (order, marks, the merge, the first commit, the Latin-1 name)
-//! against the library, without a window. Read-only.
+//! self-test will expect of it (order, marks, the merge, the first commit, the Latin-1 name,
+//! co-authors and trailers) against the library, without a window. Read-only.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -20,7 +21,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use gitool_core::commits::{self, CommitRange, PAGE_SIZE};
+use gitool_core::commits::{self, CommitPerson, CommitRange, PAGE_SIZE};
 use gitool_core::diff::{self, DiffTarget};
 
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -45,7 +46,12 @@ fn stream(count: usize) -> Vec<u8> {
                   from: Option<usize>,
                   n: usize| {
         let when = 1_600_000_000 + n * 60;
-        let message = format!("Change number {n}\n\nA body line for commit {n}.\n");
+        let mut message = format!("Change number {n}\n\nA body line for commit {n}.\n");
+        if n.is_multiple_of(3) {
+            message.push_str(
+                "\nCo-authored-by: Synthetic Partner <partner@example.invalid>\nSigned-off-by: Synthetic Author <author@example.invalid>\n",
+            );
+        }
         let content = format!("line {n}\n");
         let _ = write!(
             text,
@@ -117,7 +123,7 @@ fn check_sample(dir: &Path) {
             failed.push(what.to_owned());
         }
     };
-    for name in ["ledger", "follows", "noUpstream"] {
+    for name in ["ledger", "follows", "noUpstream", "shapes"] {
         let part = &manifest[name];
         let branch = part["branch"].as_str().expect("branch").to_owned();
         let range = CommitRange::Own {
@@ -154,7 +160,7 @@ fn check_sample(dir: &Path) {
         "the Latin-1 name is read with a replacement",
         page.commits
             .iter()
-            .any(|c| c.id == latin && c.author_name.contains('\u{fffd}')),
+            .any(|c| c.id == latin && c.author.name.contains('\u{fffd}')),
     );
     let paths = |id: &str| {
         let mut files: Vec<String> =
@@ -210,6 +216,72 @@ fn check_sample(dir: &Path) {
             .expect("a page")
             .commits
             .is_empty(),
+    );
+    let shapes = &manifest["shapes"];
+    let range = CommitRange::Own {
+        branch: shapes["branch"].as_str().expect("branch").to_owned(),
+        base: manifest["baseRef"].as_str().expect("baseRef").to_owned(),
+    };
+    let rows = commits::page(&app, &range, 0, PAGE_SIZE)
+        .expect("a page")
+        .commits;
+    let row = |key: &str| {
+        let id = shapes[key].as_str().expect("an id");
+        rows.iter().find(|c| c.id == id).expect("its row").clone()
+    };
+    expect(
+        "a row's preview leaves the trailers out; trailers alone preview as nothing",
+        row("feat").body_preview.starts_with("Amounts were floats")
+            && !row("feat").body_preview.contains("Co-authored-by")
+            && row("docs").body_preview.is_empty()
+            && !row("docs").body_cut,
+    );
+    let read = |key: &str| {
+        commits::details(&app, shapes[key].as_str().expect("an id"), None).expect("details")
+    };
+    let person = |name: &str, email: &str| CommitPerson {
+        name: name.into(),
+        email: email.into(),
+        avatar_url: None,
+    };
+    let grace = person("Grace Hopper", "grace@example.invalid");
+    let agent = person("Claude Opus 5.5", "noreply@anthropic.com");
+    let keys = |details: &commits::CommitDetails| -> Vec<String> {
+        details.trailers.iter().map(|t| t.key.clone()).collect()
+    };
+    let feat = read("feat");
+    expect(
+        "the feature's co-authors, its other trailers, and a body without them",
+        feat.summary.co_authors == [grace.clone(), agent.clone()]
+            && keys(&feat) == ["Refs", "Signed-off-by"]
+            && feat.body.starts_with("Amounts were floats")
+            && feat
+                .body
+                .ends_with("![a chart](https://example.com/chart.png)")
+            && feat.message.trim_end()
+                == shapes["featMessage"].as_str().expect("message").trim_end(),
+    );
+    let fix = read("fix");
+    expect(
+        "the fix's four co-authors",
+        fix.summary.co_authors
+            == [
+                person("张三", "zhang@example.invalid"),
+                grace.clone(),
+                person("Edsger Dijkstra", "edsger@example.invalid"),
+                agent,
+            ]
+            && keys(&fix) == ["Reviewed-by"],
+    );
+    let docs = read("docs");
+    expect(
+        "a subject and a co-author only",
+        docs.body.is_empty() && docs.trailers.is_empty() && docs.summary.co_authors == [grace],
+    );
+    let slow = read("slow");
+    expect(
+        "the body that is slow to read, whole",
+        !slow.message_cut && slow.body == shapes["slowBody"].as_str().expect("body"),
     );
     assert!(failed.is_empty(), "failed: {failed:?}");
     println!("the sample is what the self-test expects");

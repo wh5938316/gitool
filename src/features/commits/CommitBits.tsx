@@ -11,6 +11,8 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { mergeWords, previewMessage, shortHash, unpushedWords } from "@/features/commits/model"
+import { RowPeople } from "@/features/commits/People"
+import { SubjectText } from "@/features/commits/Subject"
 import { exactTime } from "@/features/sessions/model"
 import { TimeAgo } from "@/features/sessions/SessionBits"
 import { backend } from "@/lib/backend"
@@ -99,7 +101,7 @@ function CommitCard({ commit }: { commit: CommitSummary }) {
       <dl className="mt-2.5 grid grid-cols-[fit-content(5.5rem)_1fr] gap-x-3 gap-y-1 border-t border-line-2 pt-2.5 text-cap">
         <dt className="text-muted-foreground">{t("commits.card.author")}</dt>
         <dd className="min-w-0 [overflow-wrap:anywhere] text-fg-2" data-commit-card-author>
-          {commit.authorName} &lt;{commit.authorEmail}&gt;
+          {commit.author.name} &lt;{commit.author.email}&gt;
         </dd>
         <dt className="text-muted-foreground">{t("commits.card.written")}</dt>
         <dd className="text-fg-2 tabular-nums">{exactTime(commit.authorTime * 1000)}</dd>
@@ -193,14 +195,12 @@ function CommitMenuItems({
   )
 }
 
-/** Which way the author and the time are read out under a row's subject. */
+/** Who wrote it (their faces, the author's name) and when, under a row's subject. */
 function Byline({ commit, now }: { commit: CommitSummary; now: number }) {
   const { t } = useTranslation()
   return (
     <div className="mt-px flex min-w-0 items-center gap-1.5 text-cap text-muted-foreground">
-      <span className="min-w-0 truncate" data-commit-author>
-        {commit.authorName}
-      </span>
+      <RowPeople commit={commit} />
       <span aria-hidden className="text-faint">
         ·
       </span>
@@ -262,7 +262,7 @@ export function CommitRow({
               {commit.subject === "" ? (
                 <span className="text-faint">{t("commits.row.noMessage")}</span>
               ) : (
-                commit.subject
+                <SubjectText subject={commit.subject} />
               )}
             </HoverCardTrigger>
             <HoverCardContent className="w-[26rem]" data-commit-card={commit.id}>

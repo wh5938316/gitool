@@ -1,3 +1,4 @@
+import { createRequire } from "node:module"
 import { resolve } from "node:path"
 
 import tailwindcss from "@tailwindcss/vite"
@@ -9,6 +10,14 @@ import { defineConfig } from "vitest/config"
 // and expects it on a fixed port.
 const DEV_PORT = 1420
 
+// The Markdown reader (mdast-util-from-markdown, for a commit's message) decodes `&amp;` and
+// the like with decode-named-character-reference, whose build for browsers does it by writing
+// the reference into an element's `innerHTML`. Its other build looks the names up in a table:
+// that one, so that nothing the page shows goes through `innerHTML` (and a content security
+// policy can say so). Resolved from the reader's own folder: pnpm keeps it out of the top.
+const fromMarkdown = createRequire(import.meta.url).resolve("mdast-util-from-markdown")
+const decodeByTable = createRequire(fromMarkdown).resolve("decode-named-character-reference")
+
 export default defineConfig({
   plugins: [
     // Must come before the React plugin: it generates src/routeTree.gen.ts from src/routes.
@@ -17,9 +26,10 @@ export default defineConfig({
     tailwindcss(),
   ],
   resolve: {
-    alias: {
-      "@": resolve(import.meta.dirname, "./src"),
-    },
+    alias: [
+      { find: "@", replacement: resolve(import.meta.dirname, "./src") },
+      { find: /^decode-named-character-reference$/, replacement: decodeByTable },
+    ],
   },
   clearScreen: false,
   server: {

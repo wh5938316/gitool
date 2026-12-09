@@ -144,7 +144,7 @@ describe("the list of the shots pictures", () => {
       ["git-missing", 6],
       ["sessions", 64],
       ["operations", 52],
-      ["commits", 22],
+      ["commits", 28],
       ["staging", 32],
     ])
     expect(fileOf("main", "home-empty", "dark")).toBe("dark-01-home-empty.png")
@@ -171,7 +171,8 @@ describe("the list of the shots pictures", () => {
     // Found by comparing whole runs of one build with each other (2026-12-09): clocks, hashes
     // made at the moment, and two groups made in the same millisecond.
     expect(varying).toEqual([
-      82, 84, 102, 106, 122, 161, 162, 163, 164, 165, 166, 167, 168, 213, 214, 215, 216,
+      82, 84, 102, 106, 122, 161, 162, 163, 164, 165, 166, 167, 168, 172, 173, 174, 213, 214, 215,
+      216,
     ])
     const reasons = SHOT_LIST.flatMap((phase) => phase.shots.flatMap((shot) => shot.varies ?? []))
     expect(reasons.filter((reason) => reason.trim().length < 10)).toEqual([])

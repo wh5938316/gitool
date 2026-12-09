@@ -1,0 +1,317 @@
+import { useState } from "react"
+import { useTranslation } from "react-i18next"
+
+import { ClaudeIcon } from "@/components/brand-icons"
+import { copyAndSay } from "@/components/status-pill"
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { agentOf, faceTone, initials, peopleOf, shownName } from "@/features/commits/person"
+import { perLanguage } from "@/i18n"
+import type { CommitPerson } from "@/lib/bindings/CommitPerson"
+import type { CommitSummary } from "@/lib/bindings/CommitSummary"
+import { cn } from "@/lib/utils"
+
+/**
+ * The people of a commit on screen: a face each (a picture when one is known, an agent's mark,
+ * or initials on a colour of their own), small and overlapping under a row's subject, beside
+ * their names at the top of a commit. Their names and addresses are a hover away; a click on an
+ * address copies it.
+ */
+
+/** A face's colour, by `faceTone`: the palette's soft grounds with their own ink. */
+const FACE_COLOURS = [
+  "bg-tint-soft text-tint",
+  "bg-ok-soft text-ok",
+  "bg-warn-soft text-warn",
+  "bg-err-soft text-err",
+  "bg-pill text-fg-2",
+]
+
+/** xs in a row (its line of caption type), sm beside a name, md in a card of people. */
+const FACE_SIZES = {
+  xs: "size-3.5 text-[7.5px]",
+  sm: "size-4 text-[8px]",
+  md: "size-6 text-[10px]",
+}
+
+/**
+ * A person's face. `picture` (from wherever it was found; else the person's own `avatarUrl`)
+ * is drawn when there is one and it loads; otherwise an agent's mark, or their initials (two
+ * letters only at the largest size). Nothing gives a picture yet, so nothing is fetched.
+ */
+export function Face({
+  person,
+  size,
+  picture,
+  className,
+}: {
+  person: CommitPerson
+  size: keyof typeof FACE_SIZES
+  picture?: string | null
+  className?: string
+}) {
+  const [failed, setFailed] = useState<string | null>(null)
+  const url = picture ?? person.avatarUrl
+  const box = cn(
+    "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full select-none",
+    FACE_SIZES[size],
+    className
+  )
+  if (url !== null && url !== failed)
+    return (
+      <img
+        src={url}
+        alt=""
+        draggable={false}
+        referrerPolicy="no-referrer"
+        decoding="async"
+        onError={() => {
+          setFailed(url)
+        }}
+        className={cn(box, "bg-pill object-cover")}
+        data-face="picture"
+      />
+    )
+  if (agentOf(person.email) === "claude")
+    return (
+      <span aria-hidden className={cn(box, "bg-pill")} data-face="agent" data-face-agent="claude">
+        <ClaudeIcon className="size-[68%]" />
+      </span>
+    )
+  const letters = initials(person, size === "md" ? 2 : 1)
+  return (
+    <span
+      aria-hidden
+      className={cn(box, FACE_COLOURS[faceTone(person)], "leading-none font-semibold")}
+      data-face="initials"
+    >
+      {letters}
+    </span>
+  )
+}
+
+const listOf = perLanguage("en", (locale) => new Intl.ListFormat(locale, { type: "conjunction" }))
+
+/** An address that copies itself on a click, saying so at the foot of the window. */
+function Address({ email }: { email: string }) {
+  const { t } = useTranslation()
+  if (email === "")
+    return <span className="text-cap text-faint">{t("commits.people.noAddress")}</span>
+  return (
+    <button
+      type="button"
+      data-person-address={email}
+      aria-label={t("commits.people.copyAddress", { email })}
+      onClick={() => {
+        void copyAndSay(
+          email,
+          t("commits.people.addressCopied"),
+          t("commits.people.addressNotCopied")
+        )
+      }}
+      className="max-w-full cursor-copy truncate rounded-xs text-left text-cap text-muted-foreground decoration-faint decoration-dotted underline-offset-[3px] hover:text-fg-2 hover:underline"
+    >
+      {email}
+    </button>
+  )
+}
+
+/** People one under another, each with their face, name, role and address. */
+function PeopleList({
+  people,
+  authorFirst,
+  leftOut,
+}: {
+  people: ReadonlyArray<CommitPerson>
+  /** The first of `people` is the author. */
+  authorFirst: boolean
+  /** How many more co-authors the commit names than it carries. */
+  leftOut: number
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex flex-col gap-2.5">
+      <ul className="flex max-h-72 flex-col gap-2 overflow-y-auto">
+        {people.map((person, at) => (
+          // oxlint-disable-next-line react/no-array-index-key -- a commit's people never move
+          <li key={at} className="flex min-w-0 items-center gap-2" data-person-card-row>
+            <Face person={person} size="md" />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div className="flex min-w-0 items-baseline gap-1.5">
+                <span className="min-w-0 truncate text-xs font-medium text-fg" data-person-name>
+                  {shownName(person)}
+                </span>
+                <span className="shrink-0 text-tiny text-muted-foreground">
+                  {authorFirst && at === 0
+                    ? t("commits.card.author")
+                    : t("commits.people.coAuthor")}
+                </span>
+              </div>
+              <Address email={person.email} />
+            </div>
+          </li>
+        ))}
+      </ul>
+      {leftOut > 0 && (
+        <p className="text-cap text-muted-foreground">
+          {t("commits.people.more", { count: leftOut })}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** How many faces a row shows before "+N". */
+const ROW_FACES = 3
+
+/**
+ * Under a row's subject: the faces of its people, overlapping, and the author's name; a card of
+ * everyone (names, roles, addresses that copy) on hover or keyboard focus.
+ */
+export function RowPeople({ commit }: { commit: CommitSummary }) {
+  const { t } = useTranslation()
+  const people = peopleOf(commit)
+  const shown = people.slice(0, ROW_FACES)
+  const more = people.length - shown.length + commit.coAuthorsLeftOut
+  return (
+    <HoverCard>
+      <HoverCardTrigger
+        delay={500}
+        render={
+          <button
+            type="button"
+            data-commit-people={commit.id}
+            aria-label={t("commits.row.people", {
+              names: listOf().format(people.map(shownName)),
+            })}
+            className="flex min-w-0 items-center gap-1 rounded-xs text-left"
+          />
+        }
+      >
+        <span className="flex shrink-0 items-center" data-faces>
+          {shown.map((person, at) => (
+            <Face
+              // oxlint-disable-next-line react/no-array-index-key -- a commit's people never move
+              key={at}
+              person={person}
+              size="xs"
+              className={cn(at > 0 && "-ml-1", "ring-[1.5px] ring-card")}
+            />
+          ))}
+          {more > 0 && (
+            <span className="ml-0.5 text-tiny tabular-nums" data-faces-more>
+              +{more}
+            </span>
+          )}
+        </span>
+        <span className="min-w-0 truncate" data-commit-author>
+          {shownName(commit.author)}
+        </span>
+      </HoverCardTrigger>
+      <HoverCardContent className="w-80" data-commit-people-card={commit.id}>
+        <PeopleList people={people} authorFirst leftOut={commit.coAuthorsLeftOut} />
+      </HoverCardContent>
+    </HoverCard>
+  )
+}
+
+/**
+ * One person at the top of a commit: their face and name. On hover or keyboard focus, who they
+ * are and their address; a click copies the address (when the commit gives one).
+ */
+function PersonChip({ person, author }: { person: CommitPerson; author: boolean }) {
+  const { t } = useTranslation()
+  const name = shownName(person)
+  const shape =
+    "flex min-w-0 items-center gap-1 rounded-xs text-left decoration-faint decoration-dotted underline-offset-[3px]"
+  const marks = {
+    "data-commit-person": person.email,
+    "data-commit-author": author ? "" : undefined,
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          person.email === "" ? (
+            <span className={shape} {...marks} />
+          ) : (
+            <button
+              type="button"
+              aria-label={t("commits.people.copyAddress", { email: person.email })}
+              onClick={() => {
+                void copyAndSay(
+                  person.email,
+                  t("commits.people.addressCopied"),
+                  t("commits.people.addressNotCopied")
+                )
+              }}
+              className={cn(shape, "cursor-copy hover:underline")}
+              {...marks}
+            />
+          )
+        }
+      >
+        <Face person={person} size="sm" />
+        <span className="min-w-0 truncate">{name}</span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-[min(28rem,calc(100vw-2rem))] flex-col items-start gap-0.5">
+        <span>
+          <span className="font-semibold">{name}</span>
+          <span className="opacity-70">
+            {" · "}
+            {author ? t("commits.card.author") : t("commits.people.coAuthor")}
+          </span>
+        </span>
+        {person.email !== "" && (
+          <>
+            <span className="font-mono break-all">{person.email}</span>
+            <span className="opacity-70">{t("common.copy.clickToCopy")}</span>
+          </>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** How many people the top of a commit names before "+N". */
+const TOP_PEOPLE = 4
+
+/**
+ * The top of a commit: its people side by side, face and name, the author first; past a few,
+ * "+N" shows the rest in a card. One line, never taller than a name.
+ */
+export function TopPeople({ commit }: { commit: CommitSummary }) {
+  const { t } = useTranslation()
+  const people = peopleOf(commit)
+  const shown = people.slice(0, TOP_PEOPLE)
+  const rest = people.slice(TOP_PEOPLE)
+  const more = rest.length + commit.coAuthorsLeftOut
+  return (
+    <span className="flex min-w-0 items-center gap-2.5" data-commit-people={commit.id}>
+      {shown.map((person, at) => (
+        // oxlint-disable-next-line react/no-array-index-key -- a commit's people never move
+        <PersonChip key={at} person={person} author={at === 0} />
+      ))}
+      {more > 0 && (
+        <HoverCard>
+          <HoverCardTrigger
+            delay={300}
+            render={
+              <button
+                type="button"
+                aria-label={t("commits.people.more", { count: more })}
+                className="shrink-0 rounded-xs text-tiny tabular-nums"
+                data-people-more
+              />
+            }
+          >
+            +{more}
+          </HoverCardTrigger>
+          <HoverCardContent className="w-80" data-commit-people-card={commit.id}>
+            <PeopleList people={rest} authorFirst={false} leftOut={commit.coAuthorsLeftOut} />
+          </HoverCardContent>
+        </HoverCard>
+      )}
+    </span>
+  )
+}

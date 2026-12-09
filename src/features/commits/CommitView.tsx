@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react"
+import { Fragment, useCallback, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { ErrorNotice } from "@/components/error-notice"
@@ -9,15 +9,21 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { HashButton, MergeMark, UnpushedMark, commitMenuItems } from "@/features/commits/CommitBits"
+import { useMessageTree } from "@/features/commits/message-tree"
+import { MessageMarkdown } from "@/features/commits/MessageMarkdown"
 import type { CommitsPlan } from "@/features/commits/model"
+import { TopPeople } from "@/features/commits/People"
 import { useCommitDetails } from "@/features/commits/queries"
+import { SubjectText } from "@/features/commits/Subject"
 import { DiffView } from "@/features/diff/DiffView"
 import { messageOf } from "@/features/diff/load"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { ScrollEnds } from "@/features/scroll/ScrollEnds"
 import { exactTime } from "@/features/sessions/model"
 import { TimeAgo } from "@/features/sessions/SessionBits"
+import type { CommitDetails } from "@/lib/bindings/CommitDetails"
 import type { CommitSummary } from "@/lib/bindings/CommitSummary"
+import type { CommitTrailer } from "@/lib/bindings/CommitTrailer"
 import type { PushTarget } from "@/lib/bindings/PushTarget"
 
 type Props = {
@@ -36,45 +42,99 @@ type Props = {
   now: number
 }
 
-/** The whole message, folded away under the title until asked for. */
-function MessageFold({ message, reading }: { message: string | undefined; reading: boolean }) {
+/**
+ * The trailers under the message other than co-authors (those are with the author at the
+ * top): their keys as written, never translated.
+ */
+function TrailerList({ trailers }: { trailers: ReadonlyArray<CommitTrailer> }) {
   const { t } = useTranslation()
   return (
-    <Collapsible render={<div className="flex min-w-0 flex-col" data-commit-message-fold />}>
+    <dl
+      aria-label={t("commits.view.trailers")}
+      className="mt-2 grid grid-cols-[fit-content(12rem)_1fr] gap-x-3 gap-y-0.5 border-t border-line-2 pt-2 text-cap"
+      data-commit-trailers
+    >
+      {trailers.map((trailer, at) => (
+        // oxlint-disable-next-line react/no-array-index-key -- a commit's trailers never move
+        <Fragment key={at}>
+          <dt className="truncate text-muted-foreground" data-trailer-key>
+            {trailer.key}
+          </dt>
+          <dd className="min-w-0 [overflow-wrap:anywhere] text-fg-2">{trailer.value}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  )
+}
+
+/**
+ * The whole message, folded away under the title until asked for: the subject in full, the
+ * body drawn from its Markdown, then the trailers. The Markdown is read (in a worker) as soon
+ * as the details come and drawn once the fold is first opened. "Copy message" still copies the
+ * message as written.
+ */
+function MessageFold({
+  details,
+  subject,
+  reading,
+}: {
+  details: CommitDetails | undefined
+  /** The subject as the list has it, shown in full here; the header cuts it to one line. */
+  subject: string | undefined
+  reading: boolean
+}) {
+  const { t } = useTranslation()
+  const [opened, setOpened] = useState(false)
+  const tree = useMessageTree(details?.summary.id, details?.body)
+  return (
+    <Collapsible
+      onOpenChange={(open) => {
+        if (open) setOpened(true)
+      }}
+      render={<div className="flex min-w-0 flex-col" data-commit-message-fold />}
+    >
       <CollapsibleTrigger data-fold-toggle="commit-message" label={t("commits.view.message")} />
       <CollapsiblePanel>
-        {message === undefined ? (
+        {details === undefined ? (
           <div className="flex flex-col gap-1.5 pt-1.5 pb-0.5" data-reading={reading}>
             <Skeleton className="h-3 w-4/5 rounded-md" />
             <Skeleton className="h-3 w-3/5 rounded-md" />
             <Skeleton className="h-3 w-2/3 rounded-md" />
           </div>
         ) : (
-          <p
-            className="max-h-64 overflow-y-auto pt-1.5 pb-0.5 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-fg-2 select-text"
+          <div
+            className="max-h-64 overflow-y-auto pt-1.5 pb-0.5 text-xs text-fg-2 select-text"
             data-commit-message
           >
-            {message}
-          </p>
+            <p className="font-medium [overflow-wrap:anywhere] text-fg" data-commit-message-subject>
+              {subject ?? details.summary.subject}
+              {details.summary.subjectCut && "…"}
+            </p>
+            {opened && details.body !== "" && (
+              <MessageMarkdown text={details.body} tree={tree} className="mt-1.5" />
+            )}
+            {details.messageCut && (
+              <p className="mt-1.5 text-cap text-muted-foreground">
+                {t("commits.view.messageCut")}
+              </p>
+            )}
+            {details.trailers.length > 0 && <TrailerList trailers={details.trailers} />}
+          </div>
         )}
       </CollapsiblePanel>
     </Collapsible>
   )
 }
 
-/** Who wrote it and when; the address and the commit time (when it differs) on hover. */
+/** Who wrote it (side by side with whoever wrote it with them) and when. */
 function Byline({ commit, now }: { commit: CommitSummary; now: number }) {
   const { t } = useTranslation()
   return (
-    <div className="flex min-h-5 min-w-0 items-center gap-1.5 text-cap text-muted-foreground">
-      <Tooltip>
-        <TooltipTrigger
-          render={<span className="min-w-0 truncate rounded-xs" data-commit-author />}
-        >
-          {commit.authorName}
-        </TooltipTrigger>
-        <TooltipContent>{commit.authorEmail}</TooltipContent>
-      </Tooltip>
+    <div
+      className="flex h-5 min-w-0 items-center gap-1.5 text-cap text-muted-foreground"
+      data-commit-byline
+    >
+      <TopPeople commit={commit} />
       <span aria-hidden className="text-faint">
         ·
       </span>
@@ -171,7 +231,11 @@ export function CommitView({
               >
                 <Tooltip>
                   <TooltipTrigger render={<span />}>
-                    {summary.subject === "" ? t("commits.row.noMessage") : summary.subject}
+                    {summary.subject === "" ? (
+                      t("commits.row.noMessage")
+                    ) : (
+                      <SubjectText subject={summary.subject} />
+                    )}
                   </TooltipTrigger>
                   <TooltipContent className="max-w-[min(36rem,calc(100vw-2rem))] break-words whitespace-normal">
                     {summary.subject}
@@ -201,7 +265,11 @@ export function CommitView({
           <ErrorNotice title={t("commits.view.unreadable")} message={messageOf(details.error)} />
         )}
         {/* Always there, so the top keeps its height whether or not the message has a body. */}
-        <MessageFold message={details.data?.message.trimEnd()} reading={details.isPending} />
+        <MessageFold
+          details={details.data}
+          subject={summary?.subject}
+          reading={details.isPending}
+        />
       </header>
       <div className="relative flex min-h-0 flex-1">
         <DiffView

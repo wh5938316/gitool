@@ -21,6 +21,13 @@
 //   feat/follows-main  follows origin/main (another branch than its own name): 2 commits, the
 //                      first pushed to origin/feat/follows-main by name, the second not
 //   feat/no-upstream   no upstream, never pushed: 2 commits
+//   feat/message-shapes no upstream, never pushed: 5 commits written the ways messages are,
+//                      oldest first: a Conventional Commit with a scope and a "!", a Markdown
+//                      body and trailers (two co-authors, one of them an agent, and two other
+//                      trailers); a fix naming four co-authors; one whose message is a subject
+//                      and a co-author only; one of a type nobody lists; and one whose body is
+//                      64 KB that micromark reads in seconds (unmatched `*a_`), so that it is
+//                      shown as plain text when its time to be read runs out
 //   feat/empty         at origin/main: no commits of its own
 //
 // The repository has its own user name and e-mail (a self-test sees no global git config), and
@@ -180,6 +187,82 @@ const lonely = [
   commit(app, "draft.txt", "draft 2\n", "Export as CSV"),
 ]
 
+// feat/message-shapes: messages as they are written. `--cleanup=verbatim`: as given.
+function commitMessage(repo, file, text, message) {
+  writeFileSync(join(repo, file), text)
+  git(repo, ["add", "--", file])
+  git(repo, ["commit", "--quiet", "--cleanup=verbatim", "-F", "-"], message)
+  return git(repo, ["rev-parse", "HEAD"])
+}
+const AGENT = "Claude Opus 5.5 <noreply@anthropic.com>"
+const FEAT_MESSAGE = [
+  "feat(ledger)!: keep amounts in whole cents",
+  "",
+  "Amounts were floats and drifted by a cent now and then. From here on",
+  "every amount is a whole number of **cents**, and the ledger says so:",
+  "",
+  "- `amount` is an integer, never a float",
+  "- totals add cents, then show them as euros",
+  "- old files are read once and written again",
+  "",
+  "```text",
+  "entries: 3",
+  "amount: 1250",
+  "```",
+  "",
+  "| Before | After |",
+  "|:-------|------:|",
+  "| 12.5   | 1250  |",
+  "",
+  "See [the format](https://example.com/ledger/format) or write to",
+  "<ledger@example.com>. Rates come from https://example.com/rates.",
+  "",
+  "- [x] read old files",
+  "- [ ] warn about rounding",
+  "",
+  "<b>Not bold</b>: HTML stays as written. ![a chart](https://example.com/chart.png)",
+  "",
+  "Co-authored-by: Grace Hopper <grace@example.invalid>",
+  `Co-authored-by: ${AGENT}`,
+  "Refs: LEDGER-31",
+  "Signed-off-by: Ada Lovelace <ada@example.invalid>",
+  "",
+].join("\n")
+git(app, ["switch", "--quiet", "--no-track", "-c", "feat/message-shapes", "origin/main"])
+const feat = commitMessage(app, "cents.txt", "amount: 1250\n", FEAT_MESSAGE)
+const fix = commitMessage(
+  app,
+  "rates.txt",
+  "EUR 1.08\nGBP 1.27\n",
+  [
+    "fix(rates): round the pound the same way as the euro",
+    "",
+    "The pound was rounded down and the euro to the nearest cent.",
+    "",
+    "Co-authored-by: 张三 <zhang@example.invalid>",
+    "Co-authored-by: Grace Hopper <grace@example.invalid>",
+    "Co-authored-by: Edsger Dijkstra <edsger@example.invalid>",
+    `Co-authored-by: ${AGENT}`,
+    "Reviewed-by: Edsger Dijkstra <edsger@example.invalid>",
+    "",
+  ].join("\n")
+)
+const docs = commitMessage(
+  app,
+  "EXPORT.md",
+  "# Export\n",
+  "docs: describe the export\n\nCo-authored-by: Grace Hopper <grace@example.invalid>\n"
+)
+const wip = commitMessage(app, "light.txt", "lighter\n", "wip: try a lighter ledger\n")
+// 16,000 unmatched `*a_`: micromark's reading of them grows with the square of their number.
+const SLOW_BODY = "*a_ ".repeat(16_000).trimEnd()
+const slow = commitMessage(
+  app,
+  "slow.txt",
+  "slow\n",
+  `perf: show a message that takes too long to read\n\n${SLOW_BODY}\n`
+)
+
 git(app, ["branch", "--no-track", "feat/empty", "origin/main"])
 git(app, ["switch", "--quiet", "main"])
 
@@ -210,6 +293,18 @@ const manifest = {
     pushed: [followsPushed],
   },
   noUpstream: { branch: "feat/no-upstream", own: [lonely[1], lonely[0]], pushed: [] },
+  shapes: {
+    branch: "feat/message-shapes",
+    own: [slow, wip, docs, fix, feat],
+    pushed: [],
+    feat,
+    fix,
+    docs,
+    wip,
+    slow,
+    featMessage: FEAT_MESSAGE,
+    slowBody: SLOW_BODY,
+  },
   empty: { branch: "feat/empty" },
   identity: { name: "Ada Lovelace", email: "ada@example.invalid" },
 }

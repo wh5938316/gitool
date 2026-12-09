@@ -459,16 +459,39 @@ would go to: its upstream when that has the branch's own name, else the remote i
 to, else any remote; the same rule as the push preview) and "merge". The rest of the message,
 the address and the exact times are in the hover card on the subject; the "…" menu (and a
 right-click) copies the hash or the whole message and never changes anything. A click on a
-commit shows it over the list (in the URL as `commit`): its subject, author and time, the
+commit shows it over the list (in the URL as `commit`): its subject, its people and time, the
 message folded under them, and its changes in the diff view, a merge against its first parent
 and a first commit against nothing; the way back (or Escape) finds the list where it was.
 Everything is read-only (`git log -z`, `rev-list`, `for-each-ref`, `merge-base`). A list is read
 again only when a tip it depends on moves (the branch, the base, the push target's branches),
 never because a file changed; a commit's diff never reloads on its own.
 
+A subject written as a Conventional Commit (`type(scope)!: description`,
+`src/features/commits/conventional.ts`) shows its type as a small tag (the common types in
+colours of their own, any other in an outline), its scope in quieter type and its `!` in red;
+any other subject is shown as written, and copying, searching and the tooltip use it as
+written. A commit's people are its author and the `Co-authored-by` trailers' names, read by git
+(`%(trailers:key=Co-authored-by,unfold,valueonly)`, at most 20, each once): a row shows up to
+three small faces and "+N", the top of a commit their names, and a hover or keyboard focus
+shows who they are; a click on an address copies it. A face is drawn without asking anyone: an
+agent known by its address (`src/features/commits/person.ts`: `noreply@anthropic.com` gets
+Claude's mark) or initials on a colour kept per address. A person has room for a picture's
+address (`avatarUrl`); nothing fills it yet, and the page asks no one for anything. The
+unfolded message is drawn from its Markdown (CommonMark with GitHub's tables, task lists,
+strikethrough and bare addresses), with React elements made by the page: HTML is shown as text,
+images are never loaded (their description stands in), only http, https and mailto become
+links and a click copies them. The Markdown is read in a worker
+(`src/features/commits/message-reader.ts`): micromark takes seconds for some 32 KiB texts, so
+a message not read within 3 seconds is shown as plain text, and so is one of more than 20,000
+parts (`MOST_NODES`); past 200 links the rest are shown as their words. The other trailers git finds at
+the end of the message (`Signed-off-by`, `Refs`…) are listed under it with their keys as
+written; "Copy message" copies the message as written, trailers and all.
+
 ```sh
 # the first pages on a 20,000-commit repository made with git fast-import in a temporary folder
 cargo run --release -p gitool-core --example commits
+# what the commits self-test expects of bench/make-commits-sample.mjs's sample, without a window
+cargo run -p gitool-core --example commits -- --sample <dir>
 ```
 
 ## Staging and committing
@@ -1040,7 +1063,10 @@ node bench/operations-selftest.mjs /tmp/gitool-operations
 # only), the hover card, the shared history and the base's list a page at a time with no row
 # moving, a merge's diff against its first parent and the first commit's against nothing,
 # Escape and the way back to the same place, a branch without commits of its own, the list and a
-# commit keeping their shape while their answers are held back. The runner then checks that
+# commit keeping their shape while their answers are held back; messages as they are written
+# (types as tags, faces and the card of a commit's people with an address copied, the body drawn
+# from its Markdown with its trailers apart and a link copied, a 64 KB body too slow to read
+# shown as plain text within the time limit while frames keep coming). The runner then checks that
 # nothing in the repository changed (`commits-cue read-only`), edits a file (no page is read
 # again) and puts a commit on the branch (each part read again once, as deep as it was shown,
 # the row in view staying put).
@@ -1115,7 +1141,9 @@ are read (merge, pull, pull request form), pull request marks and the quiet
 note when they cannot be read. One more pictures the Commits tab on
 bench/make-commits-sample.mjs: the list with both marks, the hover card, a row's menu, the
 earlier history, a merge's diff, a message unfolded, the first commit, the base's list, a branch
-without commits, and the list and a commit while they are read. One more pictures ticking on
+without commits, the list and a commit while they are read, and messages as they are written
+(Conventional Commit titles and faces, the card of a commit's people, a message drawn from its
+Markdown). One more pictures ticking on
 bench/make-staging-sample.mjs (two copies, one per scheme): the Uncommitted list, a run ticked
 by its strip and one line of another by its number, lines dragged over before the button comes
 up, a permission change's row above its file's lines, the stand-in rows of a binary file and a

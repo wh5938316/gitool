@@ -1480,6 +1480,25 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
       held.release()
       held.stop()
     }
+
+    log(`${scheme}: messages as they are written`)
+    const shapes = sample.shapes
+    await commitsOf(router, repo, shapes.branch, "own")
+    await snap("commits", "conventional-list")
+    const people = await element(
+      "a commit's people",
+      `[data-commit-row="${attr(shapes.fix)}"] [data-commit-people]`
+    )
+    hover(people)
+    await element("their card", `[data-commit-people-card="${attr(shapes.fix)}"]`)
+    await snap("commits", "people-card")
+    leave(people)
+    await closePopups()
+    await commitsOf(router, repo, shapes.branch, "own", shapes.feat)
+    await commitDiff(shapes.feat)
+    press(await element("the message's fold", '[data-fold-toggle="commit-message"]'))
+    await element("the message read", '[data-commit-message] [data-message-markdown="read"]')
+    await snap("commits", "markdown-message")
   }
 }
 

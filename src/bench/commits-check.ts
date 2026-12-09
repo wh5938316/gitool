@@ -7,6 +7,7 @@ import { inkLeftInContent, leftInContent } from "@/bench/measure"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { detailDiffView } from "@/features/branches/detail-probe"
+import { READ_LIMIT_MS } from "@/features/commits/message-reader"
 import { firstPageCount } from "@/features/commits/model"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
@@ -18,7 +19,10 @@ import { backend } from "@/lib/backend"
  * the tabs above them do; the history shared with the base a page at
  * a time without rows moving; a commit's own view (a merge against its first parent, the first
  * commit against nothing) and the way back to the same place; the base's own list; the shape
- * kept while answers are held back (`watchCommitReads`); and what makes the list read again:
+ * kept while answers are held back (`watchCommitReads`); messages as they are written (a
+ * Conventional Commit's type as a tag, the faces of its people and a card of who they are, the
+ * body drawn from its Markdown with its trailers apart, links that copy, a body too slow to
+ * read shown as plain text without holding the page up); and what makes the list read again:
  * a file edited does not, a new commit on the branch does, once per part and as deep as shown.
  * Run by bench/commits-selftest.mjs, which edits a file and makes the commit when asked
  * (`commits-cue`) and checks that nothing in the repository changed before that.
@@ -41,6 +45,15 @@ export type CommitsArgs = {
   }
   follows: Part
   noUpstream: Part
+  shapes: Part & {
+    feat: string
+    fix: string
+    docs: string
+    wip: string
+    slow: string
+    featMessage: string
+    slowBody: string
+  }
   empty: { branch: string }
 }
 
@@ -96,6 +109,7 @@ const marked = (id: string, mark: string) =>
 const same = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
   a.length === b.length && a.every((value, index) => value === b[index])
 const near = (a: number, b: number) => Number.isFinite(a) && Math.abs(a - b) <= 1
+const typeOf = (commit: string) => row(commit)?.querySelector<HTMLElement>("[data-subject-type]")
 const openMenu = () => one('[role="menu"][data-open]')
 const pill = () => one("[data-status-pill]")?.textContent ?? ""
 /** The branch page's search as the router has it (only its two commit fields are read). */
@@ -396,10 +410,218 @@ async function oneCommit(router: AnyRouter, args: CommitsArgs, checks: Checks, r
   log("a message of several paragraphs, unfolded")
   await openCommit(router, ledger.paragraphs)
   press(await element("the message's fold", '[data-fold-toggle="commit-message"]'))
+  // Its subject, its paragraphs as Markdown draws them, its trailer apart (keys as written).
+  const [subject, ...rest] = ledger.message.split("\n\n")
+  const trailer = rest.pop() ?? ""
+  const unfolded = () => ({
+    subject: one("[data-commit-message-subject]")?.textContent,
+    markdown: one("[data-commit-message] [data-message-markdown]")?.dataset["messageMarkdown"],
+    paragraphs: all("[data-commit-message] [data-message-markdown] p").map((p) => p.textContent),
+    trailers: all("[data-commit-trailers] dt, [data-commit-trailers] dd").map(
+      (cell) => cell.textContent
+    ),
+  })
+  const expected = {
+    subject,
+    markdown: "read",
+    paragraphs: rest,
+    trailers: trailer.split(": "),
+  }
   checks["theWholeMessageUnfolds"] = await eventually(
     "the whole message",
-    () => one("[data-commit-message]")?.textContent === ledger.message
+    () => JSON.stringify(unfolded()) === JSON.stringify(expected)
   )
+  report["unfolded"] = { shown: unfolded(), expected }
+  await back(router)
+}
+
+/** The longest wait between two frames while `until` is false (at most `ms`). */
+async function longestFrameGap(until: () => boolean, ms: number) {
+  let longest = 0
+  let last = performance.now()
+  const started = last
+  while (!until() && performance.now() - started < ms) {
+    const now = await new Promise<number>((resolve) => requestAnimationFrame(resolve))
+    longest = Math.max(longest, now - last)
+    last = now
+  }
+  return { longest: Math.round(longest), waited: Math.round(performance.now() - started) }
+}
+
+async function messageShapes(
+  router: AnyRouter,
+  id: number,
+  args: CommitsArgs,
+  checks: Checks,
+  report: Report,
+  copied: Array<string>
+) {
+  const shapes = args.shapes
+  log("messages as they are written: the list")
+  await openCommits(router, id, shapes.branch, "own")
+  const tags = Object.fromEntries(
+    shapes.own.map((commit) => {
+      const tag = typeOf(commit)
+      return [
+        commit,
+        {
+          type: tag?.dataset["subjectType"],
+          tone: tag?.dataset["subjectTone"],
+          breaking: tag?.dataset["subjectBreaking"] !== undefined,
+          scope: row(commit)?.querySelector("[data-subject-scope]")?.textContent,
+          height: tag?.offsetHeight,
+        },
+      ]
+    })
+  )
+  report["subjectTags"] = tags
+  checks["conventionalTitlesAreTagged"] =
+    same(rowsOf("own"), shapes.own) &&
+    tags[shapes.feat]?.type === "feat" &&
+    tags[shapes.feat]?.tone === "ok" &&
+    tags[shapes.feat]?.breaking === true &&
+    tags[shapes.feat]?.scope === "ledger" &&
+    tags[shapes.fix]?.type === "fix" &&
+    tags[shapes.fix]?.scope === "rates" &&
+    tags[shapes.docs]?.scope === undefined &&
+    tags[shapes.wip]?.tone === "plain" &&
+    shapes.own.every((commit) => row(commit)?.offsetHeight === ROW_PX)
+  // A tag is one line (16px), never wrapped.
+  checks["aTagStaysOnOneLine"] = shapes.own.every((commit) => (tags[commit]?.height ?? 99) <= 16)
+
+  const faces = (commit: string) =>
+    all(`[data-commit-row="${attr(commit)}"] [data-faces] [data-face]`).map(
+      (face) => face.dataset["faceAgent"] ?? face.dataset["face"] ?? ""
+    )
+  const more = (commit: string) =>
+    one(`[data-commit-row="${attr(commit)}"] [data-faces-more]`)?.textContent ?? ""
+  report["rowFaces"] = {
+    feat: faces(shapes.feat),
+    fix: [faces(shapes.fix), more(shapes.fix)],
+    docs: faces(shapes.docs),
+    wip: faces(shapes.wip),
+  }
+  checks["aRowShowsUpToThreeFacesAndTheRest"] =
+    same(faces(shapes.feat), ["initials", "initials", "claude"]) &&
+    more(shapes.feat) === "" &&
+    faces(shapes.fix).length === 3 &&
+    more(shapes.fix) === "+2" &&
+    faces(shapes.docs).length === 2 &&
+    faces(shapes.wip).length === 1
+  // Nothing is asked of anyone: no face is a picture (phase 2 brings GitHub's).
+  checks["noFaceLoadsAPicture"] =
+    one('[data-face="picture"]') === null && one("[data-commits] img") === null
+
+  log("the subject's card previews the body without the trailers")
+  const subjectCard = async (commit: string) => {
+    const link = await element("a subject", `[data-commit-link="${attr(commit)}"]`)
+    hover(link)
+    const card = await element("its card", `[data-commit-card="${attr(commit)}"]`)
+    const text = card.querySelector("[data-commit-card-message]")?.textContent ?? ""
+    leave(link)
+    await closePopups()
+    return text
+  }
+  const featCard = await subjectCard(shapes.feat)
+  const docsCard = await subjectCard(shapes.docs)
+  report["subjectCards"] = { feat: featCard, docs: docsCard }
+  checks["theSubjectsCardLeavesTheTrailersOut"] =
+    featCard.startsWith("feat(ledger)!: keep amounts in whole cents\n\nAmounts were floats") &&
+    !featCard.includes("Co-authored-by") &&
+    !featCard.includes("Signed-off-by") &&
+    docsCard === "docs: describe the export"
+
+  log("the card of a commit's people")
+  const people = await element(
+    "the fix's people",
+    `[data-commit-row="${attr(shapes.fix)}"] [data-commit-people]`
+  )
+  hover(people)
+  const card = await element("their card", `[data-commit-people-card="${attr(shapes.fix)}"]`)
+  const names = [...card.querySelectorAll("[data-person-name]")].map((name) => name.textContent)
+  report["peopleCard"] = names
+  checks["theCardNamesEveryoneTheAuthorFirst"] = same(names, [
+    "Ada Lovelace",
+    "张三",
+    "Grace Hopper",
+    "Edsger Dijkstra",
+    "Claude Opus 5.5",
+  ])
+  press(await element("an address", '[data-person-address="grace@example.invalid"]'))
+  checks["anAddressInTheCardCopiesItself"] = await eventually(
+    "the address to be copied",
+    () => copied.at(-1) === "grace@example.invalid" && pill().includes("Copied the address")
+  )
+  leave(people)
+  await closePopups()
+
+  log("one commit's message drawn from its Markdown")
+  await openCommit(router, shapes.feat)
+  const top = (selector: string) => one(`[data-commit-header] ${selector}`)
+  const topPeople = all("[data-commit-header] [data-commit-person]").map(
+    (chip) => chip.dataset["commitPerson"] ?? ""
+  )
+  report["topPeople"] = topPeople
+  checks["theTopNamesTheAuthorAndCoAuthors"] =
+    top('[data-subject-type="feat"][data-subject-breaking]') !== null &&
+    same(topPeople, ["ada@example.invalid", "grace@example.invalid", "noreply@anthropic.com"]) &&
+    top("[data-commit-byline]")?.offsetHeight === 20
+  press(await element("the message's fold", '[data-fold-toggle="commit-message"]'))
+  const markdown = () => one("[data-commit-message] [data-message-markdown]")
+  await required("the message read", () => markdown()?.dataset["messageMarkdown"] === "read")
+  const message = one("[data-commit-message]")
+  const inMessage = (selector: string) => [...(message?.querySelectorAll(selector) ?? [])]
+  const drawn = {
+    lists: inMessage("ul, ol").length,
+    code: inMessage("pre code").length,
+    tables: inMessage("table").length,
+    tasks: inMessage("[data-message-task]").map((task) => task.getAttribute("data-message-task")),
+    links: inMessage("[data-message-link]").map((link) => link.getAttribute("data-message-link")),
+    images: inMessage("[data-message-image]").length,
+    elementsThatLoadOrRun: inMessage("img, script, a, iframe, b").length,
+    trailers: inMessage("[data-trailer-key]").map((cell) => cell.textContent),
+    coAuthorsInText: message?.textContent.includes("Co-authored-by") ?? true,
+  }
+  report["markdown"] = drawn
+  checks["theBodyIsDrawnFromItsMarkdown"] =
+    drawn.lists === 2 &&
+    drawn.code === 1 &&
+    drawn.tables === 1 &&
+    same(drawn.tasks.map(String), ["done", "open"]) &&
+    drawn.images === 1 &&
+    drawn.elementsThatLoadOrRun === 0
+  checks["onlyWebAndMailAddressesAreLinks"] = same(drawn.links.map(String), [
+    "https://example.com/ledger/format",
+    "ledger@example.com",
+    "https://example.com/rates",
+  ])
+  checks["trailersAreApartAndCoAuthorsAreNotAmongThem"] =
+    same(drawn.trailers.map(String), ["Refs", "Signed-off-by"]) && !drawn.coAuthorsInText
+  press(await element("a link", '[data-message-link="https://example.com/ledger/format"]'))
+  checks["aLinkCopiesItsAddress"] = await eventually(
+    "the link to be copied",
+    () =>
+      copied.at(-1) === "https://example.com/ledger/format" && pill().includes("Copied the link")
+  )
+  await back(router)
+
+  log("a body too slow to read: plain text in time, the page not held up")
+  const opened = performance.now()
+  await openCommit(router, shapes.slow)
+  press(await element("the message's fold", '[data-fold-toggle="commit-message"]'))
+  const state = () => markdown()?.dataset["messageMarkdown"]
+  const gaps = await longestFrameGap(
+    () => state() !== undefined && state() !== "reading",
+    READ_LIMIT_MS + 5000
+  )
+  const settled = Math.round(performance.now() - opened)
+  const plain = markdown()?.textContent ?? ""
+  report["slowBody"] = { state: state(), settledMs: settled, ...gaps, limitMs: READ_LIMIT_MS }
+  checks["aBodyTooSlowToReadIsShownAsPlainText"] =
+    state() === "plain" && plain === shapes.slowBody && settled < READ_LIMIT_MS + 3000
+  // Reading on the page's thread would hold it up for seconds; a busy machine, for a frame or
+  // a few. The longest gap is reported as it was.
+  checks["readingItNeverHoldsThePageUp"] = gaps.longest < 1000
   await back(router)
 }
 
@@ -591,6 +813,7 @@ export async function runCommitsCheck(
   const watch = watchCommitReads(false)
   const run = async () => {
     const id = (await within("adding the sample", backend.repoAdd(args.app), WAIT_MS)).repository.id
+    await messageShapes(router, id, args, checks, report, copied)
     await ledgerList(router, id, args, checks, report, copied)
     await sharedHistory(router, args, checks, report)
     await oneCommit(router, args, checks, report)

@@ -64,8 +64,8 @@ fn a_branch_lists_newest_first_a_page_at_a_time() {
     assert_eq!(ids(&first), made[..50]);
     assert_eq!(first.commits[0].subject, "commit 119");
     assert_eq!(first.commits[0].author_time, T0 + 119 * 60);
-    assert_eq!(first.commits[0].author_name, "test");
-    assert_eq!(first.commits[0].author_email, "test@example.invalid");
+    assert_eq!(first.commits[0].author.name, "test");
+    assert_eq!(first.commits[0].author.email, "test@example.invalid");
     assert!(first.has_more && first.skip == 0);
     let second = page(&repo, &all("main"), 50, 50).unwrap();
     assert_eq!(ids(&second), made[50..100]);
@@ -282,12 +282,12 @@ fn text_that_is_not_utf8_is_read_with_replacement_characters() {
     assert_eq!(listed.commits.len(), 2, "the whole page, not a failure");
     let read = &listed.commits[0];
     assert_eq!(read.id, latin);
-    assert_eq!(read.author_name, "Ren\u{fffd} Latin");
+    assert_eq!(read.author.name, "Ren\u{fffd} Latin");
     assert_eq!(read.subject, "Caf\u{fffd} fix");
     assert_eq!(read.body_preview, "In the caf\u{fffd} module.");
     assert_eq!(listed.commits[1].subject, "plain");
     let one = details(&repo, &latin, None).unwrap();
-    assert_eq!(one.summary.author_name, "Ren\u{fffd} Latin");
+    assert_eq!(one.summary.author.name, "Ren\u{fffd} Latin");
     assert_eq!(one.message, "Caf\u{fffd} fix\n\nIn the caf\u{fffd} module.");
 }
 
@@ -702,8 +702,352 @@ fn the_list_key_follows_the_tips_a_list_depends_on_and_nothing_else() {
 #[test]
 fn log_output_with_a_field_too_few_is_an_error_not_a_wrong_page() {
     assert!(parse_log(b"").unwrap().is_empty());
+    assert_eq!(LOG_FIELDS, 10);
     assert!(matches!(
         parse_log(b"0123456789012345678901234567890123456789\0\0a\0b\0"),
         Err(GitError::Unparsed(_))
     ));
+}
+
+/// Commits `message` as written, byte for byte (no clean-up: CR, trailing spaces and lines
+/// starting with `#` stay), at `when`; returns the commit.
+fn commit_verbatim(repo: &Path, message: &str, when: i64) -> String {
+    let date = format!("@{when} +0000");
+    let file = repo.join("../message.txt");
+    std::fs::write(&file, message).unwrap();
+    git_with(
+        repo,
+        &[
+            ("GIT_AUTHOR_DATE", OsStr::new(&date)),
+            ("GIT_COMMITTER_DATE", OsStr::new(&date)),
+        ],
+        &[
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--cleanup=verbatim",
+            "--file",
+            &path_text(&file),
+        ],
+    );
+    tip(repo, "HEAD")
+}
+
+fn person(name: &str, email: &str) -> CommitPerson {
+    CommitPerson {
+        name: name.into(),
+        email: email.into(),
+        avatar_url: None,
+    }
+}
+
+fn trailer(key: &str, value: &str) -> CommitTrailer {
+    CommitTrailer {
+        key: key.into(),
+        value: value.into(),
+    }
+}
+
+/// What one commit's view shows: its co-authors, its other trailers and its body.
+fn shown(repo: &Path, id: &str) -> (Vec<CommitPerson>, Vec<CommitTrailer>, String) {
+    let one = details(repo, id, None).unwrap();
+    // The list reads the co-authors the same way, and previews the body without the trailers.
+    let listed = page(repo, &all("main"), 0, 500).unwrap();
+    let row = listed
+        .commits
+        .iter()
+        .find(|commit| commit.id == id)
+        .unwrap();
+    assert_eq!(
+        row.co_authors, one.summary.co_authors,
+        "list and view agree"
+    );
+    assert_eq!(
+        (row.body_preview.clone(), row.body_cut),
+        preview(&one.body),
+        "the row previews the view's body"
+    );
+    (one.summary.co_authors, one.trailers, one.body)
+}
+
+#[test]
+fn trailers_are_read_by_git_and_kept_out_of_the_body() {
+    let scratch = scratch();
+    let repo = new_repo(&scratch, "trailers");
+    let mut when = T0;
+    let mut commit = |message: &str| {
+        when += 60;
+        commit_verbatim(&repo, message, when)
+    };
+
+    // No trailer: the body is what follows the subject.
+    let plain = commit("Plain\n\nJust prose.\n\nTwo paragraphs of it.\n");
+    // Only trailers after the subject: no body at all.
+    let only = commit(
+        "Only trailers\n\nSigned-off-by: A Person <a@example.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\n",
+    );
+    // A prose paragraph, then the block; keys in other cases; a folded value; the same person
+    // twice (the address in another case) and the author as a co-author; addresses missing or
+    // odd.
+    let mixed = commit(concat!(
+        "Mixed\n\nThe body,\nwrapped at seventy-two.\n\n",
+        "CO-AUTHORED-BY: Grace <grace@example.com>\n",
+        "Co-Authored-By: Grace Again <GRACE@example.com>\n",
+        "co-authored-by: test <test@example.invalid>\n",
+        "Co-authored-by: Only A Name\n",
+        "Co-authored-by: <only@example.com>\n",
+        "Co-authored-by: Half <open\n",
+        "Refs: one\n  folded onto two\n",
+        "Reviewed-by: R <r@example.com>\n",
+    ));
+    // A line like a trailer in the middle of the body is prose; so is one written straight
+    // after a line of prose when nothing git knows is in that paragraph.
+    let middle = commit(
+        "Middle\n\nRefs: not-a-trailer\nbecause prose follows.\n\nLast words.\nCo-authored-by: X <x@example.com>\n",
+    );
+    // A paragraph with a line git writes itself (Signed-off-by) is a block even with prose in
+    // it: the prose stays in the body, and so does a cherry-pick note.
+    let counted = commit(
+        "Counted\n\nexplain the change\nSigned-off-by: A <a@example.com>\n(cherry picked from commit 0123abc)\n",
+    );
+    // A rule and Markdown in the body; the trailers after them are still the end's.
+    let rule = commit(
+        "Rule\n\n# Notes\n\n- one\n- two\n\n---\n\nAfter the rule.\n\nAcked-by: B <b@example.com>\n",
+    );
+    // Written with CRLF.
+    let crlf = commit(
+        "Windows\r\n\r\nLine one\r\n\r\nCo-authored-by: W <w@example.com>\r\nAcked-by: B <b@example.com>\r\n",
+    );
+    // The subject's own paragraph is never a trailer block.
+    let subject_only = commit("Signed-off-by: Nobody <n@example.com>\n");
+
+    assert_eq!(
+        shown(&repo, &plain),
+        (
+            vec![],
+            vec![],
+            "Just prose.\n\nTwo paragraphs of it.".to_owned()
+        )
+    );
+    assert_eq!(
+        shown(&repo, &only),
+        (
+            vec![person("Claude Opus 5.5", "noreply@anthropic.com")],
+            vec![trailer("Signed-off-by", "A Person <a@example.com>")],
+            String::new()
+        )
+    );
+    // Its row has no body to preview: the hover card shows the subject alone.
+    let rows = page(&repo, &all("main"), 0, 500).unwrap().commits;
+    let row = |id: &str| rows.iter().find(|commit| commit.id == id).unwrap();
+    assert_eq!(
+        (row(&only).body_preview.as_str(), row(&only).body_cut),
+        ("", false)
+    );
+    assert_eq!(
+        row(&mixed).body_preview,
+        "The body,\nwrapped at seventy-two."
+    );
+    assert!(!row(&mixed).body_cut);
+    assert_eq!(
+        row(&counted).body_preview,
+        "explain the change\n(cherry picked from commit 0123abc)"
+    );
+    assert!(
+        rows.iter()
+            .all(|commit| !commit.body_preview.contains("Co-authored-by") || commit.id == middle)
+    );
+    assert_eq!(
+        shown(&repo, &mixed),
+        (
+            vec![
+                person("Grace", "grace@example.com"),
+                person("Only A Name", ""),
+                person("", "only@example.com"),
+                person("Half <open", ""),
+            ],
+            vec![
+                trailer("Refs", "one folded onto two"),
+                trailer("Reviewed-by", "R <r@example.com>"),
+            ],
+            "The body,\nwrapped at seventy-two.".to_owned()
+        )
+    );
+    assert_eq!(
+        shown(&repo, &middle),
+        (
+            vec![],
+            vec![],
+            "Refs: not-a-trailer\nbecause prose follows.\n\nLast words.\nCo-authored-by: X <x@example.com>"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        shown(&repo, &counted),
+        (
+            vec![],
+            vec![trailer("Signed-off-by", "A <a@example.com>")],
+            "explain the change\n(cherry picked from commit 0123abc)".to_owned()
+        )
+    );
+    assert_eq!(
+        shown(&repo, &rule),
+        (
+            vec![],
+            vec![trailer("Acked-by", "B <b@example.com>")],
+            "# Notes\n\n- one\n- two\n\n---\n\nAfter the rule.".to_owned()
+        )
+    );
+    let (people, others, body) = shown(&repo, &crlf);
+    assert_eq!(people, [person("W", "w@example.com")]);
+    assert_eq!(others, [trailer("Acked-by", "B <b@example.com>")]);
+    assert_eq!(body, "Line one");
+    assert_eq!(
+        details(&repo, &crlf, None).unwrap().summary.subject,
+        "Windows"
+    );
+    assert_eq!(shown(&repo, &subject_only), (vec![], vec![], String::new()));
+    assert_eq!(
+        details(&repo, &subject_only, None).unwrap().summary.subject,
+        "Signed-off-by: Nobody <n@example.com>"
+    );
+
+    // Copying takes the message as written, trailers and all.
+    assert!(
+        details(&repo, &mixed, None)
+            .unwrap()
+            .message
+            .ends_with("Reviewed-by: R <r@example.com>")
+    );
+}
+
+#[test]
+fn a_merge_has_neither_trailers_nor_a_body_of_its_own() {
+    let scratch = scratch();
+    let (repo, _, _, merge) = merged(&scratch);
+    let one = details(&repo, &merge, None).unwrap();
+    assert_eq!(one.summary.subject, "Merge side");
+    assert!(one.body.is_empty() && one.trailers.is_empty());
+    assert!(one.summary.co_authors.is_empty());
+}
+
+#[test]
+fn many_co_authors_and_trailers_are_kept_small() {
+    let scratch = scratch();
+    let repo = new_repo(&scratch, "crowd");
+    let mut message = String::from("A crowd\n\nBody.\n\n");
+    for n in 0..30 {
+        message.push_str(&format!("Co-authored-by: Person {n} <p{n}@example.com>\n"));
+    }
+    for n in 0..80 {
+        message.push_str(&format!("Refs: {n} {}\n", "x".repeat(2000)));
+    }
+    let crowd = commit_at(&repo, &message, T0);
+    let listed = page(&repo, &all("main"), 0, 50).unwrap();
+    let row = &listed.commits[0];
+    assert_eq!(row.co_authors.len(), MOST_CO_AUTHORS);
+    assert_eq!(row.co_authors_left_out, 10);
+    assert_eq!(row.co_authors[0], person("Person 0", "p0@example.com"));
+    // Many such commits still make a small page.
+    for n in 1..50 {
+        commit_at(
+            &repo,
+            &message.replace("A crowd", &format!("Crowd {n}")),
+            T0 + n * 60,
+        );
+    }
+    let json = serde_json::to_string(&page(&repo, &all("main"), 0, 50).unwrap()).unwrap();
+    assert!(json.len() < 128 * 1024, "{} bytes", json.len());
+
+    let one = details(&repo, &crowd, None).unwrap();
+    assert_eq!(one.trailers.len(), MOST_TRAILERS);
+    assert!(
+        one.trailers
+            .iter()
+            .all(|found| found.value.chars().count() <= TRAILER_VALUE_CHARS)
+    );
+    assert_eq!(one.body, "Body.");
+}
+
+#[test]
+fn a_body_longer_than_the_limit_is_cut() {
+    let scratch = scratch();
+    let repo = new_repo(&scratch, "long");
+    let long = commit_at(
+        &repo,
+        &format!(
+            "Long\n\n{}\n\nCo-authored-by: L <l@example.com>",
+            "é".repeat(MESSAGE_BYTES)
+        ),
+        T0,
+    );
+    let one = details(&repo, &long, None).unwrap();
+    assert!(one.message_cut && one.body.len() <= MESSAGE_BYTES);
+    // Read from the whole message, the trailer at its end still counts.
+    assert_eq!(one.summary.co_authors, [person("L", "l@example.com")]);
+}
+
+#[test]
+fn people_and_blocks_are_read_as_git_prints_them() {
+    assert_eq!(
+        person_from("Ada <ada@example.com>"),
+        person("Ada", "ada@example.com")
+    );
+    assert_eq!(person_from("  <a@b>  "), person("", "a@b"));
+    assert_eq!(person_from("Just a name"), person("Just a name", ""));
+    assert_eq!(person_from("Open <bracket"), person("Open <bracket", ""));
+    assert_eq!(person_from("A <a@b> tail"), person("A", "a@b"));
+    assert_eq!(
+        person_from("张三 <zhang@example.com>"),
+        person("张三", "zhang@example.com")
+    );
+
+    let author = person("Ada", "ada@example.com");
+    let (people, left_out) = co_authors(
+        "B <b@x>\nb again <B@X>\nAda <ADA@example.com>\n\nC\nC\n",
+        &author,
+    );
+    assert_eq!(people, [person("B", "b@x"), person("C", "")]);
+    assert_eq!(left_out, 0);
+
+    let (trailers, stray) = block_items(
+        "Signed-off-by\u{1f}A <a@x>\n(cherry picked from commit 1)\nCo-Authored-By\u{1f}C <c@x>\nhttps\u{1f}//example.com: x\nodd line\u{1f}with a space\n",
+    );
+    assert_eq!(
+        trailers,
+        [
+            trailer("Signed-off-by", "A <a@x>"),
+            trailer("https", "//example.com: x")
+        ]
+    );
+    assert_eq!(
+        stray,
+        [
+            "(cherry picked from commit 1)",
+            "odd line\u{1f}with a space"
+        ]
+    );
+
+    // The block is taken away only when it is the message's very end, from a line's start.
+    assert_eq!(body_of("S\n\nBody\n\nA: 1\n", "A: 1\n", &[]), "Body");
+    assert_eq!(
+        body_of("S\n\nBody\n\nXA: 1\n", "A: 1\n", &[]),
+        "Body\n\nXA: 1"
+    );
+    assert_eq!(
+        body_of("S\n\nBody\n\nA: 1\nmore\n", "A: 1\n", &[]),
+        "Body\n\nA: 1\nmore"
+    );
+    assert_eq!(body_of("S\n\nA: 1\n", "A: 1\n", &["note"]), "note");
+    assert_eq!(
+        body_of("S\n\nBody\n\nnote\nA: 1", "note\nA: 1\n", &["note"]),
+        "Body\n\nnote"
+    );
+
+    // Paragraphs end at a blank line, a CR or spaces on it included, as in git.
+    assert_eq!(
+        split_message("\n\nA\r\nB\r\n \r\nrest\r\n"),
+        ("A B".to_owned(), "rest")
+    );
+    assert_eq!(split_message("only"), ("only".to_owned(), ""));
 }
