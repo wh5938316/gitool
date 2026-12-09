@@ -22,7 +22,7 @@ use gitool_core::sessions::{
 };
 use gitool_core::staging::{self, Uncommitted};
 use gitool_core::status::{self, LocationStatus};
-use gitool_core::store::{self, Store, TaskNote, TaskStatus};
+use gitool_core::store::{self, Store, TaskNote};
 use gitool_core::terminal::{self, TerminalApp, TerminalChoice};
 use gitool_core::tools::{self, Resolution, Tool, ToolsReport};
 use gitool_core::update::{
@@ -637,18 +637,17 @@ async fn task_notes(app: tauri::AppHandle, repository_id: i64) -> Result<Vec<Tas
     .await
 }
 
-/// Saves the description and status of a task; both empty deletes the note.
+/// Saves the note on a task; an empty one clears it.
 #[tauri::command]
 async fn task_note_set(
     app: tauri::AppHandle,
     repository_id: i64,
     branch: String,
     description: String,
-    status: Option<TaskStatus>,
 ) -> Result<Option<TaskNote>, String> {
     with_store(app, move |store| {
         store
-            .set_task_note(repository_id, &branch, &description, status)
+            .set_task_note(repository_id, &branch, &description)
             .map_err(|error| error.to_string())
     })
     .await

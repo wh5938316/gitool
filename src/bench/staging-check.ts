@@ -291,31 +291,30 @@ const BACK = '[data-top-bar] [data-action="back"]'
 
 /**
  * The rows over the Uncommitted list (the owner, 2026-12-09: the status and the tabs did not
- * line up with the boxes below, nor the back button): the status select's box, the tabs' box and
- * the list's head box start within half a pixel of each other, and so does the top bar's back
- * button's box (its ground on hover; the arrow is in its middle, its ink only reported). The
- * controls move the two rows back to 16px in and the top bar back to 10px, as they were, and the
- * same measurements must see them off the line.
+ * line up with the boxes below, nor the back button; the status has gone since, and with it the
+ * row it was in): the tabs' box and the list's head box start within half a pixel of each other,
+ * and so does the top bar's back button's box (its ground on hover; the arrow is in its middle,
+ * its ink only reported). The controls move the tabs' row back to 16px in and the top bar back
+ * to 10px, as they were, and the same measurements must see them off the line.
  */
 async function rowsLineUp(checks: Checks, report: Report) {
-  log("the back button, the status and the tabs over the list's boxes")
+  log("the back button and the tabs over the list's boxes")
   await animationsEnded()
-  const status = () => leftInContent(one("[data-note-status]"))
   const tabs = () => leftInContent(one('[data-slot="tabs-list"]'))
   const backButton = () => leftInContent(one(BACK))
   const headBox = leftInContent(one("[data-stage-all]"))
-  const shown = { status: status(), tabs: tabs(), headBox, backButton: backButton() }
-  const rows = [one("[data-task-facts]"), one("[data-task-tabs]")]
+  const shown = { tabs: tabs(), headBox, backButton: backButton() }
+  const rows = [one("[data-task-tabs]")]
   const bar = one("[data-top-bar]")
   let control: Record<string, unknown> = { rows: rows.filter((shifted) => shifted !== null).length }
   try {
     for (const shifted of rows) shifted?.style.setProperty("padding-left", "16px")
     bar?.style.setProperty("padding-left", "10px")
-    const moved = { status: status(), tabs: tabs(), headBox, backButton: backButton() }
+    const moved = { tabs: tabs(), headBox, backButton: backButton() }
     control = {
       ...control,
       ...moved,
-      lined: lined([moved.status, moved.tabs, moved.headBox]),
+      lined: lined([moved.tabs, moved.headBox]),
       backLined: lined([moved.backButton, moved.headBox]),
     }
   } finally {
@@ -329,14 +328,10 @@ async function rowsLineUp(checks: Checks, report: Report) {
     arrowInk: inkLeftInContent(document.querySelector<SVGSVGElement>(`${BACK} svg`)),
     control,
   }
-  checks["theStatusAndTheTabsStandOverTheListsBoxes"] = lined([
-    shown.status,
-    shown.tabs,
-    shown.headBox,
-  ])
+  checks["theTabsStandOverTheListsBoxes"] = lined([shown.tabs, shown.headBox])
   checks["theBackButtonStandsOverTheListsBoxes"] = lined([shown.backButton, shown.headBox])
   checks["rowsLineUpControlSeesThemOffTheLine"] =
-    control["rows"] === 2 && control["lined"] === false
+    control["rows"] === 1 && control["lined"] === false
   checks["backButtonControlSeesItOffTheLine"] = bar !== null && control["backLined"] === false
 }
 

@@ -4,7 +4,7 @@ import type { AnyRouter } from "@tanstack/react-router"
 import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
 import { nextFrame, recordFrames } from "@/bench/measure"
 import { hover, key, leave, press } from "@/bench/pointer"
-import { checkPress, foldPress, pressRules } from "@/bench/press-check"
+import { checkPress, checkSelectPress, foldPress, pressRules } from "@/bench/press-check"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
 import { replaceClipboard } from "@/features/paths/clipboard"
@@ -552,12 +552,11 @@ async function run(
   checks["escapeInAMenuStaysOnThePage"] =
     router.state.location.href === hrefBefore && one("[data-back]") !== null
 
-  // Pressing the page's "…" and its status select: they open and close on the release, and
-  // the box each popup is placed against holds still while pressed (press-check.tsx).
+  // Pressing the page's "…": it opens and closes on the release, and the box its menu is placed
+  // against holds still while pressed (press-check.tsx). A select is pressed in Settings.
   await checkPress(
     {
       menu: await element("the task's menu", "[data-top-bar] [data-row-menu]"),
-      select: await element("the task's status", '[data-note-status="main"]'),
       plain: await element("the Reload button", '[data-top-bar] [data-action="reload"]'),
     },
     checks,
@@ -565,34 +564,10 @@ async function run(
     { frames, log }
   )
 
-  // Rule 11: the drawer open, the top bar and the sidebar are inert; Escape closes the drawer
-  // alone and leaves the page where it is.
-  log("the drawer")
-  press(await element("the details button", '[data-action="task-details"]'))
-  await element("the drawer", '[data-drawer="task"]')
-  await frames()
-  // Its body is as wide when it scrolls as when it does not, like a page's view.
-  const drawerWidths = await boxWidths(
-    await element("the drawer's body", '[data-drawer="task"] [data-slot="sheet-body"]')
-  )
-  const inertWithDrawer = {
-    sidebar: one("aside")?.inert,
-    topBar: one("[data-top-bar]")?.inert,
-  }
-  key("Escape", document.activeElement ?? document.body)
-  await waitFor("the drawer to close", () => one("[data-modal-popup]") === null)
-  await frames()
-  const inertAfter = { sidebar: one("aside")?.inert, topBar: one("[data-top-bar]")?.inert }
-  const stillOnTheTask = one("[data-back]") !== null
-  report["drawer"] = { inertWithDrawer, inertAfter, stillOnTheTask }
-  checks["shellIsInertUnderTheDrawer"] =
-    inertWithDrawer.sidebar === true && inertWithDrawer.topBar === true
-  checks["shellComesBackAfterTheDrawer"] =
-    inertAfter.sidebar === false && inertAfter.topBar === false
-  checks["escapeClosesTheDrawerOnly"] = stillOnTheTask
-
   // A dialog's body and the sidebar's list keep the scroll bar's room too: their content is as
-  // wide when they scroll as when they do not (the drawer's body was measured above).
+  // wide when they scroll as when they do not (a drawer's body is measured below). Escape in the
+  // dialog closes the dialog only: the page's back control (which Escape presses otherwise) is
+  // not pressed with it.
   log("a dialog's body and the sidebar's list, short and long")
   press(await element("the task's menu", "[data-top-bar] [data-row-menu]"))
   const pushItem = await element(
@@ -610,14 +585,29 @@ async function run(
   )
   await frames()
   const dialogWidths = await boxWidths(dialogBody)
-  press(await element("the dialog's Cancel", '[data-action="operation-cancel"]'))
-  await waitFor("the dialog to close", () => one('[data-dialog="operation"]') === null)
-  await frames()
+  const dialogHref = router.state.location.href
+  key("Escape", document.activeElement ?? dialogBody)
+  const dialogClosedByEscape = await pollUntil(
+    () => one('[data-dialog="operation"]') === null,
+    5000
+  )
+  if (!dialogClosedByEscape) {
+    press(await element("the dialog's Cancel", '[data-action="operation-cancel"]'))
+    await waitFor("the dialog to close", () => one('[data-dialog="operation"]') === null)
+  }
+  await frames(4)
+  report["escapeInADialog"] = {
+    closed: dialogClosedByEscape,
+    hrefBefore: dialogHref,
+    hrefAfter: router.state.location.href,
+    backShown: one("[data-back]") !== null,
+  }
+  checks["escapeClosesTheDialogOnly"] =
+    dialogClosedByEscape && router.state.location.href === dialogHref && one("[data-back]") !== null
   const sidebarWidths = await boxWidths(
     await element("the sidebar's list", 'aside nav[aria-label="Repository list"]')
   )
-  report["boxWidths"] = { drawer: drawerWidths, dialog: dialogWidths, sidebar: sidebarWidths }
-  checks["drawerBodyIsAsWideWhenItScrollsAsWhenItDoesNot"] = asWide(drawerWidths)
+  report["boxWidths"] = { dialog: dialogWidths, sidebar: sidebarWidths }
   checks["dialogBodyIsAsWideWhenItScrollsAsWhenItDoesNot"] = asWide(dialogWidths)
   checks["sidebarListIsAsWideWhenItScrollsAsWhenItDoesNot"] = asWide(sidebarWidths)
 
@@ -721,6 +711,38 @@ async function run(
   checks["sidebarHighlightSpringsToTheChosenRow"] =
     between >= 3 && Math.abs((positions.at(-1) ?? Number.NaN) - firstRow.offsetTop) < 0.5
 
+  // Rule 11: a drawer open (a task's, from its row's menu: a task's page has none), the top bar
+  // and the sidebar are inert; Escape closes the drawer alone and leaves the page where it is.
+  log("the drawer")
+  await waitFor("the list", () => rows().length > 400, 20_000)
+  const drawerHref = router.state.location.href
+  const drawerMenu = rows()[0]?.querySelector<HTMLElement>("[data-row-menu]")
+  if (drawerMenu == null) throw new Error("the list's first row has no menu")
+  press(drawerMenu)
+  press(await element("Details and note…", '[role="menu"][data-open] [data-action="task-details"]'))
+  await element("the drawer", '[data-drawer="task"]')
+  await frames()
+  // Its body is as wide when it scrolls as when it does not, like a page's view.
+  const drawerWidths = await boxWidths(
+    await element("the drawer's body", '[data-drawer="task"] [data-slot="sheet-body"]')
+  )
+  const inertWithDrawer = {
+    sidebar: one("aside")?.inert,
+    topBar: one("[data-top-bar]")?.inert,
+  }
+  key("Escape", document.activeElement ?? document.body)
+  await waitFor("the drawer to close", () => one("[data-modal-popup]") === null)
+  await frames()
+  const inertAfter = { sidebar: one("aside")?.inert, topBar: one("[data-top-bar]")?.inert }
+  const stillOnTheList = router.state.location.href === drawerHref && rows().length > 400
+  report["drawer"] = { inertWithDrawer, inertAfter, stillOnTheList, widths: drawerWidths }
+  checks["shellIsInertUnderTheDrawer"] =
+    inertWithDrawer.sidebar === true && inertWithDrawer.topBar === true
+  checks["shellComesBackAfterTheDrawer"] =
+    inertAfter.sidebar === false && inertAfter.topBar === false
+  checks["escapeClosesTheDrawerOnly"] = stillOnTheList
+  checks["drawerBodyIsAsWideWhenItScrollsAsWhenItDoesNot"] = asWide(drawerWidths)
+
   // Rule 4: an inner box takes the wheel only while it overflows. A box made for the test
   // inside the page: scripted wheel events do not scroll, so only the marking is checked.
   log("inner scrollers")
@@ -822,6 +844,25 @@ async function run(
   report["keeper"] = {
     matchMediaReducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   }
+
+  // Pressing a select (the app's one: the terminal sessions open in): its list opens and closes
+  // on the release, and the box it is placed against holds still while pressed. Scrolled to as a
+  // reader would (a wheel), to the middle of the window, so that its list has room on both
+  // sides and is placed against it, not against the window's edge.
+  log("settings: a select pressed")
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  const terminalSelect = await element("the terminal select", "[data-terminal-select]")
+  const selectAt =
+    settingsView.scrollTop +
+    terminalSelect.getBoundingClientRect().top -
+    settingsView.getBoundingClientRect().top
+  wheelTo(settingsView, Math.max(0, Math.round(selectAt - settingsView.clientHeight / 2)))
+  await frames(4)
+  report["selectPlace"] = {
+    top: Math.round(terminalSelect.getBoundingClientRect().top),
+    window: window.innerHeight,
+  }
+  await checkSelectPress(terminalSelect, checks, report, { frames, log })
 
   await languageSwitch(router, id, checks, report)
 }

@@ -39,6 +39,7 @@ export function VirtualList<T extends { key: string }>({
   size,
   render,
   remember = false,
+  memoryKey: ownKey,
   className,
   ...props
 }: {
@@ -49,10 +50,17 @@ export function VirtualList<T extends { key: string }>({
   render: (item: T, style: React.CSSProperties, index: number) => React.ReactNode
   /** Comes back where it was left (a page's list; a drawer's starts at its top). */
   remember?: boolean
+  /**
+   * The name it is remembered under: by default the route with its search. A list in a view
+   * that names itself (`PageView`'s `memoryKey`) takes the same name, so both put it back in
+   * the same place.
+   */
+  memoryKey?: string
   className?: string
 } & Record<`data-${string}`, string | number>) {
   const list = useRef<HTMLDivElement>(null)
-  const memoryKey = useRouterState({ select: (state) => state.location.href })
+  const href = useRouterState({ select: (state) => state.location.href })
+  const memoryKey = ownKey ?? href
   const [margin, setMargin] = useState(0)
   const scroller = () =>
     list.current?.parentElement?.closest<HTMLElement>("[data-page-view], [data-list-scroller]") ??

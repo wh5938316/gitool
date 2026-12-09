@@ -6,20 +6,22 @@ exist, where each is checked out, what changed, and which agent sessions worked 
 Status: repositories, tasks and their changes. Add a repository from the sidebar; its
 page lists every branch (task) with where it is checked out (main checkout, a linked
 worktree, or nowhere), its uncommitted-change counts, how it stands against its upstream
-and the base branch, and a note and status you can edit (in the task's drawer, "Details and
-note…" in its row's menu; the status also straight from the menu). A task's page shows its
+and the base branch, and a note you can edit (in the task's drawer, "Details and note…" in its
+row's menu, or on the task's Info tab). A task's page is a top bar and a row of tabs: its
 checkout's uncommitted changes as one list with a tick on every file, run of changed lines and
 line (ticked is what the next commit takes; see "Staging and committing"), and what its branch
 committed since it left the base. What is on screen follows changes made outside the app (see
 "Watching" below). Each task also says which agent sessions worked on it (see "Agent sessions" below):
-how many and when the last was active on its row, the sessions themselves in a drawer, and
-every session of a repository on a page of its own. Fetch, pull, push, merge and opening a
+how many and when the last was active on its row, the sessions themselves in a drawer and on
+the task page's Sessions tab, and every session of a repository on a page of its own. The Info
+tab has the note and the facts (where it is checked out, its changes, the base, the upstream,
+the last commit). Fetch, pull, push, merge and opening a
 pull request are in each task's menu (see "Operations" below); ticking files, runs of lines,
 single lines and permission changes, and committing, are on its Uncommitted tab.
 
 Archiving a repository (Archive, in its row's menu in the sidebar) takes it out of the
-sidebar: it moves to the archive (the entry at the bottom of the sidebar), keeps its notes
-and statuses, and is no longer read from git.
+sidebar: it moves to the archive (the entry at the bottom of the sidebar), keeps its notes,
+and is no longer read from git.
 From the archive it can be restored, at the end of the list, or deleted permanently, which
 also deletes its notes; nothing on disk is touched either way. Adding the folder of an
 archived repository again restores it, notes included. The archive lists the most
@@ -211,8 +213,8 @@ names the session from its source, folder and time; nothing a session said is us
 **On screen.** A task's row in the list shows how many sessions worked on it and how long
 ago the last one was active (nothing when there are none; the column is there only when the
 repository has sessions at all), the count and the exact time on hover; a click opens the
-task's sessions in a drawer, as does "Sessions…" in the row's menu and the count on the task's
-page. A checkout on no branch has its own count. One line under the list leads to the
+task's sessions in a drawer, as does "Sessions…" in the row's menu; the task's page has them
+on its Sessions tab, the count on the tab. A checkout on no branch has its own count. One line under the list leads to the
 sessions with no usable branch and to the branches that are gone; the top bar's "Sessions"
 leads to every session of the repository (`/repos/<id>/sessions`), by task, with no task, on
 gone branches, or by checkout (sessions in no checkout now last). Only the counts are asked
@@ -653,8 +655,8 @@ or a terminal staged shows ticked too.
   watcher reports a change; nothing of it is stored.
 - The database (`gitool.sqlite3`, SQLite) holds only what git does not have: registered
   repositories (by the path of their main checkout, and when they were archived, if they
-  were), per repository and branch name a description and a status (to do, in progress,
-  in review, blocked, done), settings (the git and gh paths chosen by hand, the PATH the
+  were), per repository and branch name a description (and, from versions that had one, a
+  status the app no longer reads or writes), settings (the git and gh paths chosen by hand, the PATH the
   login shell gave at the last launch, the session folders chosen by hand), the session
   index (sessions, the directories and branches each was in and when, the agents' files
   read and how far, Codex thread names) and sessions bound to a task by hand. Its schema
@@ -953,7 +955,7 @@ node bench/watch-selftest.mjs /tmp/gitool-watch
 # a pick from its menu (nothing scrolls; where the focus goes after a mouse close and after
 # Escape), to a task and back with the list cached and evicted, ⌘[ / ⌘] / Escape and the
 # mouse's side buttons, the shell inert under the drawer, Escape in a menu, pressing the task
-# page's "…" and its status select (each opens and closes on the release, not the press; a
+# page's "…" and the settings' terminal select (each opens and closes on the release, not the press; a
 # right-click first, an arrow key and a keyboard click still open it; the box its popup is
 # placed against does not scale while pressed and the popup holds still, the press played from
 # the stylesheets' :active rules, while a raw Base UI menu does open on a press alone and a
@@ -1092,7 +1094,7 @@ To look at a diff by hand, run the app and open the route `/diff?repo=/absolute/
 The pages can be looked at without anyone at the window: `shots` walks every page on a
 synthetic sample (built in the system temp folder, with a fake login shell, so no real
 path shows), in both colour schemes, with the states shown on demand (row menus, a right-
-click menu, the task page's menu button and status select drawn pressed (from the
+click menu, the task page's menu button and a select drawn pressed (from the
 stylesheets' :active rules), tooltips, the hover card, drawers, dialogs, empty and error states, long names,
 the scroll capsule, the segmented control on another tab, the Appearance settings, and the
 session pages: counts, their tooltip, the drawer, a row's menus, the move dialog, a moved

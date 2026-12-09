@@ -288,17 +288,8 @@ export const en = {
   "tasks.upstream.toPush": "{{ahead}} to push",
   "tasks.upstream.toPull": "{{behind}} to pull",
   "tasks.upstream.upToDate": "up to date",
-  /** A task's status, set by people (a select in the row's menu and the task's drawer). Short. */
-  "tasks.status.todo": "To do",
-  "tasks.status.inProgress": "In progress",
-  "tasks.status.inReview": "In review",
-  "tasks.status.blocked": "Blocked",
-  "tasks.status.done": "Done",
-  "tasks.status.none": "No status",
   /** In place of a short commit hash, when a branch has no commit. */
   "tasks.commit.none": "no commit",
-  /** The label of a task's status (in its menu, a submenu; in its drawer, a field's label). */
-  "tasks.status.title": "Status",
 
   // @where A repository's page: the task list (one row per branch) and its top bar
   /** The list's heading, followed by a count. */
@@ -320,7 +311,7 @@ export const en = {
 
   // @where A task row's menu ("…" or right-click), and the buttons of its drawer
   "tasks.menu.openChanges": "Open changes",
-  /** Opens the task's drawer: its details, note and status. */
+  /** Opens the task's drawer: its details and note. */
   "tasks.menu.details": "Details and note…",
   /** Opens the drawer listing the task's agent sessions. */
   "tasks.menu.sessions": "Sessions…",
@@ -339,9 +330,9 @@ export const en = {
   "tasks.where.locked": "Locked",
   /** {{reason}}: the reason the worktree was locked with (as written by whoever locked it). */
   "tasks.where.lockedWhy": "Locked: {{reason}}",
-  /** Narrow: in the row's narrow column for changes: `git status` failed for this checkout (the error is in the tooltip, in English). This is not the task's status (To do, Done…). */
+  /** Narrow: in the row's narrow column for changes (and as the value of "Changes" on a task page's Info tab): `git status` failed for this checkout (the error is in the tooltip, in English). */
   "tasks.changes.statusFailed": "status failed",
-  /** Narrow: in that column: a bare repository has no files checked out. */
+  /** Narrow: in that column (and as the value of "Changes" on a task page's Info tab): a bare repository has no files checked out. */
   "tasks.changes.noWorkingTree": "no working tree",
   /** The red ×'s screen-reader name (in a task row's column for changes, and before a task page's line naming the files with merge conflicts). */
   "tasks.changes.conflictsLabel": "Conflicts",
@@ -352,7 +343,7 @@ export const en = {
   "tasks.changes.files_one": "{{count}} change",
   "tasks.changes.files_other": "{{count}} changes",
 
-  // @where A task's facts: in the card on hovering its name, and in its drawer (label on the left, value on the right)
+  // @where A task's facts: in the card on hovering its name, in its drawer, and on a task page's Info tab (label on the left, value on the right)
   "tasks.facts.changes": "Changes",
   "tasks.facts.againstBase": "Against base",
   "tasks.facts.upstream": "Upstream",
@@ -363,15 +354,14 @@ export const en = {
   "tasks.facts.nowhere": "nowhere",
   /** After the session count. {{time}}: a relative time ("3 days ago"). */
   "tasks.facts.lastActive": "the last active {{time}}",
-  /** The task's note (a line people write); also the drawer's field label. */
+  /** The task's note (what people write about it: a line or several); also the drawer's field label, and the heading over the field on a task page's Info tab. */
   "tasks.facts.note": "Note",
 
-  // @where A task's drawer (from "Details and note…"): its status and note, then its facts
+  // @where A task's drawer (from "Details and note…"): its note, then its facts; the note's field is also on a task page's Info tab
   /** Under the branch's name. {{repository}}: the repository's name. */
   "tasks.drawer.taskIn": "Task in {{repository}}",
-  "tasks.drawer.keptHere": "Notes and statuses are kept on this Mac only.",
-  /** The status select's screen-reader name. {{branch}}: the task. */
-  "tasks.note.statusOf": "Status of {{branch}}",
+  /** Under the note's field (in the drawer, and on a task page's Info tab). */
+  "tasks.drawer.keptHere": "Notes are kept on this Mac only.",
   /** The note field's placeholder. */
   "tasks.note.placeholder": "Add a note",
   "tasks.note.noteOn": "Note on {{branch}}",
@@ -410,11 +400,21 @@ export const en = {
   "tasks.repository.title": "Repository",
   "tasks.repository.unreadable": "Could not read this repository",
 
-  // @where A task's page (a click on a task row): its top bar, the line of facts under it, and the tabs over its diffs (each tab's name followed by a count)
+  // @where A task's page (a click on a task row): its top bar, and the tabs under it (its diffs, its commits, its sessions, its info; a tab's name may be followed by a count)
   /** A tab: what the branch committed since it left the base, as one diff. {{base}}: the base branch ("origin/main"). */
   "tasks.detail.committed": "Committed vs {{base}}",
   /** A tab: the branch's list of commits (the Commits tab). */
   "tasks.detail.commits": "Commits",
+  /** A tab: the agent sessions that worked on the task (or ran in the checkout). A count follows. */
+  "tasks.detail.sessions": "Sessions",
+  /** A tab, the last: the task's note, where it is checked out and the rest of its facts. */
+  "tasks.detail.info": "Info",
+  /**
+   * On the Info tab: the heading over the task's details (where it is checked out, its changes,
+   * its upstream, its last commit…). The same details the task's drawer lists, which a task
+   * row's menu opens as "Details and note…" (tasks.menu.details): the same word for both.
+   */
+  "tasks.detail.facts": "Details",
   /** The page's title when it was for a checkout on no branch, and that checkout is not there any more. */
   "tasks.detail.checkout": "Checkout",
   /** The heading when the task or the checkout of the page is not there any more. */
@@ -423,19 +423,13 @@ export const en = {
   "tasks.detail.checkoutGone": "No checkout of {{repository}} is there any more.",
   /** {{repository}}: the repository's name; {{branch}}: the branch the page was for. */
   "tasks.detail.branchGone": "{{repository}} has no branch called {{branch}} any more.",
-  /** The top bar's button that opens the task's drawer (its details, note and status): its tooltip and screen-reader name. */
-  "tasks.detail.details": "Details and note",
   /** The top bar's button that reads the task and its diff again: its tooltip and screen-reader name. */
   "tasks.detail.reload": "Reload",
-  /** After where the task is checked out, when that checkout's HEAD is detached. <hash/>: the short commit hash. */
+  /** On the Info tab, under where the checkout is, when its HEAD is detached. <hash/>: the short commit hash. */
   "tasks.detail.detachedAt": "detached at <hash/>",
-  /** In place of the task's note when it has none; a click opens the drawer to write one. */
-  "tasks.detail.addNote": "Add a note…",
   /** The start of a red line; the files with merge conflicts follow it (no colon in English), separated as in a list. */
   "tasks.detail.conflictsIn": "Merge conflicts in",
-  /** In place of the tabs when there is no diff to show. */
-  "tasks.detail.noDiffs": "Not checked out anywhere, and nothing committed apart from the base.",
-  /** The same, for a checkout with no files to show: a bare repository, or a worktree whose folder is gone. */
+  /** On the Info tab of a checkout with no files to show (a bare repository, or a worktree whose folder is gone), which then has no tab of changes. */
   "tasks.detail.noWorkingTree": "This checkout has no working tree.",
 
   // @where A task page's Commits tab: the list of commits (cards of rows, a page at a time)
@@ -936,15 +930,16 @@ export const en = {
   /** Status pill. {{session}}: the session's name, free text (often Chinese): goes in “”; {{branch}}: the task (branch). */
   "sessions.move.done": "Moved {{session}} to {{branch}}",
 
-  // @where The sessions drawer (a task's sessions, opened from its row) and the repository's Sessions page
+  // @where The sessions drawer (a task's sessions, opened from its row), a task page's Sessions tab (the same list) and the repository's Sessions page
   /** The drawer's and the page's title. */
   "sessions.page.title": "Sessions",
   /** The drawer's line under its title. {{name}}: the branch (it may be Chinese: set it apart, with a colon, say); {{repository}}: the repository's name. A count may follow (" · 3 sessions"). */
   "sessions.drawer.ofTask": "Task {{name}} in {{repository}}",
   /** The same for a checkout on no branch. {{name}}: the checkout's name ("main checkout" in the interface's language, or its folder): set it apart, as in the line above. */
   "sessions.drawer.ofCheckout": "Checkout {{name}} in {{repository}}",
+  /** In place of the list when the task (or checkout) has no sessions: in the drawer and on a task page's Sessions tab. */
   "sessions.drawer.empty": "No sessions here yet",
-  /** Button at the drawer's foot, to the repository's Sessions page. */
+  /** Button at the drawer's foot (and under the list on a task page's Sessions tab), to the repository's Sessions page. */
   "sessions.drawer.all": "All sessions of {{repository}}",
   "sessions.list.unreadable": "Could not read the sessions",
   /** "Scan now" is the button in Settings' Agent sessions section. */

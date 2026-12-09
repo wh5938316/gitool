@@ -260,7 +260,9 @@ export function RepositorySessionsPage({
   return (
     <>
       <TopBar
-        className="pl-2.5"
+        // 12px: the back button's box where a task page's is (the way back looks the same on
+        // both); the page's own content stays 16px in, as every page's.
+        className="pl-3"
         actions={
           <>
             <InfoTip>{t("sessions.page.help")}</InfoTip>

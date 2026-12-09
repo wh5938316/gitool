@@ -6,7 +6,6 @@ import type { LocationOverview } from "@/lib/bindings/LocationOverview"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 import type { StatusCounts } from "@/lib/bindings/StatusCounts"
 import type { TaskNote } from "@/lib/bindings/TaskNote"
-import type { TaskStatus } from "@/lib/bindings/TaskStatus"
 
 /** One row of the task list: a branch, where it is checked out, and its note. */
 export type TaskRow = {
@@ -50,6 +49,16 @@ export function buildTaskList(
   rows.sort((a, b) => Number(b.isBase) - Number(a.isBase))
   const otherLocations = overview.locations.filter((entry) => !owned.has(entry.location.path))
   return { rows, otherLocations }
+}
+
+/**
+ * A note where there is room for one line (the task's hover card): its first line with words
+ * in it, and whether more lines follow. A note may have many lines (it is written in a text
+ * box on the Info tab); shown whole there and in the drawer, it is never let make a row taller.
+ */
+export function noteFirstLine(description: string): { line: string; more: boolean } {
+  const lines = description.split(/\r\n|\n|\r/).filter((line) => line.trim() !== "")
+  return { line: (lines[0] ?? "").trim(), more: lines.length > 1 }
 }
 
 /** The row for `branch`, or the location at `path`, as the detail view needs them. */
@@ -168,26 +177,6 @@ export function relativeTime(seconds: number, nowMs: number): string {
     if (Math.abs(elapsed) >= size) return relative().format(-Math.trunc(elapsed / size), unit)
   }
   return t("time.relative.justNow")
-}
-
-/** The statuses a task can have, each label in the interface's language when it is read. */
-export const TASK_STATUSES: ReadonlyArray<{ value: TaskStatus; label: string }> = (
-  [
-    { value: "todo", key: "tasks.status.todo" },
-    { value: "inProgress", key: "tasks.status.inProgress" },
-    { value: "inReview", key: "tasks.status.inReview" },
-    { value: "blocked", key: "tasks.status.blocked" },
-    { value: "done", key: "tasks.status.done" },
-  ] as const
-).map(({ value, key }) => ({
-  value,
-  get label() {
-    return t(key)
-  },
-}))
-
-export function statusLabel(status: TaskStatus | null): string {
-  return TASK_STATUSES.find((entry) => entry.value === status)?.label ?? t("tasks.status.none")
 }
 
 /** A short form of a commit id. */

@@ -17,11 +17,10 @@ import {
   describeCounts,
   describeUpstream,
   locationLabel,
+  noteFirstLine,
   relativeTime,
   shortId,
-  statusLabel,
 } from "@/features/tasks/model"
-import { StatusMark } from "@/features/tasks/StatusMark"
 import type { LocationOverview } from "@/lib/bindings/LocationOverview"
 import type { SessionGroup } from "@/lib/bindings/SessionGroup"
 import type { StatusCounts } from "@/lib/bindings/StatusCounts"
@@ -138,20 +137,59 @@ export function ChangesSummary({ entry }: { entry: LocationOverview | undefined 
   )
 }
 
-/** A line of facts: a muted label and its value, which wraps. */
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+/**
+ * A line of facts: a muted label and its value, which wraps. `top`: both at the top of the line
+ * rather than on one baseline, for a value that starts with an icon (`Where`: a flex row's
+ * baseline is its icon's foot, which would put the label lower than the words beside it); the
+ * label then sits on the value's first line, within half a pixel of its baseline.
+ */
+export function Fact({
+  label,
+  top = false,
+  children,
+}: {
+  label: string
+  top?: boolean
+  children: React.ReactNode
+}) {
+  // Not through `cn`: it takes `text-cap` for a colour and drops it beside the label's colour.
+  const place = top ? " self-start" : ""
   return (
     <>
-      <dt className="pt-px text-cap text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 text-xs [overflow-wrap:anywhere] text-fg-2">{children}</dd>
+      <dt className={`pt-px text-cap text-muted-foreground${place}`}>{label}</dt>
+      <dd className={`min-w-0 text-xs [overflow-wrap:anywhere] text-fg-2${place}`}>{children}</dd>
     </>
+  )
+}
+
+/** The grid the facts are laid out in: labels in a column as wide as the widest (96px at most). */
+export const FACTS_GRID =
+  "grid grid-cols-[fit-content(96px)_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5"
+
+/**
+ * A checkout's uncommitted changes as a fact on a page: the counts by kind, or, when there are
+ * none to give, why (`git status` failed, its words on hover; no working tree).
+ */
+export function ChangesFact({ entry }: { entry: LocationOverview }) {
+  const { t } = useTranslation()
+  return (
+    <Fact label={t("tasks.facts.changes")}>
+      {entry.counts !== null && entry.statusError === null ? (
+        <span data-changes-fact>{describeCounts(entry.counts)}</span>
+      ) : (
+        <ChangesSummary entry={entry} />
+      )}
+    </Fact>
   )
 }
 
 /**
  * What a task row keeps out of sight: how it stands against the base and its upstream,
- * its last commit, where it is checked out (the whole path), the agent sessions that worked
- * on it and its note. Shown in the row's hover card and in the details drawer.
+ * its last commit, where it is checked out, the agent sessions that worked on it and the
+ * first line of its note. Shown in the row's hover card and in the details drawer, where the checkout's whole
+ * path is written out; and on the task page's Info tab (`onPage`), where the checkout is shown
+ * short like every path on a page (whole on hover, copied on click) and a `git status` that
+ * failed says so.
  */
 export function TaskFacts({
   row,
@@ -159,19 +197,33 @@ export function TaskFacts({
   now,
   sessions,
   showNote = true,
+  onPage = false,
 }: {
   row: TaskRow
   baseName: string | undefined
   now: number
   sessions?: SessionGroup
   showNote?: boolean
+  onPage?: boolean
 }) {
   const { t } = useTranslation()
   const { branch, location, note } = row
+  // Its first line only (with "…" when more follow): the whole note is on the Info tab.
+  const noteLine = showNote && note !== undefined ? noteFirstLine(note.description) : undefined
   return (
-    <dl className="grid grid-cols-[fit-content(96px)_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5">
-      {location !== undefined && location.counts !== null && (
-        <Fact label={t("tasks.facts.changes")}>{describeCounts(location.counts)}</Fact>
+    <dl className={FACTS_GRID}>
+      {onPage && (
+        <Fact label={t("tasks.facts.checkedOut")} top>
+          <Where entry={location} />
+        </Fact>
+      )}
+      {onPage && location !== undefined ? (
+        <ChangesFact entry={location} />
+      ) : (
+        location !== undefined &&
+        location.counts !== null && (
+          <Fact label={t("tasks.facts.changes")}>{describeCounts(location.counts)}</Fact>
+        )
       )}
       {!row.isBase && branch.againstBase !== null && (
         <Fact label={t("tasks.facts.againstBase")}>
@@ -204,18 +256,20 @@ export function TaskFacts({
           {relativeTime(branch.tipTime, now)}
         </span>
       </Fact>
-      <Fact label={t("tasks.facts.checkedOut")}>
-        {location === undefined ? (
-          t("tasks.facts.nowhere")
-        ) : (
-          <>
-            <span className="block">{locationLabel(location.location)}</span>
-            <code className="text-cap text-muted-foreground" data-full-path>
-              {location.location.path}
-            </code>
-          </>
-        )}
-      </Fact>
+      {!onPage && (
+        <Fact label={t("tasks.facts.checkedOut")}>
+          {location === undefined ? (
+            t("tasks.facts.nowhere")
+          ) : (
+            <>
+              <span className="block">{locationLabel(location.location)}</span>
+              <code className="text-cap text-muted-foreground" data-full-path>
+                {location.location.path}
+              </code>
+            </>
+          )}
+        </Fact>
+      )}
       {sessions !== undefined && sessions.count > 0 && (
         <Fact label={t("sessions.page.title")}>
           <span data-sessions-fact={sessions.count}>
@@ -233,9 +287,11 @@ export function TaskFacts({
           </span>
         </Fact>
       )}
-      {showNote && note !== undefined && note.description !== "" && (
+      {noteLine !== undefined && noteLine.line !== "" && (
         <Fact label={t("tasks.facts.note")}>
-          <span className="whitespace-pre-wrap text-fg">{note.description}</span>
+          <span className="text-fg" data-note-line={noteLine.more ? "more" : "all"}>
+            {noteLine.more ? `${noteLine.line}…` : noteLine.line}
+          </span>
         </Fact>
       )}
     </dl>
@@ -262,7 +318,7 @@ export function TaskLink({
   className?: string
 }) {
   useTranslation()
-  const { branch, note } = row
+  const { branch } = row
   return (
     <HoverCard>
       <HoverCardTrigger
@@ -283,13 +339,9 @@ export function TaskLink({
         {branch.name}
       </HoverCardTrigger>
       <HoverCardContent className="w-96" data-task-card={branch.name}>
-        <div className="mb-2.5 flex flex-col gap-1.5 border-b border-line-2 pb-2.5">
-          <p className="text-sm font-semibold break-all text-fg">{branch.name}</p>
-          <p className="flex items-center gap-1.5 text-xs text-fg-2">
-            <StatusMark status={note?.status ?? null} />
-            {statusLabel(note?.status ?? null)}
-          </p>
-        </div>
+        <p className="mb-2.5 border-b border-line-2 pb-2.5 text-sm font-semibold break-all text-fg">
+          {branch.name}
+        </p>
         <TaskFacts row={row} baseName={baseName} now={now} sessions={sessions} />
       </HoverCardContent>
     </HoverCard>

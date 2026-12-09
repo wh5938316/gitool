@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { queryKeys } from "@/features/repos/query"
 import { backend } from "@/lib/backend"
 import type { TaskNote } from "@/lib/bindings/TaskNote"
-import type { TaskStatus } from "@/lib/bindings/TaskStatus"
 
 export function useRepositories() {
   return useQuery({ queryKey: queryKeys.repositories, queryFn: backend.repoList })
@@ -79,30 +78,17 @@ export function useDeleteRepository() {
   })
 }
 
-/** One field of a task's note; the other keeps what is stored. */
-export type NoteChange = { description: string } | { status: TaskStatus | null }
-
 /**
- * Saves one field of a task's note and puts the stored result in the cache at once.
- *
- * Saves of one task run one after another (a shared mutation scope), and each reads the
- * note from the cache when it runs rather than when it was asked for: a status picked
- * while a description is still saving then keeps that description, and the other way
- * round.
+ * Saves a task's note and puts the stored result in the cache at once. Saves of one task run
+ * one after another (a shared mutation scope), so the last one asked for is the one kept.
  */
 export function useSetTaskNote(repositoryId: number, branch: string) {
   const client = useQueryClient()
   const key = queryKeys.notes(repositoryId)
   return useMutation({
     scope: { id: `note:${repositoryId}:${branch}` },
-    mutationFn: (change: NoteChange) => {
-      const stored = client
-        .getQueryData<Array<TaskNote>>(key)
-        ?.find((note) => note.branch === branch)
-      const description = "description" in change ? change.description : (stored?.description ?? "")
-      const status = "status" in change ? change.status : (stored?.status ?? null)
-      return backend.taskNoteSet(repositoryId, branch, description, status)
-    },
+    mutationFn: ({ description }: { description: string }) =>
+      backend.taskNoteSet(repositoryId, branch, description),
     onSuccess: (saved) => {
       client.setQueryData<Array<TaskNote>>(key, (notes = []) => {
         const others = notes.filter((note) => note.branch !== branch)

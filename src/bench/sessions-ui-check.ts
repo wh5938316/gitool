@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
 import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
-import { nextFrame } from "@/bench/measure"
+import { leftInContent, nextFrame } from "@/bench/measure"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { replaceClipboard } from "@/features/paths/clipboard"
@@ -118,6 +118,10 @@ function same(name: string, actual: unknown, expected: unknown): boolean {
     mismatches.push(`${name}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`)
   return ok
 }
+
+/** `same` without the record: for controls, whose mismatch is the point. */
+const equal = (actual: unknown, expected: unknown) =>
+  JSON.stringify(actual) === JSON.stringify(expected)
 
 const byText = (a: string, b: string) => a.localeCompare(b)
 const sorted = (labels: ReadonlyArray<string>) => labels.toSorted(byText)
@@ -593,6 +597,19 @@ async function appChecks(
   log("app: every session of the repository")
   press(await element("the top bar's Sessions", '[data-action="open-sessions"]'))
   await element("the sessions page", '[data-page="sessions"][data-state="ready"]')
+  // Its back button's box 12px in, where a task page's is (the owner, 2026-12-09); the control
+  // puts the top bar back to 10px, as it was, and the same measure must see it off.
+  const backBox = () => leftInContent(one('[data-top-bar] [data-action="back"]'))
+  const backAt = backBox()
+  const bar = one("[data-top-bar]")
+  bar?.style.setProperty("padding-left", "10px")
+  const backAtBefore = backBox()
+  bar?.style.removeProperty("padding-left")
+  report["sessionsPageBack"] = { box: backAt, control: backAtBefore }
+  checks["page: the back button's box is 12px in, as on a task page"] =
+    backAt !== null && Math.abs(backAt - 12) <= 0.5
+  checks["page: the back button's control sees 10px off the line"] =
+    backAtBefore !== null && Math.abs(backAtBefore - 12) > 0.5
   const heads = all('[data-session-group][data-group-kind="task"]')
   checks["page: a task's head leads to the task's page"] =
     heads.length > 0 &&
@@ -1061,6 +1078,120 @@ async function waitForRow(
   return found
 }
 
+/**
+ * A task page's Sessions tab: the list the task's drawer shows (the same rows, in the same
+ * group, each with its menu), the tab's count (the list's), the way to all of the repository's
+ * sessions; and for a task with no sessions, the empty state and a count of 0.
+ */
+async function sessionsTabChecks(
+  router: AnyRouter,
+  args: SessionsUiArgs,
+  checks: Checks,
+  report: Report
+) {
+  const byId = new Map(Object.entries(args.ids).map(([label, id]) => [id, label] as const))
+  const app = String(await repoIdOf(args.repos.app))
+  const labelled = (scope: HTMLElement) =>
+    sorted(rowsInView(byId, scope).map((row) => `${row.group} ${row.label}`))
+
+  log("app: feat/login's Sessions tab, against its drawer")
+  await within(
+    "the navigation to app's tasks",
+    router.navigate({ to: "/repos/$repoId", params: { repoId: app } }),
+    WAIT_MS
+  )
+  await waitFor("the session counts", () => countOf("feat/login") !== undefined)
+  const listed = countOf("feat/login")
+  await closePopups()
+  // Its hover card names its sessions (a count and when last active); the Info tab, checked
+  // below, does not (the Sessions tab beside it counts them).
+  const taskLink = await element("feat/login's link", '[data-task-link="feat/login"]')
+  hover(taskLink)
+  const inCard = await pollUntil(
+    () => one('[data-task-card="feat/login"] [data-sessions-fact]') !== null,
+    5000
+  )
+  leave(taskLink)
+  await closePopups()
+  await waitFor("the hover card to close", () => one("[data-task-card]") === null, 5000)
+  press(await element("feat/login's count", `[data-task-row="feat/login"] [data-session-count]`))
+  await element("the sessions drawer", '[data-drawer="sessions"] [data-session-row]')
+  await frames()
+  const inDrawer = labelled(sessionsDrawer())
+  await closePopups()
+  await within(
+    "the navigation to feat/login's Sessions tab",
+    router.navigate({
+      to: "/repos/$repoId/task",
+      params: { repoId: app },
+      search: { branch: "feat/login", tab: "sessions" },
+    }),
+    WAIT_MS
+  )
+  const tab = '[data-task-sessions="feat/login"]'
+  await element("the tab's rows", `${tab} [data-session-row]`)
+  await frames()
+  const inTab = labelled(one(tab) ?? document.body)
+  const tabCount = one('[data-tab="sessions"] .tabular-nums')?.textContent
+  const menus = all(`${tab} [data-session-row]`).every(
+    (row) => row.querySelector("[data-row-menu]") !== null
+  )
+  report["sessionsTab"] = { inDrawer, inTab, listed, tabCount, menus }
+  checks["sessionsTab: the same sessions as the task's drawer, each with its menu"] =
+    inDrawer.length > 0 && same("sessions tab rows", inTab, inDrawer) && menus
+  checks["sessionsTab: its count is the task's"] =
+    listed !== undefined && same("sessions tab count", tabCount, listed)
+  const allLink = () => one(`${tab} [data-action="all-sessions"]`)
+  checks["sessionsTab: it leads to all of the repository's sessions"] = allLink() !== null
+  // Controls: one row dropped, a count one off, the link's mark off for a moment: each judged
+  // wrong by the same comparisons.
+  checks["sessionsTab: its rows' control sees one row dropped"] =
+    inTab.length > 0 && !equal(inTab.slice(1), inDrawer)
+  checks["sessionsTab: its count's control sees a count one off"] =
+    listed !== undefined && !equal(tabCount, String(Number(listed) + 1))
+  const link = allLink()
+  if (link !== null) link.dataset["action"] = "elsewhere"
+  checks["sessionsTab: its link's control sees it gone"] = link !== null && allLink() === null
+  if (link !== null) link.dataset["action"] = "all-sessions"
+  const saysNone = (scope: string) =>
+    one('[data-tab="sessions"] .tabular-nums')?.textContent === "0" &&
+    all(`${scope} [data-session-row]`).length === 0 &&
+    one(`${scope} [data-state="empty"]`) !== null
+  // Control for the quiet task's check below: the same judgement here, on a task with sessions.
+  checks["sessionsTab: the 'none' judgement sees feat/login's sessions"] = !saysNone(tab)
+
+  log("app: feat/login's Info tab, with no sessions line")
+  press(await element("the Info tab", '[data-tab="info"]'))
+  await element("its details", '[data-task-info="feat/login"] [data-info-part="facts"] dt')
+  const inInfo = one("[data-task-info] [data-sessions-fact]") !== null
+  report["sessionsFact"] = { inCard, inInfo }
+  checks["infoTab: no sessions line among the details (the tab beside counts them)"] = !inInfo
+  // Control: the same look, in the task's hover card, finds the line.
+  checks["infoTab: the sessions line's control finds it in the hover card"] = inCard
+
+  log("app: a task with no sessions, its Sessions tab")
+  await within(
+    "the navigation to a quiet task's Sessions tab",
+    router.navigate({
+      to: "/repos/$repoId/task",
+      params: { repoId: app },
+      search: { branch: args.quietBranch, tab: "sessions" },
+    }),
+    WAIT_MS
+  )
+  const quiet = `[data-task-sessions="${attr(args.quietBranch)}"]`
+  await element("the empty state", `${quiet} [data-state="empty"]`)
+  const counted = await pollUntil(
+    () => one('[data-tab="sessions"] .tabular-nums')?.textContent === "0",
+    5000
+  )
+  report["sessionsTabQuiet"] = {
+    count: one('[data-tab="sessions"] .tabular-nums')?.textContent,
+    rows: all(`${quiet} [data-session-row]`).length,
+  }
+  checks["sessionsTab: a task with none says so, and counts 0"] = counted && saysNone(quiet)
+}
+
 async function liveChecks(router: AnyRouter, args: SessionsUiArgs, checks: Checks, report: Report) {
   const byId = new Map(Object.entries(args.ids).map(([label, id]) => [id, label] as const))
   const app = await repoIdOf(args.repos.app)
@@ -1527,6 +1658,7 @@ async function run(
   log("the first scan")
   await scanned(args, () => backend.sessionScan())
   await appChecks(router, queryClient, args, checks, report)
+  await sessionsTabChecks(router, args, checks, report)
   await liveChecks(router, args, checks, report)
   await settingsChecks(router, args, checks)
   await terminalSettingsChecks(router, checks, report)

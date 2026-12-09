@@ -10,8 +10,8 @@ import {
   changeTotal,
   describeCounts,
   locationLabel,
+  noteFirstLine,
   relativeTime,
-  statusLabel,
 } from "@/features/tasks/model"
 import type { Branch } from "@/lib/bindings/Branch"
 import type { Location } from "@/lib/bindings/Location"
@@ -92,7 +92,6 @@ describe("buildTaskList", () => {
       repositoryId: 1,
       branch: "feat/login",
       description: "the login form",
-      status: "inProgress" as const,
       updatedAt: 0,
     },
   ]
@@ -202,9 +201,28 @@ describe("labels", () => {
     expect(relativeTime(now / 1000 - 86_400, now)).toBe("yesterday")
     expect(relativeTime(now / 1000 - 400 * 86_400, now)).toBe("last year")
   })
+})
 
-  it("names statuses", () => {
-    expect(statusLabel("inReview")).toBe("In review")
-    expect(statusLabel(null)).toBe("No status")
+describe("noteFirstLine", () => {
+  it("keeps a one-line note as it is, less the blanks at its ends", () => {
+    expect(noteFirstLine("Login form, first pass")).toEqual({
+      line: "Login form, first pass",
+      more: false,
+    })
+    expect(noteFirstLine("  padded  \n")).toEqual({ line: "padded", more: false })
+  })
+
+  it("takes the first line with words of a note of several, and says more follow", () => {
+    expect(noteFirstLine("Login form\nthe error states\r\nstill to do")).toEqual({
+      line: "Login form",
+      more: true,
+    })
+    // Empty and blank lines are not lines of the note: neither shown nor counted.
+    expect(noteFirstLine("\n  \nLogin form\n\n")).toEqual({ line: "Login form", more: false })
+    expect(noteFirstLine("\r\rfirst\r second")).toEqual({ line: "first", more: true })
+  })
+
+  it("leaves nothing of a blank note", () => {
+    expect(noteFirstLine(" \n\t\n")).toEqual({ line: "", more: false })
   })
 })

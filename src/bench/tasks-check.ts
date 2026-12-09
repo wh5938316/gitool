@@ -102,7 +102,7 @@ async function required(what: string, condition: () => Promise<boolean> | boolea
 const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)]
 const one = (selector: string) => document.querySelector<HTMLElement>(selector)
 const attr = (value: string) => CSS.escape(value)
-/** A text field: the note is a wrapping one-line text area, other fields are inputs. */
+/** A text field: the note is a text area (one line or more), other fields are inputs. */
 const asInput = (element: Element | null) =>
   element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element : null
 const asButton = (element: Element | null) =>
@@ -169,6 +169,13 @@ const countsText = (counts: StatusCounts | null) =>
  * Returns how the text got in, for the report.
  */
 function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): string {
+  const how = typeIn(input, value)
+  input.blur()
+  return how
+}
+
+/** The same typing, staying in the field. */
+function typeIn(input: HTMLInputElement | HTMLTextAreaElement, value: string): string {
   input.focus()
   input.select()
   // Deprecated, but the one way for a script to type so that the page gets real input
@@ -185,12 +192,128 @@ function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): str
     input.dispatchEvent(new Event("input", { bubbles: true }))
     how = "value setter"
   }
-  input.blur()
   return how
 }
 
 /** The tab panel on screen (a closing one stays in the DOM, hidden, for a frame). */
 const shownPanel = () => all('[role="tabpanel"]').find((panel) => !panel.hidden)
+
+/**
+ * The words a task's status was shown in (its five names, "No status", and the label
+ * "Status"), each on its own as a text or a screen-reader name, and the attributes its mark
+ * and select carried. Tasks have no status any more: none of these may be in the page.
+ * Looking for the attributes alone would prove nothing (they were deleted with the code), so
+ * the words are looked for on every element shown.
+ */
+const STATUS_WORDS = ["To do", "In progress", "In review", "Blocked", "Done", "No status", "Status"]
+function statusShown(root: ParentNode = document): Array<string> {
+  const found: Array<string> = []
+  for (const element of root.querySelectorAll<HTMLElement>("*")) {
+    if (element.matches("[data-task-status], [data-note-status]")) found.push("mark or select")
+    if (element.getClientRects().length === 0) continue
+    const label = element.getAttribute("aria-label")?.trim() ?? ""
+    if (STATUS_WORDS.includes(label) || label.startsWith("Status of "))
+      found.push(`label: ${label}`)
+    const text = element.childElementCount === 0 ? element.textContent.trim() : ""
+    if (STATUS_WORDS.includes(text)) found.push(`text: ${text}`)
+  }
+  return found
+}
+
+/**
+ * Whether `statusShown` finds a status put back by hand into `place` (its name, as the list's
+ * mark said it): the control of every check that finds none.
+ */
+function statusControl(place: HTMLElement | null): boolean {
+  if (place === null) return false
+  const planted = document.createElement("span")
+  planted.setAttribute("aria-label", "In progress")
+  planted.textContent = "In progress"
+  place.append(planted)
+  const found = statusShown().length > 0
+  planted.remove()
+  return found
+}
+
+/**
+ * What stands between a task page's top bar and its tabs: the elements in between (the line
+ * of conflicts is the only one there may be), and the room from the bar's foot to the tabs'
+ * track. The row of facts that was there took 36px and more.
+ */
+function betweenTopBarAndTabs() {
+  const bar = one('[data-state="ready"] > [data-top-bar]')
+  const tabs = one("[data-task-tabs]")
+  const root = tabs?.closest<HTMLElement>('[data-slot="tabs"]') ?? null
+  const track = tabs?.querySelector<HTMLElement>('[data-slot="tabs-list"]') ?? null
+  if (bar === null || root === null || track === null) return undefined
+  const elements: Array<string> = []
+  for (let node = bar.nextElementSibling; node !== null && node !== root;) {
+    elements.push(node.tagName.toLowerCase())
+    node = node.nextElementSibling
+  }
+  return {
+    elements,
+    room: Number(
+      (track.getBoundingClientRect().top - bar.getBoundingClientRect().bottom).toFixed(1)
+    ),
+  }
+}
+
+/** Nothing between: no element, and no more room than the 4px above the tabs. */
+const nothingBetween = (found: ReturnType<typeof betweenTopBarAndTabs>) =>
+  found !== undefined && found.elements.length === 0 && found.room >= 0 && found.room <= 8
+
+/**
+ * Where a tab's first card starts, against the tabs' track and the page (12px in, the line
+ * of the changed-file lists' ticks), in pixels from the page's left edge.
+ */
+function onTheLine(card: HTMLElement | null) {
+  const page = one('[data-state="ready"]')
+  const track = one('[data-task-tabs] [data-slot="tabs-list"]')
+  if (card === null || page === null || track === null) return undefined
+  const left = page.getBoundingClientRect().left
+  return {
+    card: Number((card.getBoundingClientRect().left - left).toFixed(2)),
+    tabs: Number((track.getBoundingClientRect().left - left).toFixed(2)),
+  }
+}
+const lined = (found: ReturnType<typeof onTheLine>) =>
+  found !== undefined && Math.abs(found.card - 12) <= 0.5 && Math.abs(found.tabs - 12) <= 0.5
+
+/**
+ * The same measure with the tab's view 16px in, as a page's are: it must be seen off the line,
+ * or the check could not tell.
+ */
+function offTheLineControl(view: HTMLElement | null, card: () => HTMLElement | null): boolean {
+  if (view === null) return false
+  const before = view.style.paddingLeft
+  view.style.paddingLeft = "16px"
+  const seen = onTheLine(card())
+  view.style.paddingLeft = before
+  return seen !== undefined && !lined(seen)
+}
+
+/**
+ * A control: `judge` run with `name` on `element` set to `value` for the moment, then put back
+ * (React set it and does not look at it again before the next render). Never true without the
+ * element.
+ */
+function whileMarked(
+  element: HTMLElement | null,
+  name: string,
+  value: string,
+  judge: () => boolean
+): boolean {
+  if (element === null) return false
+  const was = element.getAttribute(name)
+  element.setAttribute(name, value)
+  try {
+    return judge()
+  } finally {
+    if (was === null) element.removeAttribute(name)
+    else element.setAttribute(name, was)
+  }
+}
 
 /** "<status> <path>", or "<status> <from> -> <to>" for a rename, sorted. */
 function describeFiles(files: ReadonlyArray<FileEntry>): Array<string> {
@@ -380,7 +503,8 @@ async function mainPhase(
   checks["pathLabelDoesNotMove"] = header.nothingMovesOnHoverOrCopy
 
   log("notes, in the task's drawer")
-  // The note and status are edited in the drawer the row's menu opens ("Details and note…").
+  // The note is edited in the drawer the row's menu opens ("Details and note…"), and in a task
+  // page's Info tab (below).
   await fromRowMenu(one('[data-task-row="feat/login"]'), "task-details", "the feat/login row")
   const inDrawer = (selector: string) => one(`[data-drawer="task"] ${selector}`)
   await required(
@@ -389,26 +513,16 @@ async function mainPhase(
   )
   const description = asInput(inDrawer('[data-note-description="feat/login"]'))
   if (description !== null) report["typing"] = type(description, "Login form, first pass")
-  const statusTrigger = inDrawer('[data-note-status="feat/login"]')
-  statusTrigger?.click()
-  await eventually("the status options", () => all('[role="option"]').length > 0)
-  all('[role="option"]')
-    .find((option) => option.textContent.trim() === "In progress")
-    ?.click()
-  const saved = await eventually("the note and status to be saved", async () => {
+  const saved = await eventually("the note to be saved", async () => {
     const note = (await backend.taskNotes(repository.id)).find((n) => n.branch === "feat/login")
-    return note?.description === "Login form, first pass" && note.status === "inProgress"
+    return note?.description === "Login form, first pass"
   })
   report["notes"] = await ask("the notes", backend.taskNotes(repository.id))
-  checks["noteAndStatusAreSaved"] = saved
-  // In the list a status is a mark on the row, named for screen readers and on hover.
-  checks["statusShowsInTheList"] = await eventually(
-    "the status in the list",
-    () =>
-      one('[data-task-row="feat/login"] [data-task-status="inProgress"]')?.getAttribute(
-        "aria-label"
-      ) === "In progress" && statusTrigger?.textContent.includes("In progress") === true
-  )
+  checks["noteIsSaved"] = saved
+  // A task has no status any more: none in its drawer, none on the rows of the list.
+  report["statusInTheDrawerOrTheList"] = statusShown()
+  checks["noStatusInTheDrawerOrTheList"] = statusShown().length === 0
+  checks["noStatusControlFindsOnePutBack"] = statusControl(one('[data-task-row="feat/login"]'))
   inDrawer('[data-slot="sheet-close"]')?.click()
   checks["drawerCloses"] = await eventually(
     "the drawer to close",
@@ -510,9 +624,22 @@ async function mainPhase(
   checks["untrackedBinaryShownAsBinary"] = uncommitted.binary.every(
     (path) => entryFor(view.probe.state(), path)?.kind === "binary"
   )
-  // The detail's header shows the note as text (edited in its drawer).
-  checks["noteShownInDetail"] =
-    one("[data-note-text]")?.textContent.includes("Login form, first pass") === true
+  // Two rows on top: the bar, then the tabs (the line of conflicts between them only when there
+  // are some: this checkout has none). No status anywhere on the page.
+  const between = betweenTopBarAndTabs()
+  report["betweenTopBarAndTabs"] = between
+  checks["nothingBetweenTheTopBarAndTheTabs"] = nothingBetween(between)
+  const tabsRoot = one("[data-task-tabs]")?.closest<HTMLElement>('[data-slot="tabs"]') ?? null
+  const planted = document.createElement("div")
+  planted.style.height = "36px"
+  tabsRoot?.before(planted)
+  const withARow = betweenTopBarAndTabs()
+  planted.remove()
+  report["betweenTopBarAndTabsControl"] = withARow
+  checks["betweenControlSeesARowPutBack"] = withARow !== undefined && !nothingBetween(withARow)
+  report["statusOnTheTaskPage"] = statusShown()
+  checks["noStatusOnTheTaskPage"] = statusShown().length === 0
+  checks["noStatusOnTheTaskPageControlFindsOnePutBack"] = statusControl(one("[data-task-tabs]"))
 
   log("detail: committed against the base")
   const uncommittedView = view
@@ -540,6 +667,8 @@ async function mainPhase(
   view = await nextDetailView(uncommittedView)
   compareFiles("branchDiff", view, branch.files, checks, report)
 
+  await sessionsAndInfoTabs(router, queryClient, repository.id, samplePaths, checks, report)
+
   log("detail: the main checkout's uncommitted changes, a staged rename among them")
   view = await openDetail(router, repository.id, { branch: "main", tab: "uncommitted" })
   compareFiles("uncommittedMainDiff", view, uncommittedMain.files, checks, report)
@@ -561,8 +690,315 @@ async function mainPhase(
         (detached.counts?.staged ?? 0) +
           (detached.counts?.unstaged ?? 0) +
           (detached.counts?.untracked ?? 0)
+    // Its Info tab: where it is (short) and the commit its HEAD is at; no note (it is on no
+    // branch).
+    const infoTab = one('[data-tab="info"]')
+    if (infoTab !== null) press(infoTab)
+    checks["detachedInfoShowsWhereAndItsCommit"] = await eventually(
+      "the detached checkout's Info tab",
+      () =>
+        one(`[data-task-info] [data-path-label="${attr(detached.path)}"]`) !== null &&
+        /^[0-9a-f]{7,}$/.test(one("[data-task-info] [data-detached-at] code")?.textContent ?? "") &&
+        one("[data-task-info] [data-note-description]") === null
+    )
   }
 }
+
+/**
+ * A task page's Sessions and Info tabs (feat/login, which has a note and no sessions: none are
+ * scanned in this self-test): the tabs' count, the empty list, the note edited in place and
+ * read back after the page is left and the notes read again, where it is checked out (short;
+ * whole on hover; copied on click, never to the real clipboard), and both tabs' cards on the
+ * line the tabs start on.
+ */
+async function sessionsAndInfoTabs(
+  router: AnyRouter,
+  queryClient: QueryClient,
+  repositoryId: number,
+  samplePaths: ReadonlyArray<string>,
+  checks: Checks,
+  report: Report
+) {
+  log("detail: the Sessions tab")
+  const sessionsTab = one('[data-tab="sessions"]')
+  if (sessionsTab === null) throw new Error("the task detail has no Sessions tab")
+  // Its count is read with the page: 0 here, once read.
+  const count = () => sessionsTab.querySelector(".tabular-nums")?.textContent
+  checks["sessionsTabCountsNone"] = await eventually(
+    "the Sessions tab's count",
+    () => count() === "0"
+  )
+  // Control: the same reading, held against a count of 1, is judged wrong.
+  checks["sessionsTabCountControlSeesAWrongCount"] = count() !== undefined && count() !== "1"
+  press(sessionsTab)
+  const emptyCard = () => one('[data-task-sessions="feat/login"] [data-state="empty"]')
+  const emptyShown = () =>
+    sessionsTab.getAttribute("aria-selected") === "true" &&
+    emptyCard() !== null &&
+    one('[data-task-sessions="feat/login"] [data-action="all-sessions"]') !== null
+  checks["sessionsTabShowsTheEmptyState"] = await eventually(
+    "the Sessions tab's empty state",
+    emptyShown
+  )
+  // Control: with the card's mark off for a moment, the same judgement sees no empty state.
+  checks["sessionsTabEmptyControlSeesItGone"] = whileMarked(
+    emptyCard(),
+    "data-state",
+    "list",
+    () => !emptyShown()
+  )
+  const sessionsLine = onTheLine(emptyCard())
+  report["sessionsTabLine"] = sessionsLine
+  checks["sessionsTabStartsOnTheLine"] = lined(sessionsLine)
+  checks["sessionsTabLineControlSeesItOff"] = offTheLineControl(
+    one("[data-task-sessions]"),
+    emptyCard
+  )
+  checks["noDiffViewOnTheSessionsTab"] = await eventually(
+    "the diff view to go",
+    () => detailDiffView.get() === null,
+    3000
+  )
+
+  log("detail: the Info tab")
+  const infoTab = one('[data-tab="info"]')
+  if (infoTab === null) throw new Error("the task detail has no Info tab")
+  press(infoTab)
+  const field = () => asInput(one('[data-task-info] [data-note-description="feat/login"]'))
+  checks["noteShownInTheInfoTab"] = await eventually(
+    "the note in the Info tab",
+    () => field()?.value === "Login form, first pass"
+  )
+  // The note's text box is the box: on the line, with no frame around it.
+  const infoLine = onTheLine(field())
+  report["infoTabLine"] = infoLine
+  checks["infoTabStartsOnTheLine"] = lined(infoLine)
+  checks["infoTabLineControlSeesItOff"] = offTheLineControl(one("[data-task-info]"), field)
+  const frames = framesAround(field())
+  report["infoNoteFrames"] = frames.length
+  checks["infoNoteIsTheBoxWithNoFrameAroundIt"] = frames.length === 1 && frames[0] === field()
+  // Control: with a frame drawn round the note's part for the moment (a card, as the field
+  // had before), the same count sees two.
+  checks["infoNoteFrameControlSeesACardAroundIt"] =
+    whileStyled(
+      one('[data-task-info] [data-info-part="note"]'),
+      "border",
+      "1px solid",
+      () => framesAround(field()).length === 2
+    ) === true
+  // Two columns, their headings and boxes on one line; one column, the note first, when the
+  // tab is held to a narrow window's width (no script can resize the window).
+  const wide = infoColumns()
+  const panel = one("[data-task-info]")?.closest<HTMLElement>('[role="tabpanel"]') ?? null
+  const narrow = whileStyled(panel, "max-width", "620px", infoColumns)
+  report["infoColumns"] = { wide, narrow }
+  checks["infoColumnsSideBySideTopsLevel"] = sideBySide(wide)
+  checks["infoColumnsStackNoteFirstWhenNarrow"] = stacked(narrow)
+  // Control: the side-by-side judgement, on the narrow layout, is judged wrong.
+  checks["infoColumnsControlSeesNarrowNotSideBySide"] = narrow !== undefined && !sideBySide(narrow)
+  report["statusOnTheInfoTab"] = statusShown()
+  checks["noStatusOnTheInfoTab"] = statusShown().length === 0
+
+  const loginPath =
+    samplePaths.find((path) => one(`[data-task-info] [data-path-label="${attr(path)}"]`)) ?? ""
+  const where = await checkPathLabel(
+    one(`[data-task-info] [data-path-label="${attr(loginPath)}"]`),
+    loginPath,
+    samplePaths
+  )
+  report["infoTabPath"] = where.report
+  checks["infoTabShowsNoWholePath"] = where.noWholePathOnThePage
+  checks["infoTabPathHoverShowsTheWholePath"] = where.hoverShowsTheWholePath
+  checks["infoTabPathClickCopiesTheWholePath"] = where.clickCopiesTheWholePath
+  // Control: what was copied, held against the short label on the page, is judged wrong.
+  const copied = where.report.copied ?? []
+  checks["infoTabPathCopyControlSeesTheShortLabelWrong"] =
+    copied.length === 1 &&
+    typeof where.report.shortText === "string" &&
+    copied[0] !== where.report.shortText
+
+  const edited = NOTE_EDITED
+  const before = field()?.value
+  const input = field()
+  if (input !== null) report["infoTyping"] = type(input, edited)
+  const savedHere = await eventually("the note edited in the Info tab to be saved", async () =>
+    (await backend.taskNotes(repositoryId)).some(
+      (note) => note.branch === "feat/login" && note.description === edited
+    )
+  )
+  // Read back: away to the list, the notes forgotten, then the tab again.
+  await go(router, "/repos/$repoId", { repoId: String(repositoryId) })
+  await required("the task list", () => one('[data-task-row="feat/login"]') !== null)
+  queryClient.removeQueries({ queryKey: queryKeys.notes(repositoryId) })
+  await within(
+    "the navigation to the Info tab",
+    router.navigate({
+      to: "/repos/$repoId/task",
+      params: { repoId: String(repositoryId) },
+      search: { branch: "feat/login", tab: "info" },
+    }),
+    NAVIGATION_MS
+  )
+  const readBack = await eventually("the note read back", () => field()?.value === edited)
+  report["infoNote"] = { savedHere, readBack, shown: field()?.value }
+  checks["noteEditedInTheInfoTabIsSavedAndReadBack"] = savedHere && readBack
+  // Control: the same two readings, held against the text before the edit, are judged wrong.
+  const kept = (await backend.taskNotes(repositoryId)).some(
+    (note) => note.branch === "feat/login" && note.description === before
+  )
+  checks["noteReadBackControlSeesTheOldTextGone"] =
+    before !== undefined && before !== edited && !kept && field()?.value !== before
+
+  log("detail: the note saved on ⌘↩, and not on Enter (which starts another line)")
+  const box = field()
+  if (box === null) throw new Error("the Info tab has no note field")
+  typeIn(box, NOTE_LAST)
+  const savedAs = async (text: string) =>
+    (await backend.taskNotes(repositoryId)).some(
+      (note) => note.branch === "feat/login" && note.description === text
+    )
+  // Control first: a plain Enter leaves the field where it is and saves nothing.
+  pressKey("Enter", box)
+  await sleep(300)
+  const enterKept = document.activeElement === box && !(await savedAs(NOTE_LAST))
+  box.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true })
+  )
+  const commandSaved = await eventually("the note saved on ⌘↩", () => savedAs(NOTE_LAST))
+  report["noteKeys"] = { enterKept, commandSaved, left: document.activeElement !== box }
+  checks["noteSavedOnCommandEnter"] = commandSaved && document.activeElement !== box
+  checks["noteEnterControlNeitherLeavesNorSaves"] = enterKept
+
+  log("the list: a note of several lines, one line in the hover card, the rows as high")
+  await go(router, "/repos/$repoId", { repoId: String(repositoryId) })
+  await required("the task list", () => one('[data-task-link="feat/login"]') !== null)
+  const link = one('[data-task-link="feat/login"]')
+  if (link !== null) hover(link)
+  const noteLine = () => one('[data-task-card="feat/login"] [data-note-line]')
+  const firstLine = NOTE_LAST.split("\n")[0] ?? ""
+  const oneLine = await eventually(
+    "the note's first line in the hover card",
+    () => noteLine()?.textContent === `${firstLine}…` && noteLine()?.dataset["noteLine"] === "more"
+  )
+  const height = (branch: string) =>
+    one(`[data-task-row="${branch}"]`)?.getBoundingClientRect().height
+  const shownLine = noteLine()
+  const lineHeight =
+    shownLine === null ? 0 : Number.parseFloat(getComputedStyle(shownLine).lineHeight)
+  report["noteInTheList"] = {
+    card: noteLine()?.textContent,
+    cardLineHeight: lineHeight,
+    cardNoteHeight: shownLine?.getBoundingClientRect().height,
+    rows: { "feat/login": height("feat/login"), "agent/a": height("agent/a") },
+  }
+  checks["noteOfSeveralLinesTakesOneInTheList"] =
+    oneLine &&
+    shownLine !== null &&
+    shownLine.getBoundingClientRect().height <= lineHeight + 0.5 &&
+    height("feat/login") !== undefined &&
+    height("feat/login") === height("agent/a")
+  // Control: the note as saved (all its lines) is not what the card shows.
+  checks["noteInTheListControlSeesTheWholeNoteDiffer"] =
+    (await savedAs(NOTE_LAST)) && noteLine()?.textContent !== NOTE_LAST
+  if (link !== null) leave(link)
+  await eventually("the hover card to close", () => noteLine() === null, 5000)
+}
+
+/** The note typed on the Info tab and left (saved on blur): two lines. */
+const NOTE_EDITED = "Login form, second pass\nThe error states are still to do"
+/** The note typed next and saved on ⌘↩; the one the second launch finds. */
+const NOTE_LAST = "Login form, third pass\nThe error states are still to do"
+
+/**
+ * The elements from `element` up to the Info tab's view that draw a frame (a border on some
+ * side): the note's text box must be the only one round itself.
+ */
+function framesAround(element: HTMLElement | null): Array<HTMLElement> {
+  const frames: Array<HTMLElement> = []
+  for (let node = element; node !== null; node = node.parentElement) {
+    const style = getComputedStyle(node)
+    const sides = ["Top", "Right", "Bottom", "Left"] as const
+    if (
+      sides.some(
+        (side) =>
+          Number.parseFloat(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 &&
+          style.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none"
+      )
+    )
+      frames.push(node)
+    if (node.hasAttribute("data-task-info")) break
+  }
+  return frames
+}
+
+/** `judge` with one style property of `element` set for the moment, then put back. */
+function whileStyled<T>(
+  element: HTMLElement | null,
+  property: string,
+  value: string,
+  judge: () => T
+): T | undefined {
+  if (element === null) return undefined
+  const was = element.style.getPropertyValue(property)
+  element.style.setProperty(property, value)
+  try {
+    return judge()
+  } finally {
+    if (was === "") element.style.removeProperty(property)
+    else element.style.setProperty(property, was)
+  }
+}
+
+const rectOf = (element: Element) => element.getBoundingClientRect()
+const at = (value: number) => Number(value.toFixed(2))
+
+/** Where the Info tab's two parts are: their headings, their boxes, their edges. */
+function infoColumns() {
+  const note = one('[data-task-info] [data-info-part="note"]')
+  const facts = one('[data-task-info] [data-info-part="facts"]')
+  const noteHead = note?.querySelector("h2")
+  const factsHead = facts?.querySelector("h2")
+  const noteBox = note?.querySelector("textarea")
+  const card = facts?.querySelector('[data-scroll-key="info:facts"]')
+  if (
+    note === null ||
+    facts === null ||
+    noteHead == null ||
+    factsHead == null ||
+    noteBox == null ||
+    card == null
+  )
+    return undefined
+  return {
+    headings: [at(rectOf(noteHead).top), at(rectOf(factsHead).top)],
+    boxes: [at(rectOf(noteBox).top), at(rectOf(card).top)],
+    note: {
+      left: at(rectOf(note).left),
+      right: at(rectOf(note).right),
+      bottom: at(rectOf(note).bottom),
+    },
+    facts: {
+      left: at(rectOf(facts).left),
+      top: at(rectOf(facts).top),
+      width: at(rectOf(facts).width),
+    },
+  }
+}
+type InfoColumns = ReturnType<typeof infoColumns>
+
+/** Side by side: headings and boxes level, the details 360px wide, right of the note. */
+const sideBySide = (found: InfoColumns) =>
+  found !== undefined &&
+  Math.abs((found.headings[0] ?? 0) - (found.headings[1] ?? 1)) <= 0.5 &&
+  Math.abs((found.boxes[0] ?? 0) - (found.boxes[1] ?? 1)) <= 0.5 &&
+  Math.abs(found.facts.width - 360) <= 0.5 &&
+  found.facts.left >= found.note.right + 8
+
+/** One column: the details under the note, from the same left edge. */
+const stacked = (found: InfoColumns) =>
+  found !== undefined &&
+  found.facts.top >= found.note.bottom &&
+  Math.abs(found.facts.left - found.note.left) <= 0.5
 
 /**
  * The file cut to its header shows its size, and loads whole: the new name of a staged rename,
@@ -652,7 +1088,7 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
     one(`[data-state="missing"] [data-path-label="${attr(doomed.path)}"]`) !== null
   const sampleNote = async () =>
     (await ask("the sample's notes", backend.taskNotes(repository.id))).some(
-      (note) => note.branch === "feat/login" && note.status === "inProgress"
+      (note) => note.branch === "feat/login" && note.description === NOTE_LAST
     )
   checks["notesSurviveARestart"] = await sampleNote()
 
@@ -660,11 +1096,11 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
   const doomedNote = { branch: "main", description: "Kept while archived" }
   await ask(
     "a note on the missing repository",
-    backend.taskNoteSet(doomed.id, doomedNote.branch, doomedNote.description, "blocked")
+    backend.taskNoteSet(doomed.id, doomedNote.branch, doomedNote.description)
   )
   const doomedHasItsNote = async () =>
     (await ask("the missing repository's notes", backend.taskNotes(doomed.id))).some(
-      (note) => note.description === doomedNote.description && note.status === "blocked"
+      (note) => note.branch === doomedNote.branch && note.description === doomedNote.description
     )
 
   log("archiving the shown repository from the sidebar")

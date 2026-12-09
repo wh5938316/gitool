@@ -149,7 +149,9 @@ export function CommitView({
             data-back
             data-action="commit-back"
             onClick={onBack}
-            className="-ml-2 shrink-0"
+            // Its box on the line (the byline's below, the tabs' above), its ground on hover
+            // neither sticking out nor sitting in; the arrow keeps its place in the box.
+            className="shrink-0"
           >
             <ArrowLeftIcon />
             {t("commits.view.back")}

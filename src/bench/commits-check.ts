@@ -360,15 +360,33 @@ async function oneCommit(router: AnyRouter, args: CommitsArgs, checks: Checks, r
     tabs: leftOf(one('[data-slot="tabs-list"]')),
     author: leftOf(one("[data-commit-header] [data-commit-author]")),
   }
-  // Reported, not judged: where the way back's arrow starts, its button pulled out by -ml-2.
+  // The way back's box on that line too (the owner, 2026-12-09); where its arrow's box and ink
+  // start is only reported. The control pulls it out by 8px again (the -ml-2 it had), and the
+  // same measure must see it off the line.
   const wayBack = '[data-commit-header] [data-action="commit-back"]'
+  const button = one(wayBack)
+  const author = leftInContent(one("[data-commit-header] [data-commit-author]"))
+  const backButton = leftInContent(button)
+  let pulledOut: number | null = null
+  if (button !== null) {
+    const kept = button.style.marginLeft
+    button.style.marginLeft = "-8px"
+    pulledOut = leftInContent(button)
+    button.style.marginLeft = kept
+  }
   report["commitTopLefts"] = {
     ...lefts,
-    backButton: leftInContent(one(wayBack)),
+    authorInContent: author,
+    backButton,
+    backButtonControl: pulledOut,
     arrowBox: leftInContent(one(`${wayBack} svg`)),
     arrowInk: inkLeftInContent(document.querySelector<SVGSVGElement>(`${wayBack} svg`)),
   }
   checks["theCommitsTopStartsOnTheTabsLine"] = Math.abs(lefts.tabs - lefts.author) <= 0.5
+  checks["theWayBacksBoxStandsOnTheLine"] =
+    backButton !== null && author !== null && Math.abs(backButton - author) <= 0.5
+  checks["wayBackControlSeesTheOldPullOffTheLine"] =
+    pulledOut !== null && author !== null && Math.abs(pulledOut - author) > 0.5
   checks["aMergeShowsWhatItBroughtAgainstItsFirstParent"] =
     same(files, ["rates.txt"]) &&
     one('[data-commit-header] [data-commit-mark="merge"]') !== null &&

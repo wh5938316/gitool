@@ -2,94 +2,40 @@ import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { Textarea } from "@/components/ui/input"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { messageOf } from "@/features/diff/load"
 import { useSetTaskNote } from "@/features/repos/queries"
-import { TASK_STATUSES, statusLabel } from "@/features/tasks/model"
-import { StatusMark } from "@/features/tasks/StatusMark"
 import type { TaskNote } from "@/lib/bindings/TaskNote"
-import type { TaskStatus } from "@/lib/bindings/TaskStatus"
 import { cn } from "@/lib/utils"
-
-const NO_STATUS = "none"
-/** Each label in the interface's language when it is read. */
-const STATUS_ITEMS: ReadonlyArray<{ value: TaskStatus | typeof NO_STATUS; label: string }> = [
-  {
-    value: NO_STATUS,
-    get label() {
-      return statusLabel(null)
-    },
-  },
-  ...TASK_STATUSES,
-]
-
-const statusOf = (value: string): TaskStatus | null =>
-  TASK_STATUSES.find((entry) => entry.value === value)?.value ?? null
 
 type EditorProps = {
   repositoryId: number
   branch: string
   note: TaskNote | undefined
+  /**
+   * "box": the Info tab's, the box itself (no card around it), about six lines high when empty.
+   * "line" (the drawer's): one line high when empty. Both grow with what is written.
+   */
+  shape?: "box" | "line"
   className?: string
 }
 
-/** A task's status, saved as soon as it is picked; each status with its mark. */
-export function TaskStatusSelect({ repositoryId, branch, note, className }: EditorProps) {
-  const { t } = useTranslation()
-  const save = useSetTaskNote(repositoryId, branch)
-  return (
-    <div className={cn("flex min-w-0 flex-col gap-1", className)}>
-      <Select
-        items={STATUS_ITEMS}
-        value={note?.status ?? NO_STATUS}
-        onValueChange={(value) => {
-          save.mutate({ status: statusOf(String(value)) })
-        }}
-      >
-        <SelectTrigger
-          aria-label={t("tasks.note.statusOf", { branch })}
-          data-note-status={branch}
-          aria-invalid={save.isError || undefined}
-          className="w-44"
-        >
-          <SelectValue>
-            {(value: string) => (
-              <>
-                <StatusMark status={statusOf(value)} />
-                {STATUS_ITEMS.find((item) => item.value === value)?.label ?? statusLabel(null)}
-              </>
-            )}
-          </SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          {STATUS_ITEMS.map((item) => (
-            <SelectItem key={item.value} value={item.value}>
-              <StatusMark status={statusOf(item.value)} />
-              {item.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {save.isError && (
-        <span role="alert" className="text-cap text-err">
-          {t("tasks.note.notSaved", { reason: messageOf(save.error) })}
-        </span>
-      )}
-    </div>
-  )
-}
+/** The box's look beside the details card: the card's corners and padding, six lines at rest. */
+const SHAPE = {
+  box: "min-h-34 rounded-2xl p-3",
+  line: "min-h-7",
+} as const
 
 /**
- * A task's note, edited in place: saved when the field loses focus or on Enter, put back
- * on Escape. One line of text, but wrapped, so a long note is read whole.
+ * A task's note, edited in place: saved when the field loses focus or on ⌘↩, put back on
+ * Escape. As many lines as people write: Enter starts another.
  */
-export function TaskDescriptionInput({ repositoryId, branch, note, className }: EditorProps) {
+export function TaskDescriptionInput({
+  repositoryId,
+  branch,
+  note,
+  shape = "line",
+  className,
+}: EditorProps) {
   const { t } = useTranslation()
   const save = useSetTaskNote(repositoryId, branch)
   const stored = note?.description ?? ""
@@ -122,10 +68,11 @@ export function TaskDescriptionInput({ repositoryId, branch, note, className }: 
         aria-invalid={save.isError || undefined}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
-        className="min-h-7"
+        className={SHAPE[shape]}
         onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            // A note is one line: Enter saves instead of starting another.
+          // Keys that end a word being composed (an input method) are its, not the note's.
+          if (event.nativeEvent.isComposing) return
+          if (event.key === "Enter" && event.metaKey && !event.repeat) {
             event.preventDefault()
             event.currentTarget.blur()
           }

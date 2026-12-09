@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/sheet"
 import type { TaskRow } from "@/features/tasks/model"
 import { TaskFacts } from "@/features/tasks/TaskBits"
-import { TaskDescriptionInput, TaskStatusSelect } from "@/features/tasks/TaskNoteEditor"
+import { TaskDescriptionInput } from "@/features/tasks/TaskNoteEditor"
 import type { SessionGroup } from "@/lib/bindings/SessionGroup"
 
 type Props = {
@@ -28,16 +28,14 @@ type Props = {
   /** The agent sessions that worked on the task (counts only). */
   sessions?: SessionGroup
   onClose: () => void
-  /** False on the task's own page, where its changes are already shown. */
-  linkToChanges?: boolean
 }
 
 const sameRow = (a: TaskRow, b: TaskRow | undefined) =>
   b !== undefined && a.branch === b.branch && a.location === b.location && a.note === b.note
 
 /**
- * A task's details and its note and status, in a drawer at the window's right edge: what
- * the row keeps out of sight, all of it, and the fields to change what people wrote.
+ * A task's details and its note, in a drawer at the window's right edge: what the row keeps
+ * out of sight, all of it, and the field to change what people wrote.
  */
 export function TaskDrawer({
   row,
@@ -47,7 +45,6 @@ export function TaskDrawer({
   now,
   sessions,
   onClose,
-  linkToChanges = true,
 }: Props) {
   const { t } = useTranslation()
   // The last task shown stays while the drawer slides out. Compared by its parts, which
@@ -72,14 +69,13 @@ export function TaskDrawer({
           </SheetHeader>
           <SheetBody>
             <section className="flex flex-col gap-2.5">
-              <div className="grid grid-cols-[fit-content(96px)_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5">
-                <span className="text-cap text-muted-foreground">{t("tasks.status.title")}</span>
-                <TaskStatusSelect
-                  repositoryId={repositoryId}
-                  branch={task.branch.name}
-                  note={task.note}
-                />
-                <span className="text-cap text-muted-foreground">{t("tasks.facts.note")}</span>
+              {/*
+                The label beside the field's first line (8px down: the field's line and padding),
+                where it stays as the note grows to more lines. No box around the field: the
+                drawer's sections are divided by lines, not cards.
+              */}
+              <div className="grid grid-cols-[fit-content(96px)_minmax(0,1fr)] items-start gap-x-3 gap-y-2.5">
+                <span className="pt-2 text-cap text-muted-foreground">{t("tasks.facts.note")}</span>
                 <TaskDescriptionInput
                   repositoryId={repositoryId}
                   branch={task.branch.name}
@@ -98,18 +94,16 @@ export function TaskDrawer({
               />
             </section>
             <section className="flex flex-wrap gap-1.5 border-t border-line-2 pt-4">
-              {linkToChanges && (
-                <Link
-                  to="/repos/$repoId/task"
-                  params={{ repoId: String(repositoryId) }}
-                  search={{ branch: task.branch.name }}
-                  className={buttonVariants({ variant: "default" })}
-                  onClick={onClose}
-                >
-                  <FileContentIcon />
-                  {t("tasks.menu.openChanges")}
-                </Link>
-              )}
+              <Link
+                to="/repos/$repoId/task"
+                params={{ repoId: String(repositoryId) }}
+                search={{ branch: task.branch.name }}
+                className={buttonVariants({ variant: "default" })}
+                onClick={onClose}
+              >
+                <FileContentIcon />
+                {t("tasks.menu.openChanges")}
+              </Link>
               <Button
                 type="button"
                 variant="outline"

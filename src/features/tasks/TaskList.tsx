@@ -10,7 +10,6 @@ import {
   CloneIcon,
   CodeBranchIcon,
   FileContentIcon,
-  FolderIcon,
   FolderXmarkIcon,
   RefreshClockwiseIcon,
   SidebarRightIcon,
@@ -30,15 +29,7 @@ import { MenuRow } from "@/components/row-menu"
 import { copyAndSay } from "@/components/status-pill"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
-import {
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { messageOf } from "@/features/diff/load"
@@ -48,25 +39,12 @@ import { PullRequestMark } from "@/features/operations/PullRequestMark"
 import { refreshPullRequests, usePullRequests } from "@/features/operations/queries"
 import { FetchButton, PullRequestsNote } from "@/features/operations/RepositoryBits"
 import { PathLabel, PathTooltip } from "@/features/paths/PathLabel"
-import {
-  useOverview,
-  useRepositories,
-  useSetTaskNote,
-  useTaskNotes,
-} from "@/features/repos/queries"
+import { useOverview, useRepositories, useTaskNotes } from "@/features/repos/queries"
 import { type SessionTarget, groupFor, shapeKey } from "@/features/sessions/model"
 import { useSessionCounts } from "@/features/sessions/queries"
 import { SessionCount } from "@/features/sessions/SessionBits"
 import { SessionsDrawer } from "@/features/sessions/SessionsDrawer"
-import {
-  TASK_STATUSES,
-  type TaskRow,
-  buildTaskList,
-  locationLabel,
-  shortId,
-  statusLabel,
-} from "@/features/tasks/model"
-import { StatusMark } from "@/features/tasks/StatusMark"
+import { type TaskRow, buildTaskList, locationLabel, shortId } from "@/features/tasks/model"
 import { ChangesSummary, TaskLink, Where, countsAttribute } from "@/features/tasks/TaskBits"
 import { TaskDrawer } from "@/features/tasks/TaskDrawer"
 import { useNow } from "@/features/tasks/use-now"
@@ -74,41 +52,7 @@ import type { LocationOverview } from "@/lib/bindings/LocationOverview"
 import type { Repository } from "@/lib/bindings/Repository"
 import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
 import type { SessionGroup } from "@/lib/bindings/SessionGroup"
-import type { TaskStatus } from "@/lib/bindings/TaskStatus"
 import { cn } from "@/lib/utils"
-
-const NO_STATUS = "none"
-
-/** The status submenu of a task's menu: the statuses as radio items, saved on pick. */
-function StatusSubmenu({ row, repositoryId }: { row: TaskRow; repositoryId: number }) {
-  const { t } = useTranslation()
-  const save = useSetTaskNote(repositoryId, row.branch.name)
-  return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger data-action="task-status">
-        <StatusMark status={row.note?.status ?? null} />
-        {t("tasks.status.title")}
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent>
-        <DropdownMenuRadioGroup
-          value={row.note?.status ?? NO_STATUS}
-          onValueChange={(value: TaskStatus | typeof NO_STATUS) => {
-            save.mutate({ status: value === NO_STATUS ? null : value })
-          }}
-        >
-          {[{ value: NO_STATUS, label: statusLabel(null) } as const, ...TASK_STATUSES].map(
-            (item) => (
-              <DropdownMenuRadioItem key={item.value} value={item.value} closeOnClick>
-                <StatusMark status={item.value === NO_STATUS ? null : item.value} />
-                {item.label}
-              </DropdownMenuRadioItem>
-            )
-          )}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
-  )
-}
 
 /**
  * The column of session counts, when the repository has any sessions at all: a repository
@@ -118,8 +62,8 @@ function StatusSubmenu({ row, repositoryId }: { row: TaskRow; repositoryId: numb
 const SESSIONS_COLUMN = "flex w-36 shrink-0 justify-end"
 
 /**
- * One task: its status, its name (details on hover), its sessions, where it is, what changed;
- * the rest in its menu.
+ * One task: its name (details on hover), its sessions, where it is, what changed; the rest in
+ * its menu.
  */
 function TaskListRow({
   row,
@@ -151,7 +95,6 @@ function TaskListRow({
   const { t } = useTranslation()
   const { branch, location } = row
   const against = branch.againstBase
-  const status = row.note?.status ?? null
   const apart = pushPull(branch.upstream)
   const items = (
     <>
@@ -178,7 +121,6 @@ function TaskListRow({
           {t("tasks.menu.sessions")}
         </DropdownMenuItem>
       )}
-      <StatusSubmenu row={row} repositoryId={repository.id} />
       <DropdownMenuSeparator />
       <OperationItems
         repositoryId={repository.id}
@@ -241,12 +183,6 @@ function TaskListRow({
         />
       }
     >
-      <Tooltip>
-        <TooltipTrigger render={<span className="flex shrink-0" />}>
-          <StatusMark status={status} />
-        </TooltipTrigger>
-        <TooltipContent>{statusLabel(status)}</TooltipContent>
-      </Tooltip>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <TaskLink
           row={row}
@@ -366,7 +302,7 @@ function OtherLocationRow({
         />
       }
     >
-      <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      {/* No leading icon, as a task row has none: the names of both lists start on one line. */}
       <div className="min-w-0 flex-1">
         {/* The link opens the checkout's changes; its whole path shows on hover, and
             "Copy path" is in the row's menu. */}
@@ -411,7 +347,6 @@ function LoadingList() {
       <ListCard>
         {[0, 1, 2, 3].map((row) => (
           <div key={row} className={ROW}>
-            <Skeleton className="size-3.5 rounded-full" />
             <Skeleton className="h-3.5 w-48" />
             <Skeleton className="ml-auto h-3.5 w-24" />
           </div>

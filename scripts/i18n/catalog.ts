@@ -8,7 +8,7 @@ import { type Comment, parseSync } from "oxc-parser"
 
 export const root = resolve(import.meta.dirname, "../..")
 const EN_FILE = resolve(root, "src/i18n/en.ts")
-const ZH_FILE = resolve(root, "src/i18n/zh-Hans.json")
+export const ZH_FILE = resolve(root, "src/i18n/zh-Hans.json")
 
 export type EnglishEntry = { key: string; en: string; where: string; note: string }
 

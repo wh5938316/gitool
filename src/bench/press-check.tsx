@@ -7,8 +7,8 @@ import { ChevronRightIcon } from "@/components/icons"
 import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible"
 
 /**
- * Pressing a popup's trigger (a menu's "…", a select), checked in the `ui` self-test on a task
- * page: the popup opens and closes on the release, never on the press, and the box it is placed
+ * Pressing a popup's trigger (a menu's "…" on a task page, a select in Settings), checked in the
+ * `ui` self-test: the popup opens and closes on the release, never on the press, and the box it is placed
  * against does not scale while pressed, so the popup cannot move as the press springs back.
  *
  * A page cannot make `:active` (it comes from the real mouse), so the press is played from the
@@ -394,7 +394,7 @@ async function stretchedFoldPress(rules: ReadonlyArray<PressRule>, { frames }: H
  * that opens no popup: it must still give as a whole when pressed.
  */
 export async function checkPress(
-  { menu, select, plain }: { menu: HTMLElement; select: HTMLElement; plain: HTMLElement },
+  { menu, plain }: { menu: HTMLElement; plain: HTMLElement },
   checks: Checks,
   report: Report,
   helpers: Helpers
@@ -459,28 +459,6 @@ export async function checkPress(
   checks["pressMenuOpensAfterARightClick"] = openAfterRightClick
   checks["pressMenuStillOpensFromTheKeyboard"] = openByArrow && openByKeyClick
 
-  log("press: the status select")
-  const selectSteps = await opensAndClosesOnRelease(select, helpers)
-  const selectStill = await holdsStill(select, listOpen, rules, helpers)
-  const selectClosed = await selectSteps.finish()
-  // Left open by a failure, the list would cover what the run does next.
-  if (isOpen(select))
-    key("Escape", document.querySelector('[data-slot="select-content"][data-open]') ?? select)
-  await pollUntil(() => document.querySelector('[data-slot="select-content"]') === null, 3000)
-  await frames()
-  report["pressSelect"] = {
-    openWhileDown: selectSteps.openWhileDown,
-    openAfterRelease: selectSteps.openAfterRelease,
-    stillOpenWhileDown: selectSteps.stillOpenWhileDown,
-    closedAfterRelease: selectClosed,
-    still: selectStill,
-  }
-  checks["pressSelectOpensOnTheReleaseNotThePress"] =
-    !selectSteps.openWhileDown && selectSteps.openAfterRelease
-  checks["pressSelectClosesOnTheReleaseNotThePress"] =
-    selectSteps.stillOpenWhileDown && selectClosed
-  checks["pressSelectBoxHoldsStillWhileItsContentGives"] = selectStill.holds
-
   // A button that opens nothing gives as a whole, as before.
   const plainRules = pressedBy(plain, rules)
   const plainBefore = boxOf(plain)
@@ -504,4 +482,40 @@ export async function checkPress(
   checks["pressFoldBoxHoldsStillWhileItsFaceGives"] =
     stretched !== null && stretched.fold.holds && stretched.summaryCut
   checks["pressControlWideButtonMovesItsEnds"] = stretched !== null && stretched.control.moved >= 10
+}
+
+/**
+ * Pressing a select (`select`, a `SelectTrigger`, in view with room for its list on both sides):
+ * the list opens and closes on the release, and the trigger's box holds still while its content
+ * gives, so the list placed against it does not move (with the same control as the menu's).
+ */
+export async function checkSelectPress(
+  select: HTMLElement,
+  checks: Checks,
+  report: Report,
+  helpers: Helpers
+) {
+  const { frames, log } = helpers
+  const rules = pressRules()
+  log("press: a select")
+  const selectSteps = await opensAndClosesOnRelease(select, helpers)
+  const selectStill = await holdsStill(select, listOpen, rules, helpers)
+  const selectClosed = await selectSteps.finish()
+  // Left open by a failure, the list would cover what the run does next.
+  if (isOpen(select))
+    key("Escape", document.querySelector('[data-slot="select-content"][data-open]') ?? select)
+  await pollUntil(() => document.querySelector('[data-slot="select-content"]') === null, 3000)
+  await frames()
+  report["pressSelect"] = {
+    openWhileDown: selectSteps.openWhileDown,
+    openAfterRelease: selectSteps.openAfterRelease,
+    stillOpenWhileDown: selectSteps.stillOpenWhileDown,
+    closedAfterRelease: selectClosed,
+    still: selectStill,
+  }
+  checks["pressSelectOpensOnTheReleaseNotThePress"] =
+    !selectSteps.openWhileDown && selectSteps.openAfterRelease
+  checks["pressSelectClosesOnTheReleaseNotThePress"] =
+    selectSteps.stillOpenWhileDown && selectClosed
+  checks["pressSelectBoxHoldsStillWhileItsContentGives"] = selectStill.holds
 }

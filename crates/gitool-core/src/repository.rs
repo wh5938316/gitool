@@ -425,7 +425,7 @@ mod tests {
         let repo = repo_with_commit(&scratch);
         let mut store = Store::open_in_memory().unwrap();
         let added = add(&mut store, &repo).unwrap().repository;
-        store.set_task_note(added.id, "main", "kept", None).unwrap();
+        store.set_task_note(added.id, "main", "kept").unwrap();
         store.archive_repository(added.id).unwrap();
         let again = add(&mut store, &repo).unwrap();
         assert_eq!(again.outcome, AddOutcome::Restored);

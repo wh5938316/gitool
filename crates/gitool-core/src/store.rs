@@ -1,13 +1,12 @@
 //! The local database: only what git does not know. For now that is the list of
-//! registered repositories, per task (repository and branch name) a free-text
-//! description and a status, and a few settings. Git state is never stored here; it is
-//! read live.
+//! registered repositories, per task (repository and branch name) a free-text note, and a
+//! few settings. Git state is never stored here; it is read live.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use ts_rs::TS;
 
 use crate::tools::{IMPORTED_VARIABLES, ManualPaths, Remembered, Tool};
@@ -59,7 +58,9 @@ pub enum StoreError {
 /// database records its version in `PRAGMA user_version`. Never edit an entry that has
 /// shipped: add a new one.
 const MIGRATIONS: &[&str] = &[
-    // 1: registered repositories and per-task notes.
+    // 1: registered repositories and per-task notes. A task's status (`status`) is no longer
+    // shown or written: the rows keep what they hold, and a note is never deleted while a
+    // status is stored with it (see `Store::set_task_note`).
     "CREATE TABLE repositories (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         path TEXT NOT NULL UNIQUE,
@@ -151,43 +152,6 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX session_bindings_by_repository ON session_bindings (repository_id);",
 ];
 
-/// Where a person thinks a task stands. Git cannot know this, so it is stored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub enum TaskStatus {
-    Todo,
-    InProgress,
-    InReview,
-    Blocked,
-    Done,
-}
-
-impl TaskStatus {
-    /// The text stored in the database: the same as the JSON form.
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Todo => "todo",
-            Self::InProgress => "inProgress",
-            Self::InReview => "inReview",
-            Self::Blocked => "blocked",
-            Self::Done => "done",
-        }
-    }
-
-    fn parse(text: &str) -> Option<Self> {
-        [
-            Self::Todo,
-            Self::InProgress,
-            Self::InReview,
-            Self::Blocked,
-            Self::Done,
-        ]
-        .into_iter()
-        .find(|status| status.as_str() == text)
-    }
-}
-
 /// A registered repository as stored. Whether its directory still exists is checked
 /// when it is listed (see `repository::Repository`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,7 +191,6 @@ pub struct TaskNote {
     /// Branch name without `refs/heads/`. A renamed branch loses its note.
     pub branch: String,
     pub description: String,
-    pub status: Option<TaskStatus>,
     /// Milliseconds since 1970.
     #[ts(type = "number")]
     pub updated_at: i64,
@@ -442,22 +405,28 @@ impl Store {
         Ok(())
     }
 
-    /// Every note about the tasks of one repository.
+    /// Every note about the tasks of one repository; a row whose note is empty (one that only
+    /// keeps a status from an earlier version) is not one.
     ///
     /// # Errors
     /// Fails when SQLite cannot be read.
     pub fn task_notes(&self, repository_id: i64) -> Result<Vec<TaskNote>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT repository_id, branch, description, status, updated_at
+            "SELECT repository_id, branch, description, updated_at
              FROM task_notes WHERE repository_id = ?1 ORDER BY branch",
         )?;
         let rows = statement.query_map([repository_id], note_from_row)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let notes: Vec<TaskNote> = rows.collect::<Result<_, _>>()?;
+        Ok(notes
+            .into_iter()
+            .filter(|note| !is_blank(&note.description))
+            .collect())
     }
 
-    /// Saves what a person wrote about a task. An empty description with no status
-    /// deletes the note, so the table only holds tasks someone wrote about. Returns the
-    /// note as stored, or `None` when it was deleted.
+    /// Saves what a person wrote about a task. An empty note clears it: the row goes, so the
+    /// table only holds tasks someone wrote about, unless it still keeps a status from an
+    /// earlier version, which is never changed or deleted here (the row stays, its note
+    /// emptied). Returns the note as stored, or `None` when it was cleared.
     ///
     /// # Errors
     /// Fails when the repository is not registered or SQLite cannot be written.
@@ -466,37 +435,35 @@ impl Store {
         repository_id: i64,
         branch: &str,
         description: &str,
-        status: Option<TaskStatus>,
     ) -> Result<Option<TaskNote>, StoreError> {
         self.repository(repository_id)?;
-        if description.trim().is_empty() && status.is_none() {
+        let updated_at = now_ms();
+        if is_blank(description) {
             self.connection.execute(
-                "DELETE FROM task_notes WHERE repository_id = ?1 AND branch = ?2",
+                "DELETE FROM task_notes
+                 WHERE repository_id = ?1 AND branch = ?2 AND status IS NULL",
                 params![repository_id, branch],
+            )?;
+            self.connection.execute(
+                "UPDATE task_notes SET description = '', updated_at = ?3
+                 WHERE repository_id = ?1 AND branch = ?2",
+                params![repository_id, branch, updated_at],
             )?;
             return Ok(None);
         }
-        let updated_at = now_ms();
+        // A new row has no status; an existing one keeps whatever status it has.
         self.connection.execute(
-            "INSERT INTO task_notes (repository_id, branch, description, status, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO task_notes (repository_id, branch, description, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (repository_id, branch) DO UPDATE SET
                 description = excluded.description,
-                status = excluded.status,
                 updated_at = excluded.updated_at",
-            params![
-                repository_id,
-                branch,
-                description,
-                status.map(TaskStatus::as_str),
-                updated_at
-            ],
+            params![repository_id, branch, description, updated_at],
         )?;
         Ok(Some(TaskNote {
             repository_id,
             branch: branch.to_owned(),
             description: description.to_owned(),
-            status,
             updated_at,
         }))
     }
@@ -615,14 +582,17 @@ fn next_position(connection: &Connection) -> rusqlite::Result<i64> {
 }
 
 fn note_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskNote> {
-    let status: Option<String> = row.get(3)?;
     Ok(TaskNote {
         repository_id: row.get(0)?,
         branch: row.get(1)?,
         description: row.get(2)?,
-        status: status.as_deref().and_then(TaskStatus::parse),
-        updated_at: row.get(4)?,
+        updated_at: row.get(3)?,
     })
+}
+
+/// A note with nothing in it: what clearing it saves, and what is not listed.
+fn is_blank(description: &str) -> bool {
+    description.trim().is_empty()
 }
 
 /// Applies the migrations the database has not had yet, each in its own transaction
@@ -721,6 +691,28 @@ pub fn remember_environment_in(dir: &Path, remembered: &Remembered) -> Result<()
 mod tests {
     use super::*;
     use crate::testing::scratch;
+
+    /// The status a row of `task_notes` keeps from an earlier version, read past `TaskNote`
+    /// (which no longer carries it); `None` for no row or no status.
+    fn stored_status(store: &Store, repository_id: i64, branch: &str) -> Option<String> {
+        store
+            .connection
+            .query_row(
+                "SELECT status FROM task_notes WHERE repository_id = ?1 AND branch = ?2",
+                params![repository_id, branch],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap()
+            .flatten()
+    }
+
+    fn note_rows(store: &Store) -> i64 {
+        store
+            .connection
+            .query_row("SELECT COUNT(*) FROM task_notes", [], |row| row.get(0))
+            .unwrap()
+    }
 
     #[test]
     fn a_new_database_gets_the_whole_schema_and_reopening_changes_nothing() {
@@ -841,7 +833,10 @@ mod tests {
         );
         let notes = store.task_notes(records[0].id).unwrap();
         assert_eq!(notes[0].description, "written before archiving existed");
-        assert_eq!(notes[0].status, Some(TaskStatus::Blocked));
+        assert_eq!(
+            stored_status(&store, records[0].id, "feat/x").as_deref(),
+            Some("blocked")
+        );
         // And the new column works on the old row.
         store.archive_repository(records[0].id).unwrap();
         assert!(store.repositories().unwrap()[0].archived_at.is_some());
@@ -885,9 +880,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![("/r/kept", None), ("/r/shelved", Some(1_700_000_005_000))]
         );
+        assert_eq!(store.task_notes(1).unwrap()[0].description, "in the list");
         assert_eq!(
-            store.task_notes(1).unwrap()[0].status,
-            Some(TaskStatus::InProgress)
+            stored_status(&store, 1, "main").as_deref(),
+            Some("inProgress")
         );
         assert_eq!(
             store.task_notes(2).unwrap()[0].description,
@@ -947,8 +943,12 @@ mod tests {
             vec![("/r/kept", None), ("/r/shelved", Some(1_700_000_005_000))]
         );
         assert_eq!(
-            store.task_notes(1).unwrap()[0].status,
-            Some(TaskStatus::InReview)
+            store.task_notes(1).unwrap()[0].description,
+            "before sessions"
+        );
+        assert_eq!(
+            stored_status(&store, 1, "feat/a").as_deref(),
+            Some("inReview")
         );
         assert_eq!(store.task_notes(2).unwrap()[0].description, "archived");
         assert_eq!(
@@ -1098,9 +1098,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let (one, _) = store.insert_repository("/r/one", "one").unwrap();
         let (two, _) = store.insert_repository("/r/two", "two").unwrap();
-        store
-            .set_task_note(one.id, "feat/x", "keep me", Some(TaskStatus::Todo))
-            .unwrap();
+        store.set_task_note(one.id, "feat/x", "keep me").unwrap();
 
         let archived = store.archive_repository(one.id).unwrap();
         assert!(archived.archived_at.is_some());
@@ -1117,10 +1115,7 @@ mod tests {
             restored.position > two.position,
             "back at the end of the list"
         );
-        assert_eq!(
-            store.task_notes(one.id).unwrap()[0].status,
-            Some(TaskStatus::Todo)
-        );
+        assert_eq!(store.task_notes(one.id).unwrap()[0].description, "keep me");
         assert_eq!(store.restore_repository(one.id).unwrap(), restored);
         assert!(matches!(
             store.archive_repository(999),
@@ -1136,7 +1131,7 @@ mod tests {
     fn only_an_archived_repository_can_be_deleted_and_its_notes_go_with_it() {
         let mut store = Store::open_in_memory().unwrap();
         let (one, _) = store.insert_repository("/r/one", "one").unwrap();
-        store.set_task_note(one.id, "feat/x", "note", None).unwrap();
+        store.set_task_note(one.id, "feat/x", "note").unwrap();
         let refused = store.delete_repository(one.id).unwrap_err();
         assert!(matches!(refused, StoreError::NotArchived(_)));
         assert!(refused.to_string().contains("not archived"));
@@ -1161,9 +1156,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let (one, _) = store.insert_repository("/r/one", "one").unwrap();
         let (two, _) = store.insert_repository("/r/two", "two").unwrap();
-        store
-            .set_task_note(one.id, "main", "still here", None)
-            .unwrap();
+        store.set_task_note(one.id, "main", "still here").unwrap();
         store.archive_repository(one.id).unwrap();
 
         let (back, registration) = store.insert_repository("/r/one", "one").unwrap();
@@ -1184,70 +1177,131 @@ mod tests {
         let (repo, _) = store.insert_repository("/r/one", "one").unwrap();
         let (other, _) = store.insert_repository("/r/two", "two").unwrap();
         let note = store
-            .set_task_note(
-                repo.id,
-                "feat/\u{65e5}\u{672c}",
-                "first try",
-                Some(TaskStatus::InProgress),
-            )
+            .set_task_note(repo.id, "feat/\u{65e5}\u{672c}", "first try")
             .unwrap()
             .unwrap();
-        assert_eq!(note.status, Some(TaskStatus::InProgress));
+        assert_eq!(note.description, "first try");
         store
-            .set_task_note(other.id, "feat/\u{65e5}\u{672c}", "elsewhere", None)
+            .set_task_note(other.id, "feat/\u{65e5}\u{672c}", "elsewhere")
             .unwrap();
         store
-            .set_task_note(
-                repo.id,
-                "feat/\u{65e5}\u{672c}",
-                "second try",
-                Some(TaskStatus::InReview),
-            )
+            .set_task_note(repo.id, "feat/\u{65e5}\u{672c}", "second try")
             .unwrap();
         let notes = store.task_notes(repo.id).unwrap();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].description, "second try");
-        assert_eq!(notes[0].status, Some(TaskStatus::InReview));
+        // A note written here never has a status.
+        assert_eq!(
+            stored_status(&store, repo.id, "feat/\u{65e5}\u{672c}"),
+            None
+        );
         assert!(
             store
-                .set_task_note(repo.id, "feat/\u{65e5}\u{672c}", "  ", None)
+                .set_task_note(repo.id, "feat/\u{65e5}\u{672c}", "  ")
                 .unwrap()
                 .is_none()
         );
         assert!(store.task_notes(repo.id).unwrap().is_empty());
+        assert_eq!(
+            note_rows(&store),
+            1,
+            "the cleared row is gone, the other stays"
+        );
         assert!(matches!(
-            store.set_task_note(999, "x", "y", None),
+            store.set_task_note(999, "x", "y"),
             Err(StoreError::UnknownRepository(999))
         ));
         // Deleting a repository for good deletes its notes.
         store.archive_repository(other.id).unwrap();
         store.delete_repository(other.id).unwrap();
-        let orphans: i64 = store
-            .connection
-            .query_row("SELECT COUNT(*) FROM task_notes", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(orphans, 0);
+        assert_eq!(note_rows(&store), 0);
     }
 
+    /// A status stored by an earlier version is never rewritten or deleted: changing the note
+    /// keeps it, clearing the note keeps the row (its note empty, and not listed), and writing
+    /// a note again finds it still there.
     #[test]
-    fn every_status_round_trips() {
+    fn a_status_from_an_earlier_version_is_kept_through_every_change_of_the_note() {
         let mut store = Store::open_in_memory().unwrap();
-        let (repo, _) = store.insert_repository("/r", "r").unwrap();
-        for status in [
-            TaskStatus::Todo,
-            TaskStatus::InProgress,
-            TaskStatus::InReview,
-            TaskStatus::Blocked,
-            TaskStatus::Done,
-        ] {
-            store.set_task_note(repo.id, "b", "", Some(status)).unwrap();
-            assert_eq!(store.task_notes(repo.id).unwrap()[0].status, Some(status));
-            // The text in the database is the same as what the page sends and receives.
-            assert_eq!(serde_json::to_value(status).unwrap(), status.as_str());
-            assert_eq!(
-                serde_json::from_value::<TaskStatus>(status.as_str().into()).unwrap(),
-                status
-            );
-        }
+        let (repo, _) = store.insert_repository("/r/one", "one").unwrap();
+        store
+            .connection
+            .execute_batch(&format!(
+                "INSERT INTO task_notes (repository_id, branch, description, status, updated_at)
+                 VALUES ({id}, 'feat/old', 'written with a status', 'inReview', 1),
+                        ({id}, 'feat/bare', '', 'blocked', 2),
+                        ({id}, 'feat/blank', '  ', 'done', 3);",
+                id = repo.id
+            ))
+            .unwrap();
+        let listed = |store: &Store| {
+            store
+                .task_notes(repo.id)
+                .unwrap()
+                .into_iter()
+                .map(|note| (note.branch, note.description))
+                .collect::<Vec<_>>()
+        };
+        // Rows that only keep a status (no note, or only spaces) are not notes.
+        assert_eq!(
+            listed(&store),
+            vec![("feat/old".to_owned(), "written with a status".to_owned())]
+        );
+
+        store.set_task_note(repo.id, "feat/old", "changed").unwrap();
+        assert_eq!(
+            listed(&store),
+            vec![("feat/old".to_owned(), "changed".to_owned())]
+        );
+        assert_eq!(
+            stored_status(&store, repo.id, "feat/old").as_deref(),
+            Some("inReview")
+        );
+
+        assert!(
+            store
+                .set_task_note(repo.id, "feat/old", "")
+                .unwrap()
+                .is_none()
+        );
+        assert!(listed(&store).is_empty());
+        assert_eq!(note_rows(&store), 3, "no row with a status is deleted");
+        assert_eq!(
+            stored_status(&store, repo.id, "feat/old").as_deref(),
+            Some("inReview")
+        );
+        let emptied: String = store
+            .connection
+            .query_row(
+                "SELECT description FROM task_notes WHERE repository_id = ?1 AND branch = 'feat/old'",
+                [repo.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(emptied, "");
+
+        store
+            .set_task_note(repo.id, "feat/old", "back again")
+            .unwrap();
+        assert_eq!(
+            listed(&store),
+            vec![("feat/old".to_owned(), "back again".to_owned())]
+        );
+        assert_eq!(
+            stored_status(&store, repo.id, "feat/old").as_deref(),
+            Some("inReview")
+        );
+
+        // Clearing a row that only kept a status changes nothing about it either.
+        store.set_task_note(repo.id, "feat/bare", "").unwrap();
+        assert_eq!(
+            stored_status(&store, repo.id, "feat/bare").as_deref(),
+            Some("blocked")
+        );
+        assert_eq!(
+            stored_status(&store, repo.id, "feat/blank").as_deref(),
+            Some("done")
+        );
+        assert_eq!(note_rows(&store), 3);
     }
 }

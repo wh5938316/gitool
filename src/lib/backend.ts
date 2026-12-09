@@ -28,7 +28,6 @@ import type { SessionRoot } from "@/lib/bindings/SessionRoot"
 import type { SessionRoots } from "@/lib/bindings/SessionRoots"
 import type { Snapshot } from "@/lib/bindings/Snapshot"
 import type { TaskNote } from "@/lib/bindings/TaskNote"
-import type { TaskStatus } from "@/lib/bindings/TaskStatus"
 import type { TerminalApp } from "@/lib/bindings/TerminalApp"
 import type { TerminalChoice } from "@/lib/bindings/TerminalChoice"
 import type { Tool } from "@/lib/bindings/Tool"
@@ -97,13 +96,9 @@ export const backend = {
   /** What people wrote about the tasks of one repository. */
   taskNotes: (repositoryId: number) => invoke<Array<TaskNote>>("task_notes", { repositoryId }),
 
-  /** Saves a task's description and status. Both empty deletes the note (returns null). */
-  taskNoteSet: (
-    repositoryId: number,
-    branch: string,
-    description: string,
-    status: TaskStatus | null
-  ) => invoke<TaskNote | null>("task_note_set", { repositoryId, branch, description, status }),
+  /** Saves a task's note. An empty one clears it (returns null). */
+  taskNoteSet: (repositoryId: number, branch: string, description: string) =>
+    invoke<TaskNote | null>("task_note_set", { repositoryId, branch, description }),
 
   /**
    * Files a target changes, without content; unstaged (untracked files included) when

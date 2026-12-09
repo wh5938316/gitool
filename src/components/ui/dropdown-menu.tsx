@@ -14,7 +14,7 @@ export const MENU_POPUP =
   "mp-pop z-50 max-h-(--available-height) min-w-44 overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-popover p-1 text-popover-foreground shadow-pop backdrop-blur-[24px] outline-none"
 
 const ITEM =
-  "group/menu-item relative flex h-7 w-full cursor-default items-center gap-2 rounded-lg px-2 text-menu text-fg outline-none select-none data-highlighted:bg-pill data-disabled:pointer-events-none data-disabled:text-faint [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([data-task-status])]:text-muted-foreground data-disabled:[&_svg]:text-faint [&_svg:not([class*='size-'])]:size-3.5"
+  "group/menu-item relative flex h-7 w-full cursor-default items-center gap-2 rounded-lg px-2 text-menu text-fg outline-none select-none data-highlighted:bg-pill data-disabled:pointer-events-none data-disabled:text-faint [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:text-muted-foreground data-disabled:[&_svg]:text-faint [&_svg:not([class*='size-'])]:size-3.5"
 
 function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
   return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />
