@@ -82,6 +82,15 @@ function stepEnv(step: ReadonlyArray<string>): Map<string, string> {
 }
 
 const BUILD_STEP = "Build the app and the disk image"
+// Developer ID signing and notarization (Tauri's own variable names, plus the API key's text).
+const APPLE_SECRETS = [
+  "APPLE_CERTIFICATE",
+  "APPLE_CERTIFICATE_PASSWORD",
+  "APPLE_SIGNING_IDENTITY",
+  "APPLE_API_KEY",
+  "APPLE_API_ISSUER",
+  "APPLE_API_PRIVATE_KEY",
+]
 const byName = (a: string, b: string) => a.localeCompare(b)
 
 function needsOf(body: ReadonlyArray<string>): Array<string> {
@@ -115,20 +124,22 @@ describe("the release workflow", () => {
     ])
   })
 
-  it("uses no secret but the two signing secrets, and those only in the build step's env", () => {
+  it("uses no secret but the signing secrets, and those only in the build step's env", () => {
     const build = stepsOf(jobs().get("build") ?? []).find((step) => step.name === BUILD_STEP)
     expect(build).toBeDefined()
     const env = stepEnv(build?.lines ?? [])
     // Each secret under its own name, in that step's env, and nowhere else in the file.
-    for (const secret of SIGNING_SECRETS) expect(env.get(secret)).toBe(`\${{ secrets.${secret} }}`)
+    const secrets = [...SIGNING_SECRETS, ...APPLE_SECRETS]
+    for (const secret of secrets) expect(env.get(secret)).toBe(`\${{ secrets.${secret} }}`)
     const uses = [...workflow.matchAll(/secrets\.([A-Za-z_]+)/g)].map((match) => match[1] ?? "")
-    expect(uses.toSorted(byName)).toEqual([...SIGNING_SECRETS].toSorted(byName))
+    expect(uses.toSorted(byName)).toEqual(secrets.toSorted(byName))
     // A signing variable is only read inside that step (its script checks the key is set).
     const outside = lines.filter(
-      (line) => /TAURI_SIGNING|PRIVATE_KEY/.test(line) && !(build?.lines ?? []).includes(line)
+      (line) =>
+        /TAURI_SIGNING|PRIVATE_KEY|APPLE_/.test(line) && !(build?.lines ?? []).includes(line)
     )
     expect(outside.filter((line) => !line.startsWith("#"))).toEqual([])
-    expect(workflow).not.toMatch(/APPLE_|toJSON\(secrets\)|secrets\[/)
+    expect(workflow).not.toMatch(/toJSON\(secrets\)|secrets\[/)
   })
 
   it("builds the app for this repository and commit, which is where it updates from", () => {
@@ -209,7 +220,7 @@ describe("the release workflow", () => {
 
   it("builds with the release configuration and hands on the files the scripts checked", () => {
     const build = stepsOf(jobs().get("build") ?? []).find((step) => step.name === BUILD_STEP)
-    expect(build?.lines.at(-1)).toBe(
+    expect(build?.lines).toContain(
       "          pnpm tauri build --bundles app,dmg --config src-tauri/tauri.release.conf.json"
     )
     expect(workflow).toContain(

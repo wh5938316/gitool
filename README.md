@@ -745,8 +745,8 @@ days); that has not been tried yet.
 
 **The release build** differs from `pnpm tauri build --no-bundle` only through
 `src-tauri/tauri.release.conf.json`, merged in with `--config`: it makes `gitool.app` and the
-disk image, gives the app its icons and category, signs it ad hoc (`signingIdentity: "-"`, no
-Apple certificate) and sets the oldest macOS it runs on to 14.0. 14.0 because the page is built
+disk image, gives the app its icons and category, signs it ad hoc (`signingIdentity: "-"`; the
+workflow signs with a Developer ID instead, see below) and sets the oldest macOS it runs on to 14.0. 14.0 because the page is built
 for Safari 17 (`build.target` in `vite.config.ts`), which came with macOS 14; Tailwind 4 alone
 would need Safari 16.4 (macOS 13.3), Rust on Apple silicon macOS 11, Tauri 10.13. The same build
 locally:
@@ -760,9 +760,30 @@ CI=true pnpm tauri build --bundles app,dmg --config src-tauri/tauri.release.conf
 AppleScript. The build also replaces `target/release/gitool`; `pnpm tauri build --no-bundle`
 puts the everyday build back.
 
-**Opening it the first time.** The app is not notarized by Apple, so macOS refuses to open a
-downloaded copy. After dragging it to Applications and before opening it, remove the download
-mark in Terminal (only from a copy you got from this repository's releases):
+**Developer ID signing and notarization.** With six repository secrets set, the build step
+signs the app with a Developer ID (hardened runtime), Tauri notarizes and staples it, and the
+step then signs, notarizes and staples the disk image as well; "Check what was built" checks
+both with `stapler validate` and `spctl`. Without any of them the app is signed ad hoc as above
+(a fork's build is); with only some of them the build fails.
+
+| Secret                       | What it holds                                                          |
+| ---------------------------- | ---------------------------------------------------------------------- |
+| `APPLE_CERTIFICATE`          | the Developer ID Application certificate and its key, a `.p12`, base64 |
+| `APPLE_CERTIFICATE_PASSWORD` | the `.p12`'s password                                                  |
+| `APPLE_SIGNING_IDENTITY`     | `Developer ID Application: <name> (<team id>)`                         |
+| `APPLE_API_KEY`              | an App Store Connect API key's id                                      |
+| `APPLE_API_ISSUER`           | that key's issuer id                                                   |
+| `APPLE_API_PRIVATE_KEY`      | the text of that key's `AuthKey_<id>.p8`                               |
+
+```sh
+base64 -i developer-id.p12 | gh secret set APPLE_CERTIFICATE
+gh secret set APPLE_API_PRIVATE_KEY < AuthKey_<id>.p8
+```
+
+**Opening it the first time.** A notarized release opens like any other downloaded app. A build
+without the Apple secrets is not notarized, and macOS refuses to open a downloaded copy: after
+dragging it to Applications and before opening it, remove the download mark in Terminal (only
+from a copy you got from this repository's releases):
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/gitool.app
