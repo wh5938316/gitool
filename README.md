@@ -761,8 +761,8 @@ AppleScript. The build also replaces `target/release/gitool`; `pnpm tauri build 
 puts the everyday build back.
 
 **Developer ID signing and notarization.** With six repository secrets set, the build step
-signs the app with a Developer ID (hardened runtime), Tauri notarizes and staples it, and the
-step then signs, notarizes and staples the disk image as well; "Check what was built" checks
+signs the app and the disk image with a Developer ID (hardened runtime), Tauri notarizes and
+staples the app, and the step then notarizes and staples the disk image as well; "Check what was built" checks
 both with `stapler validate` and `spctl`. Without any of them the app is signed ad hoc as above
 (a fork's build is); with only some of them the build fails.
 

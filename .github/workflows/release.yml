@@ -108,7 +108,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Developer ID signing and notarization, all six or none (then the app is signed ad hoc,
           # as a fork's build is). Tauri imports the certificate into a keychain of its own, signs
-          # with hardened runtime, notarizes and staples the app; the disk image is done below.
+          # the app (hardened runtime) and the disk image, notarizes and staples the app; the disk
+          # image is notarized below.
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -141,9 +142,9 @@ jobs:
           export GITOOL_BUILD_DATE
           pnpm tauri build --bundles app,dmg --config src-tauri/tauri.release.conf.json
           if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
-            # The disk image itself is downloaded and quarantined too: sign, notarize and staple it.
+            # The disk image itself is downloaded and quarantined too. Tauri signs it (with the
+            # keychain it deletes when done) but does not notarize it: notarize and staple it.
             dmg="target/release/bundle/dmg/gitool_${VERSION}_aarch64.dmg"
-            codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$dmg"
             xcrun notarytool submit "$dmg" --wait \
               --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"
             xcrun stapler staple "$dmg"
