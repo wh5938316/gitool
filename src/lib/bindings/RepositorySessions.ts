@@ -3,7 +3,7 @@ import type { SessionGroup } from "./SessionGroup";
 import type { SessionInfo } from "./SessionInfo";
 
 /**
- * A repository's sessions, by task and by location.
+ * A repository's sessions, by branch and by location.
  */
 export type RepositorySessions = { repositoryId: number, 
 /**
@@ -14,7 +14,7 @@ sessions: Array<SessionInfo>,
 /**
  * Branches that exist, with the sessions that worked on them.
  */
-tasks: Array<SessionGroup>, 
+branches: Array<SessionGroup>, 
 /**
  * Branches the sessions recorded (or were bound to) that no longer exist.
  */
@@ -27,7 +27,7 @@ locations: Array<SessionGroup>,
  * Sessions of this repository that name no usable branch (none recorded, a detached
  * checkout, or GitButler's workspace branch): only placed by directory.
  */
-withoutTask: SessionGroup, 
+withoutBranch: SessionGroup, 
 /**
  * Sessions of this repository, each counted once.
  */

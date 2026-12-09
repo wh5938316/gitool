@@ -6,11 +6,11 @@ import type { AnyRouter } from "@tanstack/react-router"
 import { nextFrame } from "@/bench/measure"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
+import { detailDiffView } from "@/features/branches/detail-probe"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { queryKeys } from "@/features/repos/query"
 import type { StagingController } from "@/features/staging/controller"
 import { shownStaging } from "@/features/staging/UncommittedView"
-import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
 
 /**
@@ -229,9 +229,9 @@ export async function runTickCheck(
   countHighlighting()
   const id = (await within("adding the sample", backend.repoAdd(args.app), WAIT_MS)).repository.id
   await within(
-    "the task page",
+    "the branch page",
     router.navigate({
-      to: "/repos/$repoId/task",
+      to: "/repos/$repoId/branch",
       params: { repoId: String(id) },
       search: { branch: "main" },
     }),

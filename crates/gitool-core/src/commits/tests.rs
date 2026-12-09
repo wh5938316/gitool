@@ -84,7 +84,7 @@ fn a_branch_lists_newest_first_a_page_at_a_time() {
 }
 
 #[test]
-fn a_task_lists_its_own_commits_and_the_history_it_shares_on_demand() {
+fn a_branch_lists_its_own_commits_and_the_history_it_shares_on_demand() {
     let scratch = scratch();
     let repo = new_repo(&scratch, "app");
     write(&repo, "a.txt", "a\n");

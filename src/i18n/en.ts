@@ -66,7 +66,7 @@ export const en = {
   "repos.add.pickerTitle": "Add a repository",
   /** {{name}}: the repository's name (its folder's name). */
   "repos.add.alreadyListed": "{{name}} is already in the list.",
-  /** {{name}}: the repository's name. Its notes: the notes and statuses written on its tasks. */
+  /** {{name}}: the repository's name. Its notes: the notes and statuses written on its branches. */
   "repos.add.restored": "{{name}} was archived; it is restored, with its notes.",
 
   // @where The sidebar on the left: the list of repositories, then links to the archive and Settings
@@ -258,181 +258,182 @@ export const en = {
   /** A short date and a 24-hour time. {{date}}: "Nov 20" (or "Nov 20, 2025"); {{clock}}: "10:41". */
   "time.format.dateAndClock": "{{date}}, {{clock}}",
 
-  // @where Tasks (branches): how a checkout is named, and short descriptions of a branch's state, in task rows and tooltips
+  // @where Branches: how a checkout is named, and short descriptions of a branch's state, in branch rows and tooltips
   /** The repository's own folder, as a checkout's name (the other checkouts go by their folders' names). */
-  "tasks.location.main": "main checkout",
+  "branches.location.main": "main checkout",
   /** The same when the repository is bare (has no files checked out). */
-  "tasks.location.bare": "bare repository",
+  "branches.location.bare": "bare repository",
   /** Uncommitted files of each kind, joined with " · ". {{n}}: how many files. Lower case, short. */
-  "tasks.counts.staged": "{{n}} staged",
-  "tasks.counts.unstaged": "{{n}} unstaged",
-  "tasks.counts.untracked": "{{n}} untracked",
-  "tasks.counts.conflicted": "{{n}} conflicted",
-  /** Narrow: no uncommitted changes (in the task row's narrow column for changes, and in tooltips). */
-  "tasks.counts.clean": "clean",
+  "branches.counts.staged": "{{n}} staged",
+  "branches.counts.unstaged": "{{n}} unstaged",
+  "branches.counts.untracked": "{{n}} untracked",
+  "branches.counts.conflicted": "{{n}} conflicted",
+  /** Narrow: no uncommitted changes (in the branch row's narrow column for changes, and in tooltips). */
+  "branches.counts.clean": "clean",
   /** Against the base branch. {{ahead}}: how many commits the branch has that the base lacks; {{behind}}: how many the base has that the branch lacks. Lower case, short. */
-  "tasks.base.even": "even with base",
+  "branches.base.even": "even with base",
   /** The branch's work is in the base already. */
-  "tasks.base.mergedBehind": "merged · {{behind}} behind",
-  "tasks.base.behind": "{{behind}} behind",
-  "tasks.base.ahead": "{{ahead}} ahead",
-  "tasks.base.aheadBehind": "{{ahead}} ahead, {{behind}} behind",
+  "branches.base.mergedBehind": "merged · {{behind}} behind",
+  "branches.base.behind": "{{behind}} behind",
+  "branches.base.ahead": "{{ahead}} ahead",
+  "branches.base.aheadBehind": "{{ahead}} ahead, {{behind}} behind",
   /** Against the branch's upstream on the remote. Lower case. */
-  "tasks.upstream.notPushed": "not pushed yet",
+  "branches.upstream.notPushed": "not pushed yet",
   /** {{upstream}}: the remote branch it follows ("origin/main"), not its own name. */
-  "tasks.upstream.followsOther": "not pushed yet; follows {{upstream}} until its first push",
+  "branches.upstream.followsOther": "not pushed yet; follows {{upstream}} until its first push",
   /** {{upstream}}: "origin/feature": the branch no longer exists on the remote. */
-  "tasks.upstream.gone": "{{upstream}} is gone from the remote",
+  "branches.upstream.gone": "{{upstream}} is gone from the remote",
   /** {{ahead}}: how many commits there are to push; {{behind}}: how many to pull. */
-  "tasks.upstream.pushAndPull": "{{ahead}} to push, {{behind}} to pull",
-  "tasks.upstream.toPush": "{{ahead}} to push",
-  "tasks.upstream.toPull": "{{behind}} to pull",
-  "tasks.upstream.upToDate": "up to date",
+  "branches.upstream.pushAndPull": "{{ahead}} to push, {{behind}} to pull",
+  "branches.upstream.toPush": "{{ahead}} to push",
+  "branches.upstream.toPull": "{{behind}} to pull",
+  "branches.upstream.upToDate": "up to date",
   /** In place of a short commit hash, when a branch has no commit. */
-  "tasks.commit.none": "no commit",
+  "branches.commit.none": "no commit",
 
-  // @where A repository's page: the task list (one row per branch) and its top bar
+  // @where A repository's page: the branch list (one row per branch) and its top bar
   /** The list's heading, followed by a count. */
-  "tasks.list.title": "Tasks",
+  "branches.list.title": "Tasks",
   /** Tooltip of the top bar's "Sessions" button. {{repository}}: the repository's name. */
-  "tasks.list.allSessions": "Every agent session of {{repository}}, by task and by checkout",
+  "branches.list.allSessions": "Every agent session of {{repository}}, by task and by checkout",
   /** The top bar's refresh button: tooltip and screen-reader name. */
-  "tasks.list.refresh": "Refresh",
+  "branches.list.refresh": "Refresh",
   /** In the top bar, after the repository's name. {{base}}: the base branch ("origin/main"). Lower case. */
-  "tasks.list.comparedWith": "compared with {{base}}",
-  "tasks.list.noBase": "no base branch",
-  "tasks.list.notesUnreadable": "Could not read the notes on these tasks",
-  "tasks.list.empty": "No branches with commits yet",
-  "tasks.list.emptyHelp": "Tasks are branches: they show here once a branch has its first commit.",
-  /** Narrow: a small badge after a task's name (in the task list, and in a task page's top bar): the base branch's own local copy. */
-  "tasks.row.base": "base",
-  /** Narrow: a small badge after a task's name: the branch's work is in the base. */
-  "tasks.row.merged": "merged",
+  "branches.list.comparedWith": "compared with {{base}}",
+  "branches.list.noBase": "no base branch",
+  "branches.list.notesUnreadable": "Could not read the notes on these tasks",
+  "branches.list.empty": "No branches with commits yet",
+  "branches.list.emptyHelp":
+    "Tasks are branches: they show here once a branch has its first commit.",
+  /** Narrow: a small badge after a branch's name (in the branch list, and in a branch page's top bar): the base branch's own local copy. */
+  "branches.row.base": "base",
+  /** Narrow: a small badge after a branch's name: the branch's work is in the base. */
+  "branches.row.merged": "merged",
 
-  // @where A task row's menu ("…" or right-click), and the buttons of its drawer
-  "tasks.menu.openChanges": "Open changes",
-  /** Opens the task's drawer: its details and note. */
-  "tasks.menu.details": "Details and note…",
-  /** Opens the drawer listing the task's agent sessions. */
-  "tasks.menu.sessions": "Sessions…",
-  /** In a task row's menu and in the "…" menu of a task's page. */
-  "tasks.menu.copyBranch": "Copy branch name",
-  /** Status pill after "Copy branch name" (a task row's menu or a task page's). */
-  "tasks.menu.branchCopied": "Copied the branch name",
-  "tasks.menu.branchNotCopied": "Could not copy the branch name",
+  // @where A branch row's menu ("…" or right-click), and the buttons of its drawer
+  "branches.menu.openChanges": "Open changes",
+  /** Opens the branch's drawer: its details and note. */
+  "branches.menu.details": "Details and note…",
+  /** Opens the drawer listing the branch's agent sessions. */
+  "branches.menu.sessions": "Sessions…",
+  /** In a branch row's menu and in the "…" menu of a branch's page. */
+  "branches.menu.copyBranch": "Copy branch name",
+  /** Status pill after "Copy branch name" (a branch row's menu or a branch page's). */
+  "branches.menu.branchCopied": "Copied the branch name",
+  "branches.menu.branchNotCopied": "Could not copy the branch name",
 
-  // @where A task row: where it is checked out and what changed (narrow columns at the row's end)
-  /** Narrow: in the task row's column for where it is checked out, when it is not. Lower case. */
-  "tasks.where.notCheckedOut": "not checked out",
+  // @where A branch row: where it is checked out and what changed (narrow columns at the row's end)
+  /** Narrow: in the branch row's column for where it is checked out, when it is not. Lower case. */
+  "branches.where.notCheckedOut": "not checked out",
   /** Narrow: a small badge: the worktree's folder is no longer on disk. */
-  "tasks.where.missing": "missing",
+  "branches.where.missing": "missing",
   /** A lock after a worktree that git keeps locked: its screen-reader name and tooltip. */
-  "tasks.where.locked": "Locked",
+  "branches.where.locked": "Locked",
   /** {{reason}}: the reason the worktree was locked with (as written by whoever locked it). */
-  "tasks.where.lockedWhy": "Locked: {{reason}}",
-  /** Narrow: in the row's narrow column for changes (and as the value of "Changes" on a task page's Info tab): `git status` failed for this checkout (the error is in the tooltip, in English). */
-  "tasks.changes.statusFailed": "status failed",
-  /** Narrow: in that column (and as the value of "Changes" on a task page's Info tab): a bare repository has no files checked out. */
-  "tasks.changes.noWorkingTree": "no working tree",
-  /** The red ×'s screen-reader name (in a task row's column for changes, and before a task page's line naming the files with merge conflicts). */
-  "tasks.changes.conflictsLabel": "Conflicts",
+  "branches.where.lockedWhy": "Locked: {{reason}}",
+  /** Narrow: in the row's narrow column for changes (and as the value of "Changes" on a branch page's Info tab): `git status` failed for this checkout (the error is in the tooltip, in English). */
+  "branches.changes.statusFailed": "status failed",
+  /** Narrow: in that column (and as the value of "Changes" on a branch page's Info tab): a bare repository has no files checked out. */
+  "branches.changes.noWorkingTree": "no working tree",
+  /** The red ×'s screen-reader name (in a branch row's column for changes, and before a branch page's line naming the files with merge conflicts). */
+  "branches.changes.conflictsLabel": "Conflicts",
   /** Narrow: in that column: how many files have merge conflicts. */
-  "tasks.changes.conflicts_one": "{{count}} conflict",
-  "tasks.changes.conflicts_other": "{{count}} conflicts",
+  "branches.changes.conflicts_one": "{{count}} conflict",
+  "branches.changes.conflicts_other": "{{count}} conflicts",
   /** Narrow: in that column: how many files have uncommitted changes. */
-  "tasks.changes.files_one": "{{count}} change",
-  "tasks.changes.files_other": "{{count}} changes",
+  "branches.changes.files_one": "{{count}} change",
+  "branches.changes.files_other": "{{count}} changes",
 
-  // @where A task's facts: in the card on hovering its name, in its drawer, and on a task page's Info tab (label on the left, value on the right)
-  "tasks.facts.changes": "Changes",
-  "tasks.facts.againstBase": "Against base",
-  "tasks.facts.upstream": "Upstream",
-  "tasks.facts.pullRequest": "Pull request",
-  "tasks.facts.lastCommit": "Last commit",
-  "tasks.facts.checkedOut": "Checked out",
+  // @where A branch's facts: in the card on hovering its name, in its drawer, and on a branch page's Info tab (label on the left, value on the right)
+  "branches.facts.changes": "Changes",
+  "branches.facts.againstBase": "Against base",
+  "branches.facts.upstream": "Upstream",
+  "branches.facts.pullRequest": "Pull request",
+  "branches.facts.lastCommit": "Last commit",
+  "branches.facts.checkedOut": "Checked out",
   /** The value of "Checked out" when it is not. */
-  "tasks.facts.nowhere": "nowhere",
+  "branches.facts.nowhere": "nowhere",
   /** After the session count. {{time}}: a relative time ("3 days ago"). */
-  "tasks.facts.lastActive": "the last active {{time}}",
-  /** The task's note (what people write about it: a line or several); also the drawer's field label, and the heading over the field on a task page's Info tab. */
-  "tasks.facts.note": "Note",
+  "branches.facts.lastActive": "the last active {{time}}",
+  /** The branch's note (what people write about it: a line or several); also the drawer's field label, and the heading over the field on a branch page's Info tab. */
+  "branches.facts.note": "Note",
 
-  // @where A task's drawer (from "Details and note…"): its note, then its facts; the note's field is also on a task page's Info tab
+  // @where A branch's drawer (from "Details and note…"): its note, then its facts; the note's field is also on a branch page's Info tab
   /** Under the branch's name. {{repository}}: the repository's name. */
-  "tasks.drawer.taskIn": "Task in {{repository}}",
-  /** Under the note's field (in the drawer, and on a task page's Info tab). */
-  "tasks.drawer.keptHere": "Notes are kept on this Mac only.",
+  "branches.drawer.branchIn": "Task in {{repository}}",
+  /** Under the note's field (in the drawer, and on a branch page's Info tab). */
+  "branches.drawer.keptHere": "Notes are kept on this Mac only.",
   /** The note field's placeholder. */
-  "tasks.note.placeholder": "Add a note",
-  "tasks.note.noteOn": "Note on {{branch}}",
+  "branches.note.placeholder": "Add a note",
+  "branches.note.noteOn": "Note on {{branch}}",
   /** {{reason}}: why, in English. */
-  "tasks.note.notSaved": "Not saved: {{reason}}",
+  "branches.note.notSaved": "Not saved: {{reason}}",
 
-  // @where Under the task list: sessions on no task of it, as links
-  "tasks.leftovers.also": "Also:",
-  "tasks.leftovers.noTask_one": "{{count}} session with no task",
-  "tasks.leftovers.noTask_other": "{{count}} sessions with no task",
-  "tasks.leftovers.gone_one": "{{count}} branch with sessions, now gone",
-  "tasks.leftovers.gone_other": "{{count}} branches with sessions, now gone",
+  // @where Under the branch list: sessions on no branch of it, as links
+  "branches.leftovers.also": "Also:",
+  "branches.leftovers.noBranch_one": "{{count}} session with no task",
+  "branches.leftovers.noBranch_other": "{{count}} sessions with no task",
+  "branches.leftovers.gone_one": "{{count}} branch with sessions, now gone",
+  "branches.leftovers.gone_other": "{{count}} branches with sessions, now gone",
 
-  // @where The task list's second section: checkouts on no branch of the list
-  "tasks.other.title": "Other checkouts",
+  // @where The branch list's second section: checkouts on no branch of the list
+  "branches.other.title": "Other checkouts",
   /** Tooltip of the (i) next to the heading. */
-  "tasks.other.help":
+  "branches.other.help":
     "Checkouts that are not on a branch of the list: a detached HEAD, a bare repository, or a branch with no commits yet.",
   /** Under the checkout's name. {{commit}}: a short commit hash. */
-  "tasks.other.detached": "detached at {{commit}}",
-  "tasks.other.bare": "bare",
+  "branches.other.detached": "detached at {{commit}}",
+  "branches.other.bare": "bare",
   /** {{branch}}: the branch checked out, which has no commit yet. */
-  "tasks.other.unborn": "on {{branch}}, no commits yet",
+  "branches.other.unborn": "on {{branch}}, no commits yet",
 
-  // @where A repository's page in place of its tasks, when it cannot be shown
+  // @where A repository's page in place of its branches, when it cannot be shown
   /** {{name}}: the repository's name. */
-  "tasks.repository.missing": "{{name}} is missing",
+  "branches.repository.missing": "{{name}} is missing",
   /** <path/>: the repository's path, shown short (a click copies it). */
-  "tasks.repository.missingHelp":
+  "branches.repository.missingHelp":
     "There is no folder at <path/> any more. Put it back, or archive the repository from its menu in the sidebar.",
-  "tasks.repository.archived": "{{name}} is archived",
+  "branches.repository.archived": "{{name}} is archived",
   /** <archive>…</archive>: a link to the archive page. */
-  "tasks.repository.archivedHelp":
+  "branches.repository.archivedHelp":
     "Restore it from the <archive>archive</archive> to see its tasks again.",
   /** The page's title when the repository's name is not known. */
-  "tasks.repository.title": "Repository",
-  "tasks.repository.unreadable": "Could not read this repository",
+  "branches.repository.title": "Repository",
+  "branches.repository.unreadable": "Could not read this repository",
 
-  // @where A task's page (a click on a task row): its top bar, and the tabs under it (its diffs, its commits, its sessions, its info; a tab's name may be followed by a count)
+  // @where A branch's page (a click on a branch row): its top bar, and the tabs under it (its diffs, its commits, its sessions, its info; a tab's name may be followed by a count)
   /** A tab: what the branch committed since it left the base, as one diff. {{base}}: the base branch ("origin/main"). */
-  "tasks.detail.committed": "Committed vs {{base}}",
+  "branches.detail.committed": "Committed vs {{base}}",
   /** A tab: the branch's list of commits (the Commits tab). */
-  "tasks.detail.commits": "Commits",
-  /** A tab: the agent sessions that worked on the task (or ran in the checkout). A count follows. */
-  "tasks.detail.sessions": "Sessions",
-  /** A tab, the last: the task's note, where it is checked out and the rest of its facts. */
-  "tasks.detail.info": "Info",
+  "branches.detail.commits": "Commits",
+  /** A tab: the agent sessions that worked on the branch (or ran in the checkout). A count follows. */
+  "branches.detail.sessions": "Sessions",
+  /** A tab, the last: the branch's note, where it is checked out and the rest of its facts. */
+  "branches.detail.info": "Info",
   /**
-   * On the Info tab: the heading over the task's details (where it is checked out, its changes,
-   * its upstream, its last commit…). The same details the task's drawer lists, which a task
-   * row's menu opens as "Details and note…" (tasks.menu.details): the same word for both.
+   * On the Info tab: the heading over the branch's details (where it is checked out, its changes,
+   * its upstream, its last commit…). The same details the branch's drawer lists, which a branch
+   * row's menu opens as "Details and note…" (branches.menu.details): the same word for both.
    */
-  "tasks.detail.facts": "Details",
+  "branches.detail.facts": "Details",
   /** The page's title when it was for a checkout on no branch, and that checkout is not there any more. */
-  "tasks.detail.checkout": "Checkout",
-  /** The heading when the task or the checkout of the page is not there any more. */
-  "tasks.detail.notFound": "Not found",
+  "branches.detail.checkout": "Checkout",
+  /** The heading when the branch or the checkout of the page is not there any more. */
+  "branches.detail.notFound": "Not found",
   /** {{repository}}: the repository's name. */
-  "tasks.detail.checkoutGone": "No checkout of {{repository}} is there any more.",
+  "branches.detail.checkoutGone": "No checkout of {{repository}} is there any more.",
   /** {{repository}}: the repository's name; {{branch}}: the branch the page was for. */
-  "tasks.detail.branchGone": "{{repository}} has no branch called {{branch}} any more.",
-  /** The top bar's button that reads the task and its diff again: its tooltip and screen-reader name. */
-  "tasks.detail.reload": "Reload",
+  "branches.detail.branchGone": "{{repository}} has no branch called {{branch}} any more.",
+  /** The top bar's button that reads the branch and its diff again: its tooltip and screen-reader name. */
+  "branches.detail.reload": "Reload",
   /** On the Info tab, under where the checkout is, when its HEAD is detached. <hash/>: the short commit hash. */
-  "tasks.detail.detachedAt": "detached at <hash/>",
+  "branches.detail.detachedAt": "detached at <hash/>",
   /** The start of a red line; the files with merge conflicts follow it (no colon in English), separated as in a list. */
-  "tasks.detail.conflictsIn": "Merge conflicts in",
+  "branches.detail.conflictsIn": "Merge conflicts in",
   /** On the Info tab of a checkout with no files to show (a bare repository, or a worktree whose folder is gone), which then has no tab of changes. */
-  "tasks.detail.noWorkingTree": "This checkout has no working tree.",
+  "branches.detail.noWorkingTree": "This checkout has no working tree.",
 
-  // @where A task page's Commits tab: the list of commits (cards of rows, a page at a time)
+  // @where A branch page's Commits tab: the list of commits (cards of rows, a page at a time)
   /** A card's heading when the branch is compared with the base: its own commits. {{branch}}: the branch. A count follows. */
   "commits.list.own": "On {{branch}}",
   /** A card's heading when there is no base: the branch's whole history. */
@@ -508,7 +509,7 @@ export const en = {
   "commits.view.firstCommit": "the first commit, shown against nothing",
   "commits.view.unreadable": "Could not read this commit",
 
-  // @where A diff (a task's tabs, a commit): the list of changed files on its left
+  // @where A diff (a branch's tabs, a commit): the list of changed files on its left
   /** The list's name for screen readers. Also the name of the list beside the Uncommitted diff (where files are ticked). */
   "diff.list.label": "Changed files",
   /** The list's heading until its files are known. Also used by the list beside the Uncommitted diff. */
@@ -591,10 +592,10 @@ export const en = {
   "operations.running.unstage": "Unstaging…",
   "operations.running.commit": "Committing…",
 
-  // @where A task's menu ("…" or right-click): the operations, each with a second line (what it would do, or why it cannot run, in the core's words), and its PR's items
+  // @where A branch's menu ("…" or right-click): the operations, each with a second line (what it would do, or why it cannot run, in the core's words), and its PR's items
   /** Opens the merge's dialog when the branch it goes into is not known. */
   "operations.menu.merge": "Merge…",
-  /** {{into}}: the local branch the task is merged into ("main"). */
+  /** {{into}}: the local branch it is merged into ("main"). */
   "operations.menu.mergeInto": "Merge into {{into}}…",
   "operations.menu.openPullRequest": "Open pull request…",
   /** Narrow: an item's second line while what it would do is asked. */
@@ -609,7 +610,7 @@ export const en = {
   "operations.menu.linkCopied": "Copied the link",
   "operations.menu.linkNotCopied": "Could not copy the link",
 
-  // @where A task's PR: the small mark after its name (its number and state), its tooltip, the task's facts, and what opening it says
+  // @where A branch's PR: the small mark after its name (its number and state), its tooltip, the branch's facts, and what opening it says
   /** A PR's state, after its number ("#12 · open"). Lower case. */
   "operations.pullRequest.open": "open",
   "operations.pullRequest.draft": "draft",
@@ -711,8 +712,8 @@ export const en = {
   "operations.ending.saidCopied": "Copied what {{tool}} said",
   "operations.ending.saidNotCopied": "Could not copy what {{tool}} said",
 
-  // @where A task's page: the name of the tab that shows the checkout's uncommitted changes and ticks what the next commit takes (a count follows it)
-  /** A tab: the changes not committed yet (HEAD against the files, untracked ones included). One of a pair with the tab "Committed vs {{base}}" (tasks.detail.committed). */
+  // @where A branch's page: the name of the tab that shows the checkout's uncommitted changes and ticks what the next commit takes (a count follows it)
+  /** A tab: the changes not committed yet (HEAD against the files, untracked ones included). One of a pair with the tab "Committed vs {{base}}" (branches.detail.committed). */
   "staging.tab.uncommitted": "Uncommitted",
 
   // @where The Uncommitted tab: the bar over its diff (how much is ticked, what stands in the way, and the button that opens the commit's dialog)
@@ -840,7 +841,7 @@ export const en = {
   /** "3 sessions" (on rows, in tooltips). */
   "sessions.count.total_one": "{{count}} session",
   "sessions.count.total_other": "{{count}} sessions",
-  /** Tooltip of a task row's session count. {{time}}: a short relative time ("3 h ago"). */
+  /** Tooltip of a branch row's session count. {{time}}: a short relative time ("3 h ago"). */
   "sessions.count.withLast_one": "{{count}} session, the last active {{time}}",
   "sessions.count.withLast_other": "{{count}} sessions, the last active {{time}}",
   /** The count button's name for screen readers: a click lists them. */
@@ -859,9 +860,9 @@ export const en = {
   /** Narrow: a small badge after the folder: it is no longer on disk. */
   "sessions.folder.goneBadge": "gone",
   "sessions.folder.goneWhy": "The folder is not there any more; the resume command still names it.",
-  /** Narrow: a small badge after the folder: someone moved the session to this task by hand. Its tooltip says more. */
+  /** Narrow: a small badge after the folder: someone moved the session to this branch by hand. Its tooltip says more. */
   "sessions.flag.moved": "moved",
-  /** {{branch}}: the task (branch) it was moved to. "Put back" is the menu item "Put back where it was found". */
+  /** {{branch}}: the branch it was moved to. "Put back" is the menu item "Put back where it was found". */
   "sessions.flag.movedWhy": 'Moved to {{branch}} by hand; "Put back" in its menu undoes that.',
   /** Narrow: a small badge: the session was deleted in Claude Code Desktop. */
   "sessions.flag.deleted": "deleted",
@@ -905,7 +906,7 @@ export const en = {
   "sessions.menu.copyId": "Copy session id",
   "sessions.menu.idCopied": "Copied the session id",
   "sessions.menu.idNotCopied": "Could not copy the session id",
-  /** Opens a dialog to bind the session to another task by hand. */
+  /** Opens a dialog to bind the session to another branch by hand. */
   "sessions.menu.move": "Move to another task…",
   /** Undoes a move by hand. */
   "sessions.menu.putBack": "Put back where it was found",
@@ -913,7 +914,7 @@ export const en = {
   /** Status pill after "Put back where it was found". */
   "sessions.menu.putBackDone": "Put back: placed by its folders and branches again",
 
-  // @where The dialog that moves a session to another task by hand
+  // @where The dialog that moves a session to another branch by hand
   "sessions.move.title": "Move to another task",
   /** The field's placeholder and screen-reader name: type to narrow the list of branches. */
   "sessions.move.find": "Find a branch",
@@ -927,45 +928,45 @@ export const en = {
   /** Error box title. */
   "sessions.move.failed": "Not moved",
   "sessions.move.help": "It then shows under that task only, until it is put back from its menu.",
-  /** Status pill. {{session}}: the session's name, free text (often Chinese): goes in “”; {{branch}}: the task (branch). */
+  /** Status pill. {{session}}: the session's name, free text (often Chinese): goes in “”; {{branch}}: the branch. */
   "sessions.move.done": "Moved {{session}} to {{branch}}",
 
-  // @where The sessions drawer (a task's sessions, opened from its row), a task page's Sessions tab (the same list) and the repository's Sessions page
+  // @where The sessions drawer (a branch's sessions, opened from its row), a branch page's Sessions tab (the same list) and the repository's Sessions page
   /** The drawer's and the page's title. */
   "sessions.page.title": "Sessions",
   /** The drawer's line under its title. {{name}}: the branch (it may be Chinese: set it apart, with a colon, say); {{repository}}: the repository's name. A count may follow (" · 3 sessions"). */
-  "sessions.drawer.ofTask": "Task {{name}} in {{repository}}",
+  "sessions.drawer.ofBranch": "Task {{name}} in {{repository}}",
   /** The same for a checkout on no branch. {{name}}: the checkout's name ("main checkout" in the interface's language, or its folder): set it apart, as in the line above. */
   "sessions.drawer.ofCheckout": "Checkout {{name}} in {{repository}}",
-  /** In place of the list when the task (or checkout) has no sessions: in the drawer and on a task page's Sessions tab. */
+  /** In place of the list when the branch (or checkout) has no sessions: in the drawer and on a branch page's Sessions tab. */
   "sessions.drawer.empty": "No sessions here yet",
-  /** Button at the drawer's foot (and under the list on a task page's Sessions tab), to the repository's Sessions page. */
+  /** Button at the drawer's foot (and under the list on a branch page's Sessions tab), to the repository's Sessions page. */
   "sessions.drawer.all": "All sessions of {{repository}}",
   "sessions.list.unreadable": "Could not read the sessions",
   /** "Scan now" is the button in Settings' Agent sessions section. */
   "sessions.list.emptyHelp":
     "Sessions of Claude Code, Claude Code Desktop and Codex show here once a scan has found them (Settings has Scan now).",
-  /** Tooltip of the (i) in the page's top bar. A session moved by hand stays under the task it was moved to. */
+  /** Tooltip of the (i) in the page's top bar. A session moved by hand stays under the branch it was moved to. */
   "sessions.page.help":
     "Sessions are matched to tasks by the folder they ran in and the branch they recorded, each time this is shown; a session moved by hand stays where it was put. What a session said is never read.",
   /** The segmented control's name for screen readers: how the list is grouped. */
   "sessions.page.listBy": "List the sessions",
-  /** The back arrow's screen-reader name, on the Sessions page and on a task's page: both go back to the repository's task list. */
+  /** The back arrow's screen-reader name, on the Sessions page and on a branch's page: both go back to the repository's branch list. */
   "sessions.page.backLabel": "Back to the task list",
-  /** The same arrow's tooltip, on the Sessions page and on a task's page. It goes back to the list of tasks, not to one task (a task's page is a task already). */
+  /** The same arrow's tooltip, on the Sessions page and on a branch's page. It goes back to the list of branches, not to one branch (the page is one branch's already). */
   "sessions.page.back": "Back to tasks",
-  /** The top bar's trail ("repository / Sessions" on the Sessions page, "repository / branch" on a task's page), for screen readers. */
+  /** The top bar's trail ("repository / Sessions" on the Sessions page, "repository / branch" on a branch's page), for screen readers. */
   "sessions.page.breadcrumb": "Breadcrumb",
   /** Narrow: a choice in the segmented control at the top right of the Sessions page; two of the choices are followed by " · <count>". */
-  "sessions.views.byTask": "By task",
-  /** Narrow: a choice in that segmented control; also a group's heading: sessions that belong to no task. */
-  "sessions.views.noTask": "No task",
+  "sessions.views.byBranch": "By task",
+  /** Narrow: a choice in that segmented control; also a group's heading: sessions that belong to no branch. */
+  "sessions.views.noBranch": "No task",
   /** Narrow: a choice in that segmented control: branches that no longer exist, with sessions on them. */
   "sessions.views.goneBranches": "Gone branches",
   /** Narrow: a choice in that segmented control. */
   "sessions.views.byCheckout": "By checkout",
   /** Each view's empty state. */
-  "sessions.empty.tasks": "No sessions on a task of this repository yet",
+  "sessions.empty.branches": "No sessions on a task of this repository yet",
   "sessions.empty.none": "Every session here has a task",
   "sessions.empty.gone": "No sessions on branches that are gone",
   "sessions.empty.locations": "No sessions in a checkout of this repository yet",
@@ -977,14 +978,14 @@ export const en = {
   /** After a checkout's name. {{branch}}: the branch checked out there. */
   "sessions.group.onBranch": "on {{branch}}",
   /** Tooltip of the (i) after "No task". GitButler is a product name; its workspace branch is the branch named gitbutler/workspace. */
-  "sessions.group.noTaskWhy":
+  "sessions.group.noBranchWhy":
     "Sessions that recorded no branch to go by: none at all, a detached checkout, or GitButler's workspace branch. Move one to a task from its menu.",
   /** Heading of the group of sessions whose folder is in no checkout. */
   "sessions.group.elsewhere": "In no checkout now",
   "sessions.group.elsewhereWhy":
     "Sessions whose folder is in no checkout git lists now: a worktree since removed, a folder since deleted, or a session moved here by hand from elsewhere.",
   /** In a row listed by checkout, where its branches would be, when it worked on none. */
-  "sessions.row.noTask": "no task",
+  "sessions.row.noBranch": "no task",
 
   // @where Settings page, Agent sessions section: where sessions are read from, the scan, the terminal
   "sessions.settings.title": "Agent sessions",

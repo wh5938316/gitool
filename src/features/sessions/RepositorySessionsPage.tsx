@@ -13,6 +13,13 @@ import { buttonVariants } from "@/components/ui/button"
 import { Segmented } from "@/components/ui/segmented"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  ArchivedRepository,
+  MissingRepository,
+  RepositoryError,
+} from "@/features/branches/BranchList"
+import { locationLabel } from "@/features/branches/model"
+import { useNow } from "@/features/branches/use-now"
 import { messageOf } from "@/features/diff/load"
 import { PathLabel } from "@/features/paths/PathLabel"
 import { useOverview } from "@/features/repos/queries"
@@ -35,14 +42,11 @@ import {
   TimeAgo,
 } from "@/features/sessions/SessionBits"
 import { VirtualList } from "@/features/sessions/VirtualList"
-import { locationLabel } from "@/features/tasks/model"
-import { ArchivedRepository, MissingRepository, RepositoryError } from "@/features/tasks/TaskList"
-import { useNow } from "@/features/tasks/use-now"
 import type { Location } from "@/lib/bindings/Location"
 import type { SessionInfo } from "@/lib/bindings/SessionInfo"
 import { cn } from "@/lib/utils"
 
-/** A group's head: the task (to its page), the gone branch, or the checkout; count and time. */
+/** A group's head: the branch (to its page), the gone branch, or the checkout; count and time. */
 function GroupHead({
   item,
   repositoryId,
@@ -81,9 +85,9 @@ function GroupHead({
         <CodeBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
       )}
       <span className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold text-fg">
-        {item.group === "task" ? (
+        {item.group === "branch" ? (
           <Link
-            to="/repos/$repoId/task"
+            to="/repos/$repoId/branch"
             params={{ repoId: String(repositoryId) }}
             search={{ branch: item.groupKey }}
             className="min-w-0 truncate rounded-xs decoration-faint underline-offset-[3px] hover:underline"
@@ -115,11 +119,11 @@ function GroupHead({
         ) : (
           <>
             <span>
-              {item.group === "none" ? t("sessions.views.noTask") : t("sessions.group.elsewhere")}
+              {item.group === "none" ? t("sessions.views.noBranch") : t("sessions.group.elsewhere")}
             </span>
             <InfoTip>
               {item.group === "none"
-                ? t("sessions.group.noTaskWhy")
+                ? t("sessions.group.noBranchWhy")
                 : t("sessions.group.elsewhereWhy")}
             </InfoTip>
           </>
@@ -141,7 +145,7 @@ function GroupHead({
 function Branches({ names }: { names: ReadonlyArray<string> | undefined }) {
   const { t } = useTranslation()
   if (names === undefined || names.length === 0)
-    return <span className="text-faint">{t("sessions.row.noTask")}</span>
+    return <span className="text-faint">{t("sessions.row.noBranch")}</span>
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="min-w-0 truncate" data-session-branches />}>
@@ -155,9 +159,9 @@ function Branches({ names }: { names: ReadonlyArray<string> | undefined }) {
 }
 
 /**
- * Every session of a repository, by task (with the two kinds left over: sessions with no
+ * Every session of a repository, by branch (with the two kinds left over: sessions with no
  * usable branch, and branches that are gone) or by checkout, so that any session can be moved
- * to a task from here. Only the rows in view are in the page.
+ * to a branch from here. Only the rows in view are in the page.
  */
 export function RepositorySessionsPage({
   repositoryId,
@@ -208,8 +212,8 @@ export function RepositorySessionsPage({
 
   const data = list.data
   const views = [
-    { value: "tasks", label: t("sessions.views.byTask") },
-    { value: "none", label: `${t("sessions.views.noTask")} · ${data?.withoutTask.count ?? 0}` },
+    { value: "branches", label: t("sessions.views.byBranch") },
+    { value: "none", label: `${t("sessions.views.noBranch")} · ${data?.withoutBranch.count ?? 0}` },
     {
       value: "gone",
       label: `${t("sessions.views.goneBranches")} · ${data?.goneBranches.length ?? 0}`,
@@ -260,7 +264,7 @@ export function RepositorySessionsPage({
   return (
     <>
       <TopBar
-        // 12px: the back button's box where a task page's is (the way back looks the same on
+        // 12px: the back button's box where a branch page's is (the way back looks the same on
         // both); the page's own content stays 16px in, as every page's.
         className="pl-3"
         actions={
@@ -347,7 +351,7 @@ export function RepositorySessionsPage({
           />
         ) : items.length === 0 ? (
           <EmptyState data-state="empty" icon={<ChatBotIcon />} title={t(EMPTY[view])}>
-            {view === "tasks" || view === "locations" ? t("sessions.list.emptyHelp") : undefined}
+            {view === "branches" || view === "locations" ? t("sessions.list.emptyHelp") : undefined}
           </EmptyState>
         ) : (
           <ListCard className="overflow-hidden">
@@ -374,7 +378,7 @@ export function RepositorySessionsPage({
 }
 
 const EMPTY = {
-  tasks: "sessions.empty.tasks",
+  branches: "sessions.empty.branches",
   none: "sessions.empty.none",
   gone: "sessions.empty.gone",
   locations: "sessions.empty.locations",

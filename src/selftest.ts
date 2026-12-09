@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
+import { type BranchesArgs, runBranchesCheck } from "@/bench/branches-check"
 import { type CommitsArgs, runCommitsCheck } from "@/bench/commits-check"
 import { parseDiffBenchArgs } from "@/bench/diff-bench"
 import { diffRouteProbe, probeDiffRoute } from "@/bench/diff-view-check"
@@ -13,7 +14,6 @@ import { type SessionsUiArgs, runSessionsUiCheck } from "@/bench/sessions-ui-che
 import { type ShotsArgs, runShotsCheck } from "@/bench/shots-check"
 import { runShotsInLanguage } from "@/bench/shots-language"
 import { type StagingArgs, runStagingCheck } from "@/bench/staging-check"
-import { type TasksArgs, runTasksCheck } from "@/bench/tasks-check"
 import { type TickArgs, runTickCheck } from "@/bench/tick-check"
 import { type ToolsArgs, runToolsCheck } from "@/bench/tools-check"
 import { type UiArgs, runUiCheck } from "@/bench/ui-check"
@@ -145,14 +145,14 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       if (stopped === undefined)
         await router.navigate({ to: "/bench/diff", search: { ...parsed, task, exit: true } })
       else await backend.selftestReport(stopped)
-    } else if (config.mode === "tasks") {
-      // Repositories, tasks and locations against a throwaway database; the arguments
-      // are bench/make-tasks-sample.mjs's manifest (src/bench/tasks-check.ts).
+    } else if (config.mode === "branches") {
+      // Repositories, branches and locations against a throwaway database; the arguments
+      // are bench/make-branches-sample.mjs's manifest (src/bench/branches-check.ts).
       const args = asRecord(config.args)
       const phase = args["phase"] === "archive" ? "archive" : "main"
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the manifest is the generator's own output
-      const manifest = { ...args, phase } as TasksArgs
-      await backend.selftestReport(await runTasksCheck(router, queryClient, manifest))
+      const manifest = { ...args, phase } as BranchesArgs
+      await backend.selftestReport(await runBranchesCheck(router, queryClient, manifest))
     } else if (config.mode === "tools") {
       // PATH and the tools, launched with a bare environment by bench/tools-selftest.mjs.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the runner's own arguments
@@ -178,7 +178,7 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       const args = asRecord(config.args) as UiArgs
       await backend.selftestReport(await runUiCheck(router, queryClient, args))
     } else if (config.mode === "wheel") {
-      // A real diff scrolled by wheel events on the task page (bench/wheel-selftest.mjs).
+      // A real diff scrolled by wheel events on the branch page (bench/wheel-selftest.mjs).
       const args = asRecord(config.args)
       const off = Array.isArray(args["off"])
         ? args["off"].filter(

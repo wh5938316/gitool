@@ -71,10 +71,10 @@ function sample(): RepositorySessions {
   return {
     repositoryId: 1,
     sessions: [info(10), info(11), info(12), info(13)],
-    tasks: [group("feat/a", [0, 1]), group("main", [1])],
+    branches: [group("feat/a", [0, 1]), group("main", [1])],
     goneBranches: [group("feat/old", [2])],
     locations: [group("/w/app", [0, 1, 2])],
-    withoutTask: group("", [3]),
+    withoutBranch: group("", [3]),
     total: 4,
     gitMs: 1,
     queryMs: 1,
@@ -232,9 +232,9 @@ describe("shapeKey", () => {
 })
 
 describe("listItems", () => {
-  it("puts each group's head before its sessions, a session under each of its tasks", () => {
+  it("puts each group's head before its sessions, a session under each of its branches", () => {
     const list = sample()
-    expect(keys(listItems(list, "tasks"))).toEqual([
+    expect(keys(listItems(list, "branches"))).toEqual([
       "[feat/a]",
       "id-10",
       "id-11",
@@ -252,22 +252,22 @@ describe("listItems", () => {
       "[]",
       "id-13",
     ])
-    const all = listItems(list, "tasks").map((item) => item.key)
+    const all = listItems(list, "branches").map((item) => item.key)
     expect(new Set(all).size).toBe(all.length)
   })
 
-  it("leaves out an empty group of sessions with no task", () => {
-    const list = { ...sample(), withoutTask: group("", []) }
+  it("leaves out an empty group of sessions with no branch", () => {
+    const list = { ...sample(), withoutBranch: group("", []) }
     expect(listItems(list, "none")).toEqual([])
     expect(elsewhereGroup({ ...list, locations: [group("/w/app", [0, 1, 2, 3])] }).count).toBe(0)
   })
 
-  it("knows every branch a session worked on, and finds a task's or a checkout's group", () => {
+  it("knows every branch a session worked on, and finds a branch's or a checkout's group", () => {
     const list = sample()
     expect(branchesBySession(list).get(1)).toEqual(["feat/a", "main"])
     expect(branchesBySession(list).get(2)).toEqual(["feat/old"])
-    expect(groupFor(list, { kind: "task", branch: "feat/old" })?.count).toBe(1)
+    expect(groupFor(list, { kind: "branch", branch: "feat/old" })?.count).toBe(1)
     expect(groupFor(list, { kind: "location", path: "/w/app" })?.count).toBe(3)
-    expect(groupFor(list, { kind: "task", branch: "nope" })).toBeUndefined()
+    expect(groupFor(list, { kind: "branch", branch: "nope" })).toBeUndefined()
   })
 })

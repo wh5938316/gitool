@@ -1,4 +1,4 @@
-import type { TaskRow } from "@/features/tasks/model"
+import type { BranchRow } from "@/features/branches/model"
 import { t } from "@/i18n"
 import type { CommitPage } from "@/lib/bindings/CommitPage"
 import type { CommitRange } from "@/lib/bindings/CommitRange"
@@ -14,7 +14,7 @@ export const PAGE = 50
  */
 export const MOST_AT_ONCE = 500
 
-/** What a task's Commits tab lists. */
+/** What a branch's Commits tab lists. */
 export type CommitsPlan = {
   /** The repository's main checkout. */
   repo: string
@@ -31,7 +31,7 @@ export type CommitsPlan = {
 }
 
 /** What `row`'s Commits tab lists. */
-export function planCommits(overview: RepositoryOverview, row: TaskRow): CommitsPlan {
+export function planCommits(overview: RepositoryOverview, row: BranchRow): CommitsPlan {
   const compared = overview.base !== null && !row.isBase && row.branch.againstBase !== null
   return {
     repo: overview.repository.path,
@@ -42,14 +42,14 @@ export function planCommits(overview: RepositoryOverview, row: TaskRow): Commits
   }
 }
 
-/** The first part of the tab: the task's own commits, or (no base) the whole history. */
+/** The first part of the tab: the branch's own commits, or (no base) the whole history. */
 export function firstRange(plan: CommitsPlan): CommitRange {
   return plan.base === null
     ? { kind: "all", branch: plan.branch }
     : { kind: "own", branch: plan.branch, base: plan.base }
 }
 
-/** The history the task shares with the base, asked for on demand; none without a base. */
+/** The history the branch shares with the base, asked for on demand; none without a base. */
 export function sharedRange(plan: CommitsPlan): CommitRange | null {
   return plan.base === null ? null : { kind: "shared", branch: plan.branch, base: plan.base }
 }

@@ -7,11 +7,11 @@ import { hover, key, leave, press } from "@/bench/pointer"
 import { checkPress, checkSelectPress, foldPress, pressRules } from "@/bench/press-check"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
+import { detailDiffView } from "@/features/branches/detail-probe"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
 import { keeperOf } from "@/features/scroll/keeper"
 import { readerTurn } from "@/features/scroll/reader"
-import { detailDiffView } from "@/features/tasks/detail-probe"
 import { type Language, i18n } from "@/i18n"
 import { backend } from "@/lib/backend"
 
@@ -25,7 +25,7 @@ import { backend } from "@/lib/backend"
  * 400 more branches, which adds and deletes a branch from outside when asked (`ui-cue`).
  */
 export type UiArgs = {
-  /** bench/make-tasks-sample.mjs --bulk-branches 400's manifest. */
+  /** bench/make-branches-sample.mjs --bulk-branches 400's manifest. */
   repo: string
   doomed: string
 }
@@ -73,7 +73,7 @@ async function frames(count = 3) {
 }
 
 const view = () => one("[data-page-view]")
-const rows = () => all("[data-task-row]")
+const rows = () => all("[data-branch-row]")
 
 /**
  * Scrolls `scroller` to `top` as a person's wheel would, as far as the page can tell: a wheel
@@ -91,10 +91,10 @@ function rowAt(scroller: HTMLElement) {
   const box = scroller.getBoundingClientRect()
   const x = box.left + Math.min(240, box.width / 3)
   const y = box.top + scroller.clientHeight / 2
-  const row = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-task-row]")
+  const row = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-branch-row]")
   const top = row === null || row === undefined ? Number.NaN : row.getBoundingClientRect().top
   return {
-    branch: row?.dataset["taskRow"],
+    branch: row?.dataset["branchRow"],
     top,
     scrollTop: scroller.scrollTop,
     // Where the view is in the window, and where the row is in the view's content: a row
@@ -202,15 +202,15 @@ const repoIdOf = async (path: string) => {
 
 async function openList(router: AnyRouter, id: number) {
   await within(
-    "the navigation to the task list",
+    "the navigation to the branch list",
     router.navigate({ to: "/repos/$repoId", params: { repoId: String(id) } }),
     WAIT_MS
   )
-  await waitFor("the task list's rows", () => rows().length > 400)
+  await waitFor("the branch list's rows", () => rows().length > 400)
   await frames()
 }
 
-/** The thumb of the segmented control on the task page, and the tab it should be under. */
+/** The thumb of the segmented control on the branch page, and the tab it should be under. */
 function thumbState() {
   const thumb = one("[data-slot=tabs-list] > [data-seg-thumb]")
   const active = one("[data-slot=tabs-list] > [data-active]")
@@ -244,7 +244,7 @@ async function run(
   const second = await repoIdOf(args.doomed)
   await openList(router, id)
   const scroller = view()
-  if (scroller === null) throw new Error("the task list has no scrolling view")
+  if (scroller === null) throw new Error("the branch list has no scrolling view")
   report["rows"] = rows().length
 
   // The long list scrolled as a person would, a frame at a time.
@@ -350,7 +350,7 @@ async function run(
   // Rule 1: a click scrolls nothing; what was clicked stays under the pointer.
   log("clicks")
   const middle = rowAt(scroller)
-  const target = one(`[data-task-row="${attr(middle.branch ?? "")}"]`)
+  const target = one(`[data-branch-row="${attr(middle.branch ?? "")}"]`)
   const menuButton = target?.querySelector<HTMLElement>("[data-row-menu]")
   if (target === null || menuButton === null || menuButton === undefined)
     throw new Error("no row under the middle of the list")
@@ -379,7 +379,7 @@ async function run(
     afterPick,
     focusAfterMouseClose:
       focusAfterMouseClose instanceof HTMLElement
-        ? focusAfterMouseClose.dataset["taskLink"] !== undefined
+        ? focusAfterMouseClose.dataset["branchLink"] !== undefined
           ? "the row's link"
           : focusAfterMouseClose.matches("[data-row-menu]")
             ? "the menu button"
@@ -392,7 +392,7 @@ async function run(
     afterPick.scrollTop === middle.scrollTop && Math.abs(afterPick.top - buttonTop) <= 1
   checks["mouseCloseLeavesTheFocusOnTheRowsLink"] =
     focusAfterMouseClose instanceof HTMLElement &&
-    focusAfterMouseClose.dataset["taskLink"] === middle.branch
+    focusAfterMouseClose.dataset["branchLink"] === middle.branch
   // Closed from the keyboard (Escape): back on the button, as Magpie does.
   await pollUntil(() => one('[role="menu"]') === null, 3000)
   press(menuButton)
@@ -405,7 +405,7 @@ async function run(
 
   // A click on a row, then a row comes in above it while the click holds it.
   const held = rowAt(scroller)
-  const heldRow = one(`[data-task-row="${attr(held.branch ?? "")}"]`)
+  const heldRow = one(`[data-branch-row="${attr(held.branch ?? "")}"]`)
   // Its middle part, not a control in it.
   const heldPart = heldRow?.querySelector<HTMLElement>(":scope > div") ?? heldRow
   if (heldPart === null) throw new Error("no row to click")
@@ -421,18 +421,18 @@ async function run(
   await waitFor("the branch's row to go", () => rows().length === heldCount, 20_000)
   await frames(4)
 
-  // Rule 3: to a task and back, with the list still cached, then without it.
+  // Rule 3: to a branch and back, with the list still cached, then without it.
   for (const cache of ["warm", "evicted"] as const) {
-    log(`to a task and back (${cache} cache)`)
+    log(`to a branch and back (${cache} cache)`)
     const listView = view()
     if (listView === null) throw new Error("the list has no view")
     wheelTo(listView, Math.round(listView.scrollHeight / 2))
     await frames(4)
     const left = rowAt(listView)
-    const link = await element("the row's link", `[data-task-link="${attr(left.branch ?? "")}"]`)
+    const link = await element("the row's link", `[data-branch-link="${attr(left.branch ?? "")}"]`)
     const previous = detailDiffView.get()
     press(link)
-    await waitFor("the task's page", () => one("[data-back]") !== null)
+    await waitFor("the branch's page", () => one("[data-back]") !== null)
     await waitFor(
       "its diff view",
       () => detailDiffView.get() !== null && detailDiffView.get() !== previous
@@ -484,18 +484,18 @@ async function run(
   checks["commandBracketsGoBackAndForward"] = forwardByKey
   checks["mouseSideButtonsGoBackAndForward"] = backByMouse && forwardByMouse
 
-  // The base task: checked out in the main checkout, so its page has the Uncommitted and
+  // The base branch: checked out in the main checkout, so its page has the Uncommitted and
   // Commits tabs, and a drawer.
   await within(
-    "the navigation to the base task",
+    "the navigation to the base branch",
     router.navigate({
-      to: "/repos/$repoId/task",
+      to: "/repos/$repoId/branch",
       params: { repoId: String(id) },
       search: { branch: "main" },
     }),
     WAIT_MS
   )
-  await waitFor("the base task's page", () => one('[data-tab="uncommitted"]') !== null)
+  await waitFor("the base branch's page", () => one('[data-tab="uncommitted"]') !== null)
   await frames()
 
   // Rule 5 over the diff: the runner left a long new file in the main checkout, so the
@@ -539,8 +539,8 @@ async function run(
   // Escape in a menu closes the menu only: the page's back control is not pressed with it.
   log("Escape in a menu")
   const hrefBefore = router.state.location.href
-  press(await element("the task's menu", "[data-top-bar] [data-row-menu]"))
-  const pageMenu = await element("the task's menu", '[role="menu"][data-open]')
+  press(await element("the branch's menu", "[data-top-bar] [data-row-menu]"))
+  const pageMenu = await element("the branch's menu", '[role="menu"][data-open]')
   key("Escape", pageMenu)
   await waitFor("the menu to close", () => one('[role="menu"]') === null, 5000)
   await frames(4)
@@ -556,7 +556,7 @@ async function run(
   // against holds still while pressed (press-check.tsx). A select is pressed in Settings.
   await checkPress(
     {
-      menu: await element("the task's menu", "[data-top-bar] [data-row-menu]"),
+      menu: await element("the branch's menu", "[data-top-bar] [data-row-menu]"),
       plain: await element("the Reload button", '[data-top-bar] [data-action="reload"]'),
     },
     checks,
@@ -569,7 +569,7 @@ async function run(
   // dialog closes the dialog only: the page's back control (which Escape presses otherwise) is
   // not pressed with it.
   log("a dialog's body and the sidebar's list, short and long")
-  press(await element("the task's menu", "[data-top-bar] [data-row-menu]"))
+  press(await element("the branch's menu", "[data-top-bar] [data-row-menu]"))
   const pushItem = await element(
     "the menu's Push",
     '[role="menu"][data-open] [data-action="operation-push"]'
@@ -711,7 +711,7 @@ async function run(
   checks["sidebarHighlightSpringsToTheChosenRow"] =
     between >= 3 && Math.abs((positions.at(-1) ?? Number.NaN) - firstRow.offsetTop) < 0.5
 
-  // Rule 11: a drawer open (a task's, from its row's menu: a task's page has none), the top bar
+  // Rule 11: a drawer open (a branch's, from its row's menu: a branch's page has none), the top bar
   // and the sidebar are inert; Escape closes the drawer alone and leaves the page where it is.
   log("the drawer")
   await waitFor("the list", () => rows().length > 400, 20_000)
@@ -719,12 +719,14 @@ async function run(
   const drawerMenu = rows()[0]?.querySelector<HTMLElement>("[data-row-menu]")
   if (drawerMenu == null) throw new Error("the list's first row has no menu")
   press(drawerMenu)
-  press(await element("Details and note…", '[role="menu"][data-open] [data-action="task-details"]'))
-  await element("the drawer", '[data-drawer="task"]')
+  press(
+    await element("Details and note…", '[role="menu"][data-open] [data-action="branch-details"]')
+  )
+  await element("the drawer", '[data-drawer="branch"]')
   await frames()
   // Its body is as wide when it scrolls as when it does not, like a page's view.
   const drawerWidths = await boxWidths(
-    await element("the drawer's body", '[data-drawer="task"] [data-slot="sheet-body"]')
+    await element("the drawer's body", '[data-drawer="branch"] [data-slot="sheet-body"]')
   )
   const inertWithDrawer = {
     sidebar: one("aside")?.inert,
@@ -902,7 +904,7 @@ const sameWords = (a: Words, b: Words) => JSON.stringify(a) === JSON.stringify(b
 
 type CommitWords = { lang: string; tab: string | null; commit: string | null }
 
-/** Words of the commit interface on a task's page: the Uncommitted tab's name, the Commit… button. */
+/** Words of the commit interface on a branch's page: the Uncommitted tab's name, the Commit… button. */
 function commitWordsOnScreen(): CommitWords {
   return {
     lang: document.documentElement.lang,
@@ -925,7 +927,7 @@ function commitWordsIn(language: Language): CommitWords {
  * The language, chosen in Settings: Simplified Chinese, then English again. `<html lang>`
  * follows, the page does not reload (the same time origin, the same elements, the path typed
  * into git's field before still there), and a few words on screen turn Chinese and back. Then
- * the same on the base task's page for the commit interface's words (switched by the
+ * the same on the base branch's page for the commit interface's words (switched by the
  * preference, as Settings does: its control is not on that page). Last of all, and English
  * again whatever happens: the rest of the check reads English words.
  */
@@ -970,11 +972,11 @@ async function languageSwitch(router: AnyRouter, id: number, checks: Checks, rep
     sameWords(chinese, wordsIn("zh-Hans")) &&
     sameWords(english, wordsIn("en"))
 
-  log("the base task: the commit interface's words, to Chinese and back")
+  log("the base branch: the commit interface's words, to Chinese and back")
   await within(
-    "the navigation to the base task",
+    "the navigation to the base branch",
     router.navigate({
-      to: "/repos/$repoId/task",
+      to: "/repos/$repoId/branch",
       params: { repoId: String(id) },
       search: { branch: "main" },
     }),

@@ -1,4 +1,4 @@
-//! Tasks are branches: the local branches of a repository, how each stands against its
+//! The local branches of a repository: how each stands against its
 //! upstream and against the repository's base branch, and where each is checked out.
 //!
 //! Everything comes from one `git for-each-ref` (plus one small one to find the base),
@@ -29,7 +29,7 @@ pub enum BaseSource {
     MainCheckout,
 }
 
-/// The branch every task is compared with.
+/// The branch every other branch is compared with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -39,7 +39,7 @@ pub struct BaseBranch {
     /// Short name for showing: `origin/main`.
     pub name: String,
     /// The branch name without its remote: `main`. A local branch of this name is the
-    /// base's local copy rather than a task.
+    /// base's local copy rather than a branch.
     pub branch_name: String,
     pub source: BaseSource,
 }
@@ -66,7 +66,7 @@ pub struct Upstream {
 
 /// Whether a branch called `branch`, whose upstream is `merge_ref` on `remote` (`.` for a
 /// local branch), follows its own name on a remote, that is, has been pushed. The one rule
-/// for the task list and for pushing (`operations`).
+/// for the branch list and for pushing (`operations`).
 #[must_use]
 pub fn follows_own_name(branch: &str, remote: &str, merge_ref: &str) -> bool {
     remote != "." && merge_ref.strip_prefix("refs/heads/") == Some(branch)
@@ -102,7 +102,7 @@ pub enum MergedBy {
     PullRequest,
 }
 
-/// One local branch: a task.
+/// One local branch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -336,14 +336,14 @@ fn branches_with(
 /// A branch is merged when either holds. Limits: a branch without a reflog (expired after
 /// git's 90 days, or made by `git fetch`) that was fast-forward merged reads as not merged;
 /// so does one checked out from a teammate's branch and fast-forward merged without a
-/// commit here; a branch created at another task's tip that later came in through a merge
+/// commit here; a branch created at another branch's tip that later came in through a merge
 /// reads as merged; a branch moved by hand (`git branch -f`, a reset) to a commit of the
 /// base reads as merged. Pull requests settle the squash and rebase merges (see
 /// [`apply_pull_requests`]). When either read fails, the branches it would have decided read as
-/// not merged: the task list matters more than this mark.
+/// not merged: the branch list matters more than this mark.
 fn mark_merged(repo: &Path, base: &BaseBranch, branches: &mut [Branch]) -> Result<(), GitError> {
-    // The base's local copy (local `main` for `origin/main`) is where tasks are merged, not
-    // a task: it is never "merged", and its long reflog is not read.
+    // The base's local copy (local `main` for `origin/main`) is where branches are merged, not
+    // a branch: it is never "merged", and its long reflog is not read.
     let candidates: Vec<usize> = branches
         .iter()
         .enumerate()
@@ -666,7 +666,7 @@ mod tests {
             find(&branches, "main").location.as_deref(),
             Some(path_text(&repo).as_str())
         );
-        // Against origin/main, local main is a task like any other with nothing ahead.
+        // Against origin/main, local main is a branch like any other with nothing ahead.
         check_sample(
             &branches_against_local(&repo, &list),
             &path_text(&scratch.path.join("linked")),

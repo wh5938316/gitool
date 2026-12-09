@@ -2,12 +2,12 @@
 import type { SessionEntry } from "./SessionEntry";
 
 /**
- * The sessions of one task or one location.
+ * The sessions of one branch or one location.
  */
 export type SessionGroup = { 
 /**
- * The branch name (tasks) or the location's path (locations); empty for
- * `withoutTask`.
+ * The branch name (branches) or the location's path (locations); empty for
+ * `withoutBranch`.
  */
 key: string, count: number, 
 /**

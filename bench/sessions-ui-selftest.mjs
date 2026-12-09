@@ -61,7 +61,7 @@ function git(cwd, ...args) {
   )
 }
 
-// A task with no sessions, and an empty folder to add and take away in Settings.
+// A branch with no sessions, and an empty folder to add and take away in Settings.
 const quietBranch = "feat/quiet"
 git(manifest.repos.app, "branch", quietBranch)
 const extraRoot = join(manifest.root, "agents/extra-codex")
@@ -207,7 +207,7 @@ if (numbers !== undefined) {
       ? "?"
       : `${dom[name].sessionRows} session rows + ${dom[name].groupRows} heads, ${dom[name].elementsInView} elements in the view (${dom[name].elementsInPage} in the page)`
   console.log(`${numbers.sessions} sessions in one repository:`)
-  console.log(`  task list counts shown after ${numbers.taskListCountsMs} ms`)
+  console.log(`  branch list counts shown after ${numbers.branchListCountsMs} ms`)
   console.log(
     `  sessions page: first rows after ${numbers.pageFirstRowsMs} ms; list ${numbers.list?.total} sessions, query ${numbers.list?.queryMs} ms, git ${numbers.list?.gitMs} ms, ${numbers.list?.jsonBytes} bytes of JSON; ${dom.rowsInList} rows in the list`
   )
@@ -215,7 +215,7 @@ if (numbers !== undefined) {
   console.log(`  in the middle: ${at("middle")}`)
   console.log(`  at the end: ${at("end")}`)
   console.log(
-    `  biggest task's drawer: first rows after ${numbers.drawerFirstRowsMs} ms; ${numbers.drawer?.rowsInList} sessions, ${numbers.drawer?.rowsInPageAtTop} rows in the page at the top, ${numbers.drawer?.rowsInPageAtEnd} at the end, ${numbers.drawer?.elementsInDrawer} elements in the drawer`
+    `  biggest branch's drawer: first rows after ${numbers.drawerFirstRowsMs} ms; ${numbers.drawer?.rowsInList} sessions, ${numbers.drawer?.rowsInPageAtTop} rows in the page at the top, ${numbers.drawer?.rowsInPageAtEnd} at the end, ${numbers.drawer?.elementsInDrawer} elements in the drawer`
   )
 }
 const failedBefore = failedBeforeVoid(report)

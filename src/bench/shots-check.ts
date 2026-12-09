@@ -8,12 +8,12 @@ import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { playPress, pressRules } from "@/bench/press-check"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
+import { detailDiffView } from "@/features/branches/detail-probe"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
 import { replaceSessionOpener } from "@/features/sessions/open-session"
 import type { StagingController } from "@/features/staging/controller"
 import { shownStaging } from "@/features/staging/UncommittedView"
-import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 import type { RepositoryPullRequests } from "@/lib/bindings/RepositoryPullRequests"
@@ -47,7 +47,7 @@ export type ShotsArgs = {
     /** A Codex thread of the synthetic home's own `.codex` (in lib, on main): "Open session". */
     cx: string
   }
-  /** bench/make-tasks-sample.mjs --long's manifest. */
+  /** bench/make-branches-sample.mjs --long's manifest. */
   repo: string
   doomed: string
   notARepository: string
@@ -210,8 +210,9 @@ async function mainPhase(router: AnyRouter, queryClient: QueryClient, args: Shot
   ])
     await within(`adding ${path}`, backend.repoAdd(path), WAIT_MS)
   const sample = await repositoryId(args.repo)
-  for (const [branch, description] of NOTES) await backend.taskNoteSet(sample, branch, description)
-  await backend.taskNoteSet(
+  for (const [branch, description] of NOTES)
+    await backend.branchNoteSet(sample, branch, description)
+  await backend.branchNoteSet(
     await repositoryId(args.long.repository),
     args.long.branch,
     "A note as long as the name, to see it wrap in the card and the drawer without pushing anything out of the window"
@@ -224,13 +225,13 @@ async function mainPhase(router: AnyRouter, queryClient: QueryClient, args: Shot
 
   for (const next of ["light", "dark"] as const) {
     await drawIn(next)
-    await tasksPages(router, args, sample)
+    await branchesPages(router, args, sample)
     await detailPages(router, args, sample)
     await otherPages(router, args, sample)
   }
 }
 
-const taskRow = (branch: string) => `[data-task-row="${attr(branch)}"]`
+const branchRow = (branch: string) => `[data-branch-row="${attr(branch)}"]`
 
 /** The open menu's actions know what they would do (none is "Checking…" any more). */
 async function actionsAsked() {
@@ -240,39 +241,39 @@ async function actionsAsked() {
   )
 }
 
-async function tasksPages(router: AnyRouter, args: ShotsArgs, sample: number) {
-  log(`${scheme}: task list`)
+async function branchesPages(router: AnyRouter, args: ShotsArgs, sample: number) {
+  log(`${scheme}: branch list`)
   await go(router, "/repos/$repoId", { repoId: String(sample) })
-  await element("the task list", taskRow("feat/login"))
-  await snap("tasks", "default")
+  await element("the branch list", branchRow("feat/login"))
+  await snap("branches", "default")
 
   log(`${scheme}: a row's menu`)
-  press(await element("the row's menu button", `${taskRow("feat/login")} [data-row-menu]`))
+  press(await element("the row's menu button", `${branchRow("feat/login")} [data-row-menu]`))
   await element("the row's menu", "[role=menu]")
   await actionsAsked()
-  await snap("tasks", "row-menu")
+  await snap("branches", "row-menu")
   await closePopups()
 
   log(`${scheme}: a right-click`)
-  rightClick(await element("a row", taskRow("fix/conflict")))
+  rightClick(await element("a row", branchRow("fix/conflict")))
   await element("the row's context menu", "[role=menu]")
   await actionsAsked()
-  await snap("tasks", "context-menu")
+  await snap("branches", "context-menu")
   await closePopups()
 
   log(`${scheme}: a path's tooltip, and copying it`)
   const label = await element(
     "the location's path label",
-    `${taskRow("feat/login")} [data-path-label]`
+    `${branchRow("feat/login")} [data-path-label]`
   )
   hover(label)
   await element("the path tooltip", "[data-path-full]")
-  await snap("tasks", "path-tooltip")
+  await snap("branches", "path-tooltip")
   replaceClipboard(async () => {})
   try {
     label.click()
     await waitFor("the copy feedback", () => label.dataset["copied"] === "copied")
-    await snap("tasks", "path-copied")
+    await snap("branches", "path-copied")
   } finally {
     replaceClipboard(undefined)
   }
@@ -283,11 +284,11 @@ async function tasksPages(router: AnyRouter, args: ShotsArgs, sample: number) {
     5000
   )
 
-  log(`${scheme}: a task's hover card`)
-  const link = await element("the task link", '[data-task-link="feat/login"]')
+  log(`${scheme}: a branch's hover card`)
+  const link = await element("the branch link", '[data-branch-link="feat/login"]')
   hover(link)
-  const card = await element("the hover card", '[data-task-card="feat/login"]')
-  await snap("tasks", "hover-card")
+  const card = await element("the hover card", '[data-branch-card="feat/login"]')
+  await snap("branches", "hover-card")
   // A snapshot shows no backdrop blur: record whether the card asks for one.
   findings[`${scheme}PopoverBackdrop`] = {
     backdropFilter: getComputedStyle(card).backdropFilter,
@@ -296,18 +297,18 @@ async function tasksPages(router: AnyRouter, args: ShotsArgs, sample: number) {
   }
   leave(link)
   await closePopups()
-  await waitFor("the hover card to close", () => one("[data-task-card]") === null, 5000)
+  await waitFor("the hover card to close", () => one("[data-branch-card]") === null, 5000)
 
   log(`${scheme}: the details drawer`)
-  press(await element("the row's menu button", `${taskRow("feat/login")} [data-row-menu]`))
-  press(await element("the details item", '[role=menu] [data-action="task-details"]'))
-  await element("the drawer", '[data-drawer="task"]')
-  await snap("tasks", "drawer")
+  press(await element("the row's menu button", `${branchRow("feat/login")} [data-row-menu]`))
+  press(await element("the details item", '[role=menu] [data-action="branch-details"]'))
+  await element("the drawer", '[data-drawer="branch"]')
+  await snap("branches", "drawer")
   await closePopups()
   await waitFor("the drawer to close", () => one("[data-drawer]") === null, 5000)
 
   log(`${scheme}: checkouts on no branch of the list, at its foot`)
-  // Scrolled to: the sample's 50 tasks put the section below the window, and the (i)'s tooltip
+  // Scrolled to: the sample's 50 branches put the section below the window, and the (i)'s tooltip
   // with it, out of the picture. As the reader's own scroll (a wheel first): the page puts back
   // any other.
   const info = await element("the (i) of other checkouts", "[data-info-tip]")
@@ -315,12 +316,12 @@ async function tasksPages(router: AnyRouter, args: ShotsArgs, sample: number) {
   info.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
   info.scrollIntoView({ block: "center" })
   await element("a checkout on no branch", "[data-location-row]")
-  await snap("tasks", "other-checkouts")
+  await snap("branches", "other-checkouts")
 
   log(`${scheme}: an explanation behind (i)`)
   hover(info)
   await element("its tooltip", "[data-slot=tooltip-content]")
-  await snap("tasks", "info-tip")
+  await snap("branches", "info-tip")
   leave(info)
   await closePopups()
   // Back to the top, where the pictures after these were always taken.
@@ -330,39 +331,39 @@ async function tasksPages(router: AnyRouter, args: ShotsArgs, sample: number) {
 
   log(`${scheme}: long names`)
   await go(router, "/repos/$repoId", { repoId: String(sample) })
-  const longRow = await element("the long branch's row", taskRow(args.long.branch))
+  const longRow = await element("the long branch's row", branchRow(args.long.branch))
   // As the reader's own scroll (a wheel first): the page puts back any other.
   longRow.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
   longRow.scrollIntoView({ block: "center" })
   const longLink = await element(
     "the long branch's link",
-    `[data-task-link="${attr(args.long.branch)}"]`
+    `[data-branch-link="${attr(args.long.branch)}"]`
   )
   hover(longLink)
-  await element("the long branch's hover card", "[data-task-card]")
-  await snap("tasks", "long-hover-card")
+  await element("the long branch's hover card", "[data-branch-card]")
+  await snap("branches", "long-hover-card")
   leave(longLink)
   await closePopups()
   await go(router, "/repos/$repoId", { repoId: String(await repositoryId(args.long.repository)) })
-  await element("the long repository's list", "[data-task-row]")
-  await snap("tasks", "long-repository")
+  await element("the long repository's list", "[data-branch-row]")
+  await snap("branches", "long-repository")
 
   log(`${scheme}: scrolled past a screen, the capsule`)
   await go(router, "/repos/$repoId", { repoId: String(sample) })
-  await element("the task list", taskRow("feat/login"))
+  await element("the branch list", branchRow("feat/login"))
   const list = await element("the list's view", "[data-page-view]")
   // As the reader's own scroll: a wheel first.
   list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
   list.scrollTop = Math.round(list.clientHeight * 1.5)
   await element("the capsule", '[data-scroll-ends][data-on="true"]')
-  await snap("tasks", "scroll-capsule")
+  await snap("branches", "scroll-capsule")
   list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
   list.scrollTop = 0
 
   log(`${scheme}: a repository with no commits`)
   await go(router, "/repos/$repoId", { repoId: String(await repositoryId(args.emptyRepository)) })
   await element("the empty list", '[data-state="empty"]')
-  await snap("tasks", "empty")
+  await snap("branches", "empty")
 
   log(`${scheme}: the sidebar's menu, and copying from it`)
   const sidebarMenu = await element(
@@ -440,9 +441,9 @@ async function folderTicked() {
 }
 
 async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) {
-  log(`${scheme}: a task's changes`)
+  log(`${scheme}: a branch's changes`)
   const previous = detailDiffView.get()
-  await go(router, "/repos/$repoId/task", { repoId: String(sample) }, { branch: "feat/login" })
+  await go(router, "/repos/$repoId/branch", { repoId: String(sample) }, { branch: "feat/login" })
   await waitFor(
     "the diff view",
     () => detailDiffView.get() !== null && detailDiffView.get() !== previous
@@ -494,18 +495,18 @@ async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) 
 
   log(`${scheme}: the Sessions tab, with no sessions (none scanned in this phase)`)
   press(await element("the Sessions tab", '[data-tab="sessions"]'))
-  await element("its empty state", '[data-task-sessions="feat/login"] [data-state="empty"]')
+  await element("its empty state", '[data-branch-sessions="feat/login"] [data-state="empty"]')
   await snap("detail", "sessions-empty")
 
   log(`${scheme}: the Info tab, with a note`)
   press(await element("the Info tab", '[data-tab="info"]'))
-  await element("the note", '[data-task-info="feat/login"] [data-note-description="feat/login"]')
+  await element("the note", '[data-branch-info="feat/login"] [data-note-description="feat/login"]')
   await snap("detail", "info")
 
   // The tab's panel held to a narrow window's width (no script can resize the window): the
   // details go under the note, by the columns' own wrapping.
   log(`${scheme}: the Info tab, narrow`)
-  const infoPanel = one("[data-task-info]")?.closest<HTMLElement>('[role="tabpanel"]') ?? null
+  const infoPanel = one("[data-branch-info]")?.closest<HTMLElement>('[role="tabpanel"]') ?? null
   if (infoPanel === null) throw new Error("the Info tab has no panel")
   infoPanel.style.maxWidth = "620px"
   try {
@@ -532,10 +533,10 @@ async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) 
   }
   await closePopups()
 
-  log(`${scheme}: the Info tab of a task with no note`)
+  log(`${scheme}: the Info tab of a branch with no note`)
   await go(
     router,
-    "/repos/$repoId/task",
+    "/repos/$repoId/branch",
     { repoId: String(sample) },
     { branch: "agent/a", tab: "info" }
   )
@@ -551,21 +552,21 @@ async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) 
   if (detached === undefined) throw new Error("the sample has no detached checkout")
   await go(
     router,
-    "/repos/$repoId/task",
+    "/repos/$repoId/branch",
     { repoId: String(sample) },
     { location: detached.location.path, tab: "info" }
   )
-  await element("where it is and its commit", "[data-task-info] [data-detached-at]")
+  await element("where it is and its commit", "[data-branch-info] [data-detached-at]")
   await snap("detail", "info-detached")
 
-  log(`${scheme}: a task that is not there any more`)
-  await go(router, "/repos/$repoId/task", { repoId: String(sample) }, { branch: "gone/away" })
+  log(`${scheme}: a branch that is not there any more`)
+  await go(router, "/repos/$repoId/branch", { repoId: String(sample) }, { branch: "gone/away" })
   await element("the not-found state", '[data-state="not-found"]')
   await snap("detail", "not-found")
 
-  log(`${scheme}: a task with conflicts`)
+  log(`${scheme}: a branch with conflicts`)
   const conflictBefore = detailDiffView.get()
-  await go(router, "/repos/$repoId/task", { repoId: String(sample) }, { branch: "fix/conflict" })
+  await go(router, "/repos/$repoId/branch", { repoId: String(sample) }, { branch: "fix/conflict" })
   await waitFor(
     "the conflict's diff",
     () => detailDiffView.get() !== conflictBefore && detailDiffView.get() !== null
@@ -685,15 +686,15 @@ async function statesPhase(router: AnyRouter, queryClient: QueryClient, args: Sh
     log(`${scheme}: a missing repository`)
     await go(router, "/repos/$repoId", { repoId: String(doomed) })
     await element("the missing page", '[data-state="missing"]')
-    await snap("tasks", "missing")
+    await snap("branches", "missing")
 
     log(`${scheme}: a repository git cannot read`)
     await go(router, "/repos/$repoId", { repoId: String(broken) })
     await element("the error page", '[data-state="error"] [data-error-notice]')
-    await snap("tasks", "error")
+    await snap("branches", "error")
     press(await element("its details toggle", '[data-state="error"] [data-error-details-toggle]'))
     await sleep(300)
-    await snap("tasks", "error-details")
+    await snap("branches", "error-details")
 
     if (!archived) {
       log("archiving two repositories")
@@ -808,28 +809,28 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
 
   for (const next of ["light", "dark"] as const) {
     await drawIn(next)
-    log(`${scheme}: sessions on the task list`)
+    log(`${scheme}: sessions on the branch list`)
     await go(router, "/repos/$repoId", { repoId: app })
-    const count = await element("a count", `${taskRow("feat/login")} [data-session-count]`)
-    await snap("sessions", "task-list")
+    const count = await element("a count", `${branchRow("feat/login")} [data-session-count]`)
+    await snap("sessions", "branch-list")
     hover(count)
     await element("the count's tooltip", "[data-session-count-tip]")
     await snap("sessions", "count-tooltip")
     leave(count)
     await closePopups()
-    press(await element("the row's menu button", `${taskRow("feat/login")} [data-row-menu]`))
-    await element("the row's menu", '[role=menu] [data-action="task-sessions"]')
-    await snap("sessions", "task-row-menu")
+    press(await element("the row's menu button", `${branchRow("feat/login")} [data-row-menu]`))
+    await element("the row's menu", '[role=menu] [data-action="branch-sessions"]')
+    await snap("sessions", "branch-row-menu")
     await closePopups()
-    const link = await element("the task link", '[data-task-link="feat/login"]')
+    const link = await element("the branch link", '[data-branch-link="feat/login"]')
     hover(link)
-    await element("the hover card's sessions", "[data-task-card] [data-sessions-fact]")
+    await element("the hover card's sessions", "[data-branch-card] [data-sessions-fact]")
     await snap("sessions", "hover-card")
     leave(link)
     await closePopups()
-    await waitFor("the hover card to close", () => one("[data-task-card]") === null, 5000)
+    await waitFor("the hover card to close", () => one("[data-branch-card]") === null, 5000)
 
-    log(`${scheme}: a task's sessions in the drawer`)
+    log(`${scheme}: a branch's sessions in the drawer`)
     press(count)
     const title = await element("a title", `${drawerRow(id(1))} [data-session-title]`)
     await snap("sessions", "drawer")
@@ -856,7 +857,7 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     await waitFor("the dialog to close", () => one('[data-dialog="move-session"]') === null)
     await waitFor("S9 to leave the drawer", () => one(drawerRow(id(9))) === null)
     await closePopups()
-    press(await element("feat/old's count", `${taskRow("feat/old")} [data-session-count]`))
+    press(await element("feat/old's count", `${branchRow("feat/old")} [data-session-count]`))
     await element("S9 moved", `${drawerRow(id(9))} [data-session-flag="moved"]`)
     await snap("sessions", "drawer-moved")
     await sessionMenu("S9", drawerRow(id(9)))
@@ -864,7 +865,7 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     await waitFor("S9 put back", () => one(drawerRow(id(9))) === null)
     await closePopups()
     press(
-      await element("feat/doomed-wt's count", `${taskRow("feat/doomed-wt")} [data-session-count]`)
+      await element("feat/doomed-wt's count", `${branchRow("feat/doomed-wt")} [data-session-count]`)
     )
     await element("S8's folder gone", `${drawerRow(id(8))} [data-badge="folder-missing"]`)
     await sessionMenu("S8", drawerRow(id(8)))
@@ -877,7 +878,7 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     log(`${scheme}: opening a session`)
     // The pill of putting S9 back would still be in the picture.
     await waitFor("the status pill to go", () => one("[data-status-pill]") === null, 5000)
-    press(await element("feat/inside's count", `${taskRow("feat/inside")} [data-session-count]`))
+    press(await element("feat/inside's count", `${branchRow("feat/inside")} [data-session-count]`))
     // Its name opens it too, and its tooltip says so.
     const d2Name = await element("D2's name", `${drawerRow(id(20))} [data-session-title]`)
     hover(d2Name)
@@ -903,7 +904,7 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     // terminal and named in the pill; refused when the chosen one is not installed (Ghostty,
     // in the self-test's fixed list). The backend writes and opens nothing in a self-test.
     log(`${scheme}: resuming a session in a terminal`)
-    press(await element("feat/login's count", `${taskRow("feat/login")} [data-session-count]`))
+    press(await element("feat/login's count", `${branchRow("feat/login")} [data-session-count]`))
     const s9Name = await element("S9's name", `${drawerRow(id(9))} [data-session-title]`)
     hover(s9Name)
     await element("what a click does", "[data-resume-hint] [data-hint-shown]")
@@ -931,8 +932,8 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     const lib = String(await repositoryId(sample.repos.lib))
     await go(router, "/repos/$repoId", { repoId: lib })
     // app has a main too: wait for lib's own list (no feat/login) first.
-    await waitFor("lib's task list", () => one(taskRow("feat/login")) === null, 5000)
-    press(await element("lib's main count", `${taskRow("main")} [data-session-count]`))
+    await waitFor("lib's branch list", () => one(branchRow("feat/login")) === null, 5000)
+    press(await element("lib's main count", `${branchRow("main")} [data-session-count]`))
     const cxName = await element("CX's name", `${drawerRow(sample.cx)} [data-session-title]`)
     hover(cxName)
     await element("what a click does", "[data-resume-hint] [data-hint-shown]")
@@ -943,23 +944,23 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     await snap("sessions", "open-menu-codex")
     await closePopups()
 
-    log(`${scheme}: a task's page, its Sessions tab`)
+    log(`${scheme}: a branch's page, its Sessions tab`)
     await go(
       router,
-      "/repos/$repoId/task",
+      "/repos/$repoId/branch",
       { repoId: app },
       { branch: "feat/login", tab: "sessions" }
     )
     await element(
       "the tab's sessions",
-      '[data-state="ready"] [data-task-sessions="feat/login"] [data-session-row]'
+      '[data-state="ready"] [data-branch-sessions="feat/login"] [data-session-row]'
     )
     await element("the tab's count", '[data-tab="sessions"] .tabular-nums')
     await sleep(600)
-    await snap("sessions", "task-page")
+    await snap("sessions", "branch-page")
 
     log(`${scheme}: every session of the repository`)
-    for (const view of ["tasks", "none", "gone", "locations"]) {
+    for (const view of ["branches", "none", "gone", "locations"]) {
       await go(router, "/repos/$repoId/sessions", { repoId: app }, { view })
       await element(
         `the ${view} view`,
@@ -1023,7 +1024,7 @@ const dialogOf = (selector: string) => `[data-dialog="operation"] ${selector}`
 /** Opens `branch`'s menu, waits for its actions, and picks `action`. */
 async function pickFromMenu(branch: string, action: string) {
   await closePopups()
-  press(await element(`${branch}'s menu button`, `${taskRow(branch)} [data-row-menu]`))
+  press(await element(`${branch}'s menu button`, `${branchRow(branch)} [data-row-menu]`))
   await element(`${branch}'s menu`, "[role=menu][data-open]")
   await actionsAsked()
   press(await element(action, `[role=menu][data-open] [data-action="${action}"]`))
@@ -1058,22 +1059,22 @@ async function operationsPhase(router: AnyRouter, queryClient: QueryClient, args
   await queryClient.invalidateQueries()
   for (const next of ["light", "dark"] as const) {
     await drawIn(next)
-    log(`${scheme}: app's tasks`)
+    log(`${scheme}: app's branches`)
     await go(router, "/repos/$repoId", { repoId: String(app) })
-    await element("the task list", taskRow("feat/conflict"))
-    await snap("operations", "app-tasks")
+    await element("the branch list", branchRow("feat/conflict"))
+    await snap("operations", "app-branches")
     hover(await element("Fetch", '[data-action="fetch"]'))
     await element("Fetch's tooltip", "[data-fetch-tooltip]")
     await snap("operations", "fetch-tooltip")
     leave(await element("Fetch", '[data-action="fetch"]'))
     await closePopups()
 
-    log(`${scheme}: what a task's actions would do`)
+    log(`${scheme}: what a branch's actions would do`)
     // Held back, so the picture is of "Checking…" for sure (on the sample the answers come
     // back within milliseconds), and the next one of the same menu answered.
     const asking = holdPreviews()
     try {
-      press(await element("the menu button", `${taskRow("feat/conflict")} [data-row-menu]`))
+      press(await element("the menu button", `${branchRow("feat/conflict")} [data-row-menu]`))
       await element("the menu", "[role=menu][data-open]")
       await snap("operations", "menu-checking")
     } finally {
@@ -1104,7 +1105,7 @@ async function operationsPhase(router: AnyRouter, queryClient: QueryClient, args
     log(`${scheme}: pulls with uncommitted changes in their way`)
     // Only looked at, never run: the second scheme needs them as they are.
     await closePopups()
-    press(await element("feat/keep's menu button", `${taskRow("feat/keep")} [data-row-menu]`))
+    press(await element("feat/keep's menu button", `${branchRow("feat/keep")} [data-row-menu]`))
     await element("feat/keep's menu", "[role=menu][data-open]")
     await actionsAsked()
     await snap("operations", "menu-keep-changes")
@@ -1142,12 +1143,12 @@ async function operationsPhase(router: AnyRouter, queryClient: QueryClient, args
     await snap("operations", "sign-in-failed")
     await closeDialog()
 
-    log(`${scheme}: hub's tasks and pull requests`)
+    log(`${scheme}: hub's branches and pull requests`)
     await go(router, "/repos/$repoId", { repoId: String(hub) })
-    await element("the task list", taskRow("feat/open-pr"))
+    await element("the branch list", branchRow("feat/open-pr"))
     if (
       !(await pollUntil(
-        () => one(`${taskRow("feat/open-pr")} [data-pull-request]`) !== null,
+        () => one(`${branchRow("feat/open-pr")} [data-pull-request]`) !== null,
         WAIT_MS
       ))
     ) {
@@ -1157,13 +1158,13 @@ async function operationsPhase(router: AnyRouter, queryClient: QueryClient, args
         `no pull request marks: read ${JSON.stringify(read === undefined ? null : { github: read.github, pulls: read.pulls.length, problem: read.problem })}, overview ${JSON.stringify(overview?.branches.map((branch) => [branch.name, branch.pullRequest?.number ?? null]))}`
       )
     }
-    await snap("operations", "hub-tasks")
-    hover(await element("a mark", `${taskRow("feat/pr-merged")} [data-pull-request]`))
+    await snap("operations", "hub-branches")
+    hover(await element("a mark", `${branchRow("feat/pr-merged")} [data-pull-request]`))
     await element("its tooltip", "[data-slot=tooltip-content]")
     await snap("operations", "pull-request-tooltip")
-    leave(await element("a mark", `${taskRow("feat/pr-merged")} [data-pull-request]`))
+    leave(await element("a mark", `${branchRow("feat/pr-merged")} [data-pull-request]`))
     await closePopups()
-    press(await element("the menu button", `${taskRow("feat/open-pr")} [data-row-menu]`))
+    press(await element("the menu button", `${branchRow("feat/open-pr")} [data-row-menu]`))
     await element("the menu", "[role=menu][data-open]")
     await actionsAsked()
     await snap("operations", "menu-open-pull-request")
@@ -1179,14 +1180,14 @@ async function operationsPhase(router: AnyRouter, queryClient: QueryClient, args
     await snap("operations", "fetch-failed")
     await closeDialog()
 
-    log(`${scheme}: the task page`)
-    await go(router, "/repos/$repoId/task", { repoId: String(hub) }, { branch: "feat/open-pr" })
-    await element("the task page's mark", "[data-top-bar] [data-pull-request]")
-    await snap("operations", "task-page")
+    log(`${scheme}: the branch page`)
+    await go(router, "/repos/$repoId/branch", { repoId: String(hub) }, { branch: "feat/open-pr" })
+    await element("the branch page's mark", "[data-top-bar] [data-pull-request]")
+    await snap("operations", "branch-page")
     press(await element("the page's menu", "[data-top-bar] [data-row-menu]"))
     await element("its menu", "[role=menu][data-open]")
     await actionsAsked()
-    await snap("operations", "task-page-menu")
+    await snap("operations", "branch-page-menu")
     await closePopups()
   }
 
@@ -1214,11 +1215,11 @@ async function operationsPhase(router: AnyRouter, queryClient: QueryClient, args
   for (const next of ["light", "dark"] as const) {
     await drawIn(next)
     await go(router, "/repos/$repoId", { repoId: String(app) })
-    await element("the task list", taskRow("feat/clean"))
+    await element("the branch list", branchRow("feat/clean"))
     await snapReading("feat/clean", "operation-merge", "merge-reading")
     await snapReading("main", "operation-pull", "pull-reading")
     await go(router, "/repos/$repoId", { repoId: String(hub) })
-    await element("the task list", taskRow("feat/ready"))
+    await element("the branch list", branchRow("feat/ready"))
     await snapReading("feat/ready", "operation-openPullRequest", "pull-request-reading")
   }
 }
@@ -1226,7 +1227,7 @@ async function operationsPhase(router: AnyRouter, queryClient: QueryClient, args
 /** Picks `action` from `branch`'s menu with its preview held back: a picture of the dialog meanwhile. */
 async function snapReading(branch: string, action: string, state: string) {
   await closePopups()
-  press(await element(`${branch}'s menu button`, `${taskRow(branch)} [data-row-menu]`))
+  press(await element(`${branch}'s menu button`, `${branchRow(branch)} [data-row-menu]`))
   await element(`${branch}'s menu`, "[role=menu][data-open]")
   await actionsAsked()
   const held = holdPreviews()
@@ -1244,7 +1245,7 @@ async function snapReading(branch: string, action: string, state: string) {
 /** A commit's link in a row of the Commits tab. */
 const commitLink = (commit: string) => `[data-commit-link="${attr(commit)}"]`
 
-/** A task's Commits tab, `commit` open over it when given, once its first part has come. */
+/** A branch's Commits tab, `commit` open over it when given, once its first part has come. */
 async function commitsOf(
   router: AnyRouter,
   repository: number,
@@ -1254,7 +1255,7 @@ async function commitsOf(
 ) {
   await go(
     router,
-    "/repos/$repoId/task",
+    "/repos/$repoId/branch",
     { repoId: String(repository) },
     commit === undefined ? { branch, tab: "commits" } : { branch, tab: "commits", commit }
   )
@@ -1282,9 +1283,9 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
   for (const next of ["light", "dark"] as const) {
     await drawIn(next)
     // Each scheme reads the lists afresh. The earlier history, once asked for, stays shown for
-    // the rest of the launch, so the dark pictures have it under the task's own commits.
+    // the rest of the launch, so the dark pictures have it under the branch's own commits.
     queryClient.removeQueries({ queryKey: queryKeys.commits(repo) })
-    log(`${scheme}: a task's commits, with both marks`)
+    log(`${scheme}: a branch's commits, with both marks`)
     await commitsOf(router, repo, ledger.branch, "own")
     await snap("commits", "list")
     hover(await element("a commit's subject", commitLink(ledger.paragraphs)))
@@ -1327,7 +1328,7 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
     await commitDiff(sample.first)
     await snap("commits", "first-commit")
 
-    log(`${scheme}: the base's own list, and a task without commits`)
+    log(`${scheme}: the base's own list, and a branch without commits`)
     await commitsOf(router, repo, "main", "all")
     await snap("commits", "base-list")
     await commitsOf(router, repo, sample.empty.branch, "own")
@@ -1335,13 +1336,13 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
 
     log(`${scheme}: while it is read`)
     await go(router, "/repos/$repoId", { repoId: String(repo) })
-    await element("the task list", taskRow("main"))
+    await element("the branch list", branchRow("main"))
     queryClient.removeQueries({ queryKey: queryKeys.commits(repo) })
     let held = watchCommitReads(true)
     try {
       await go(
         router,
-        "/repos/$repoId/task",
+        "/repos/$repoId/branch",
         { repoId: String(repo) },
         { branch: ledger.branch, tab: "commits" }
       )
@@ -1352,7 +1353,7 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
       held.stop()
     }
     await go(router, "/repos/$repoId", { repoId: String(repo) })
-    await element("the task list", taskRow("main"))
+    await element("the branch list", branchRow("main"))
     queryClient.removeQueries({ queryKey: queryKeys.commits(repo) })
     held = watchCommitReads(true)
     try {
@@ -1366,7 +1367,7 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
   }
 }
 
-/** Types into a text box so that React hears it, as tasks-check does. */
+/** Types into a text box so that React hears it, as branches-check does. */
 function typeInto(input: HTMLTextAreaElement, value: string) {
   input.focus()
   input.select()
@@ -1417,7 +1418,7 @@ async function uncommittedOf(router: AnyRouter, repo: number, search: Record<str
   const previous = detailDiffView.get()
   await go(
     router,
-    "/repos/$repoId/task",
+    "/repos/$repoId/branch",
     { repoId: String(repo) },
     { ...search, tab: "uncommitted" }
   )
@@ -1608,7 +1609,7 @@ async function stagingPhase(router: AnyRouter, queryClient: QueryClient, args: S
     await waitFor("the dialog to close", () => one('[data-dialog="operation"]') === null)
     log(`${scheme}: a detached HEAD's Info tab`)
     press(await element("the Info tab", '[data-tab="info"]'))
-    await element("where it is and its commit", "[data-task-info] [data-detached-at]")
+    await element("where it is and its commit", "[data-branch-info] [data-detached-at]")
     await snap("staging", "detached-info")
   }
 }

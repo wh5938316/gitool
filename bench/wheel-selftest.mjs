@@ -1,4 +1,4 @@
-// Runs the `wheel` self-test (src/bench/wheel-check.ts): a real diff on the task page, inside
+// Runs the `wheel` self-test (src/bench/wheel-check.ts): a real diff on the branch page, inside
 // the app's shell, scrolled a frame at a time with a wheel event on a deep code row each frame,
 // as a person's scroll comes. Once per variant, the order alternating round by round:
 //

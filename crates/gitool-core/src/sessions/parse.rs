@@ -194,7 +194,7 @@ pub(crate) fn valid_id(text: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// The branch a record names, when it names one a task can be: not empty, not `HEAD` (a
+/// The branch a record names, when it names one that counts: not empty, not `HEAD` (a
 /// detached checkout), and not `gitbutler/workspace` (GitButler's workspace branch, whose
 /// work is spread over virtual branches git cannot tell apart; not supported, see
 /// docs/requirements.md).
@@ -208,7 +208,7 @@ pub fn usable_branch(branch: &str) -> Option<&str> {
 }
 
 /// GitButler's workspace branch. A session that recorded it is placed by directory only,
-/// never given a task (docs/requirements.md).
+/// never put under a branch (docs/requirements.md).
 pub(crate) const GITBUTLER_WORKSPACE: &str = "gitbutler/workspace";
 
 /// The folder name Claude Code keeps a working directory's transcripts in: every character
@@ -474,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn branches_that_name_no_task() {
+    fn branch_names_that_count_as_no_branch() {
         assert_eq!(usable_branch("feat/x"), Some("feat/x"));
         for none in ["", "  ", "HEAD", "gitbutler/workspace"] {
             assert_eq!(usable_branch(none), None);

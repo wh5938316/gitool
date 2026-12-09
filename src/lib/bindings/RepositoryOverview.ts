@@ -5,7 +5,7 @@ import type { LocationOverview } from "./LocationOverview";
 import type { Repository } from "./Repository";
 
 /**
- * What the task list shows for one repository, read live from git.
+ * What the branch list shows for one repository, read live from git.
  */
 export type RepositoryOverview = { repository: Repository, base: BaseBranch | null, 
 /**

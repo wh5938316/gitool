@@ -43,7 +43,7 @@ pub struct LocationStatus {
     pub conflicted: Vec<String>,
 }
 
-/// How many files are in each part of a location's status: what the task list shows.
+/// How many files are in each part of a location's status: what the branch list shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

@@ -77,7 +77,7 @@ describe("operations", () => {
     expect(menuKinds(undefined, false)).toEqual(["pull", "push", "merge", "openPullRequest"])
   })
 
-  it("builds the operations of a task's menu", () => {
+  it("builds the operations of a branch's menu", () => {
     expect(operationFor("pull", "feat/x")).toEqual({
       kind: "pull",
       branch: "feat/x",

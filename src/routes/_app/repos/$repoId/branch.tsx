@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router"
 
+import { DETAIL_TABS, type DetailTab, BranchDetail } from "@/features/branches/BranchDetail"
 import { isCommitId } from "@/features/commits/model"
-import { DETAIL_TABS, type DetailTab, TaskDetail } from "@/features/tasks/TaskDetail"
 
-type TaskSearch = {
-  /** The task's branch. */
+type BranchSearch = {
+  /** The branch, by name. */
   branch?: string
   /** A checkout that is not on a branch (detached, for one), by path. */
   location?: string
@@ -16,25 +16,25 @@ type TaskSearch = {
 const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined)
 
 /**
- * `/repos/<id>/task?branch=<name>` or `?location=<path>`: one task's changes. Branch
+ * `/repos/<id>/branch?branch=<name>` or `?location=<path>`: one branch's changes. Branch
  * names hold slashes, so they travel as a search parameter rather than in the path.
  */
-export const Route = createFileRoute("/_app/repos/$repoId/task")({
-  validateSearch: (search: Record<string, unknown>): TaskSearch => ({
+export const Route = createFileRoute("/_app/repos/$repoId/branch")({
+  validateSearch: (search: Record<string, unknown>): BranchSearch => ({
     branch: text(search["branch"]),
     location: text(search["location"]),
     tab: DETAIL_TABS.find((tab) => tab === search["tab"]),
     commit: isCommitId(search["commit"]) ? search["commit"] : undefined,
   }),
-  component: TaskDetailPage,
+  component: BranchDetailPage,
 })
 
-function TaskDetailPage() {
+function BranchDetailPage() {
   const { repoId } = Route.useParams()
   const { branch, location, tab, commit } = Route.useSearch()
   const navigate = Route.useNavigate()
   return (
-    <TaskDetail
+    <BranchDetail
       key={`${repoId}|${branch ?? ""}|${location ?? ""}`}
       repositoryId={Number(repoId)}
       branch={branch}

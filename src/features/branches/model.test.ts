@@ -1,18 +1,18 @@
 import { describe, expect, it } from "vitest"
 
 import {
-  buildTaskList,
+  buildBranchList,
   countParts,
   describeAgainstBase,
   describeUpstream,
-  findTask,
+  findBranch,
   hasChanges,
   changeTotal,
   describeCounts,
   locationLabel,
   noteFirstLine,
   relativeTime,
-} from "@/features/tasks/model"
+} from "@/features/branches/model"
 import type { Branch } from "@/lib/bindings/Branch"
 import type { Location } from "@/lib/bindings/Location"
 import type { LocationOverview } from "@/lib/bindings/LocationOverview"
@@ -86,7 +86,7 @@ const against = (ahead: number, behind: number, merged: boolean) => ({
   mergedBy: merged ? ("base" as const) : null,
 })
 
-describe("buildTaskList", () => {
+describe("buildBranchList", () => {
   const notes = [
     {
       repositoryId: 1,
@@ -95,7 +95,7 @@ describe("buildTaskList", () => {
       updatedAt: 0,
     },
   ]
-  const list = buildTaskList(overview, notes)
+  const list = buildBranchList(overview, notes)
 
   it("puts the base's local copy first and keeps git's order for the rest", () => {
     expect(list.rows.map((row) => row.branch.name)).toEqual([
@@ -124,16 +124,16 @@ describe("buildTaskList", () => {
     expect(list.otherLocations.map((entry) => entry.location.path)).toEqual(["/r/wt/detached"])
   })
 
-  it("finds a task by branch or a location by path", () => {
-    expect(findTask(list, "feat/login", undefined).location?.location.path).toBe("/r/wt/login")
-    expect(findTask(list, undefined, "/r/wt/detached").row).toBeUndefined()
-    expect(findTask(list, undefined, "/r/wt/detached").location?.counts?.unstaged).toBe(1)
-    expect(findTask(list, undefined, "/r/wt/login").location?.location.branch).toBe("feat/login")
-    expect(findTask(list, "gone", undefined).row).toBeUndefined()
+  it("finds a branch by name or a location by path", () => {
+    expect(findBranch(list, "feat/login", undefined).location?.location.path).toBe("/r/wt/login")
+    expect(findBranch(list, undefined, "/r/wt/detached").row).toBeUndefined()
+    expect(findBranch(list, undefined, "/r/wt/detached").location?.counts?.unstaged).toBe(1)
+    expect(findBranch(list, undefined, "/r/wt/login").location?.location.branch).toBe("feat/login")
+    expect(findBranch(list, "gone", undefined).row).toBeUndefined()
   })
 
   it("has no base row without a base", () => {
-    const rows = buildTaskList({ ...overview, base: null }, []).rows
+    const rows = buildBranchList({ ...overview, base: null }, []).rows
     expect(rows.every((row) => !row.isBase)).toBe(true)
   })
 })

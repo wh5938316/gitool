@@ -1,5 +1,5 @@
+import { locationLabel } from "@/features/branches/model"
 import { lastPart } from "@/features/paths/short-path"
-import { locationLabel } from "@/features/tasks/model"
 import { perLanguage, t } from "@/i18n"
 import type { Location } from "@/lib/bindings/Location"
 import type { OpenWith } from "@/lib/bindings/OpenWith"
@@ -238,11 +238,11 @@ export function shapeKey(overview: RepositoryOverview): string {
 }
 
 /** The ways the repository's sessions page lists them. */
-export type SessionView = "tasks" | "none" | "gone" | "locations"
-export const SESSION_VIEWS: ReadonlyArray<SessionView> = ["tasks", "none", "gone", "locations"]
+export type SessionView = "branches" | "none" | "gone" | "locations"
+export const SESSION_VIEWS: ReadonlyArray<SessionView> = ["branches", "none", "gone", "locations"]
 
 /** What a group of the list is. `elsewhere`: sessions in no checkout git lists now. */
-export type GroupKind = "task" | "none" | "gone" | "location" | "elsewhere"
+export type GroupKind = "branch" | "none" | "gone" | "location" | "elsewhere"
 
 export type GroupItem = {
   kind: "group"
@@ -322,14 +322,15 @@ export function elsewhereGroup(list: RepositorySessions): SessionGroup {
 }
 
 /**
- * The rows of the sessions page for one view, a group's head before its sessions: tasks that
+ * The rows of the sessions page for one view, a group's head before its sessions: branches that
  * exist; sessions with no usable branch; branches that are gone; or checkouts, then sessions
  * that are in none of them now. A session on two branches is under both.
  */
 export function listItems(list: RepositorySessions, view: SessionView): Array<ListItem> {
-  if (view === "tasks") return list.tasks.flatMap((group) => members(list, group, "task", view))
+  if (view === "branches")
+    return list.branches.flatMap((group) => members(list, group, "branch", view))
   if (view === "none")
-    return list.withoutTask.count === 0 ? [] : members(list, list.withoutTask, "none", view)
+    return list.withoutBranch.count === 0 ? [] : members(list, list.withoutBranch, "none", view)
   if (view === "gone")
     return list.goneBranches.flatMap((group) => members(list, group, "gone", view))
   const elsewhere = elsewhereGroup(list)
@@ -342,7 +343,7 @@ export function listItems(list: RepositorySessions, view: SessionView): Array<Li
 /** The branches each session worked on here (index into `sessions` to names), gone ones too. */
 export function branchesBySession(list: RepositorySessions): Map<number, Array<string>> {
   const found = new Map<number, Array<string>>()
-  for (const group of [...list.tasks, ...list.goneBranches])
+  for (const group of [...list.branches, ...list.goneBranches])
     for (const entry of group.entries) {
       const names = found.get(entry.session) ?? []
       names.push(group.key)
@@ -351,7 +352,7 @@ export function branchesBySession(list: RepositorySessions): Map<number, Array<s
   return found
 }
 
-/** The group of one task or one checkout, from a counts or a full answer. */
+/** The group of one branch or one checkout, from a counts or a full answer. */
 export function groupFor(
   sessions: RepositorySessions | undefined,
   target: SessionTarget
@@ -359,13 +360,13 @@ export function groupFor(
   if (sessions === undefined) return undefined
   if (target.kind === "location") return sessions.locations.find((g) => g.key === target.path)
   return (
-    sessions.tasks.find((group) => group.key === target.branch) ??
+    sessions.branches.find((group) => group.key === target.branch) ??
     sessions.goneBranches.find((group) => group.key === target.branch)
   )
 }
 
-/** Whose sessions a drawer lists: a task's, or a checkout's (one on no branch). */
-export type SessionTarget = { kind: "task"; branch: string } | { kind: "location"; path: string }
+/** Whose sessions a drawer lists: a branch's, or a checkout's (one on no branch). */
+export type SessionTarget = { kind: "branch"; branch: string } | { kind: "location"; path: string }
 
 /** "3 sessions", "1 session". */
 export const sessionCount = (count: number) => t("sessions.count.total", { count })

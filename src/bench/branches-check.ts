@@ -6,16 +6,16 @@ import { checkPathLabel, hoveredPath, pathsShownWhole } from "@/bench/paths-chec
 import { hover, key as pressKey, leave, press, rightClick } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
+import { detailDiffView } from "@/features/branches/detail-probe"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { type FileEntry, entryFor } from "@/features/diff/state"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { answerFolderPicker } from "@/features/repos/folder-picker"
 import { queryKeys } from "@/features/repos/query"
-import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
 import type { StatusCounts } from "@/lib/bindings/StatusCounts"
 
-/** What bench/make-tasks-sample.mjs built, from its manifest.json. */
+/** What bench/make-branches-sample.mjs built, from its manifest.json. */
 type Manifest = {
   repo: string
   base: string
@@ -40,11 +40,11 @@ type Manifest = {
   }
 }
 
-export type TasksArgs = Manifest & {
+export type BranchesArgs = Manifest & {
   /**
    * `main`: add the sample through the sidebar against an empty database and compare
    * every view with the manifest. `archive`: a second launch on the same database, with
-   * `doomed` moved away so that it is missing (bench/tasks-selftest.mjs runs both):
+   * `doomed` moved away so that it is missing (bench/branches-selftest.mjs runs both):
    * archive, restore, add an archived path again, delete for good.
    */
   phase: "main" | "archive"
@@ -67,7 +67,7 @@ let timeouts: Array<string> = []
 
 function log(next: string) {
   step = next
-  void backend.selftestLog(`tasks +${(performance.now() / 1000).toFixed(1)}s: ${next}`)
+  void backend.selftestLog(`branches +${(performance.now() / 1000).toFixed(1)}s: ${next}`)
 }
 
 /** A call to the backend, bounded. */
@@ -199,9 +199,9 @@ function typeIn(input: HTMLInputElement | HTMLTextAreaElement, value: string): s
 const shownPanel = () => all('[role="tabpanel"]').find((panel) => !panel.hidden)
 
 /**
- * The words a task's status was shown in (its five names, "No status", and the label
+ * The words a branch's status was shown in (its five names, "No status", and the label
  * "Status"), each on its own as a text or a screen-reader name, and the attributes its mark
- * and select carried. Tasks have no status any more: none of these may be in the page.
+ * and select carried. Branches have no status any more: none of these may be in the page.
  * Looking for the attributes alone would prove nothing (they were deleted with the code), so
  * the words are looked for on every element shown.
  */
@@ -209,7 +209,7 @@ const STATUS_WORDS = ["To do", "In progress", "In review", "Blocked", "Done", "N
 function statusShown(root: ParentNode = document): Array<string> {
   const found: Array<string> = []
   for (const element of root.querySelectorAll<HTMLElement>("*")) {
-    if (element.matches("[data-task-status], [data-note-status]")) found.push("mark or select")
+    if (element.matches("[data-branch-status], [data-note-status]")) found.push("mark or select")
     if (element.getClientRects().length === 0) continue
     const label = element.getAttribute("aria-label")?.trim() ?? ""
     if (STATUS_WORDS.includes(label) || label.startsWith("Status of "))
@@ -236,13 +236,13 @@ function statusControl(place: HTMLElement | null): boolean {
 }
 
 /**
- * What stands between a task page's top bar and its tabs: the elements in between (the line
+ * What stands between a branch page's top bar and its tabs: the elements in between (the line
  * of conflicts is the only one there may be), and the room from the bar's foot to the tabs'
  * track. The row of facts that was there took 36px and more.
  */
 function betweenTopBarAndTabs() {
   const bar = one('[data-state="ready"] > [data-top-bar]')
-  const tabs = one("[data-task-tabs]")
+  const tabs = one("[data-branch-tabs]")
   const root = tabs?.closest<HTMLElement>('[data-slot="tabs"]') ?? null
   const track = tabs?.querySelector<HTMLElement>('[data-slot="tabs-list"]') ?? null
   if (bar === null || root === null || track === null) return undefined
@@ -269,7 +269,7 @@ const nothingBetween = (found: ReturnType<typeof betweenTopBarAndTabs>) =>
  */
 function onTheLine(card: HTMLElement | null) {
   const page = one('[data-state="ready"]')
-  const track = one('[data-task-tabs] [data-slot="tabs-list"]')
+  const track = one('[data-branch-tabs] [data-slot="tabs-list"]')
   if (card === null || page === null || track === null) return undefined
   const left = page.getBoundingClientRect().left
   return {
@@ -326,10 +326,10 @@ function describeFiles(files: ReadonlyArray<FileEntry>): Array<string> {
     .toSorted()
 }
 
-/** Waits for the task detail to show a diff view other than `previous`, loaded. */
+/** Waits for the branch detail to show a diff view other than `previous`, loaded. */
 async function nextDetailView(previous: DiffViewHandle | null): Promise<DiffViewHandle> {
   await required(
-    "the task detail to show a new diff view",
+    "the branch detail to show a new diff view",
     () => {
       const view = detailDiffView.get()
       return view !== null && view !== previous
@@ -337,7 +337,7 @@ async function nextDetailView(previous: DiffViewHandle | null): Promise<DiffView
     20_000
   )
   const view = detailDiffView.get()
-  if (view === null) throw new Error("the task detail dropped its diff view")
+  if (view === null) throw new Error("the branch detail dropped its diff view")
   await within("the diff's file list to load", view.probe.loaded(), 30_000)
   return view
 }
@@ -349,8 +349,8 @@ async function openDetail(
 ): Promise<DiffViewHandle> {
   const previous = detailDiffView.get()
   await within(
-    "the navigation to a task",
-    router.navigate({ to: "/repos/$repoId/task", params: { repoId: String(repoId) }, search }),
+    "the navigation to a branch",
+    router.navigate({ to: "/repos/$repoId/branch", params: { repoId: String(repoId) }, search }),
     NAVIGATION_MS
   )
   return nextDetailView(previous)
@@ -419,17 +419,17 @@ async function mainPhase(
   )
   if (repository === undefined) throw new Error("the sample is not registered")
 
-  log("task list")
+  log("branch list")
   sidebarItem(manifest.repo)?.querySelector("a")?.click()
   const branchNames = Object.keys(manifest.branches)
   const loaded = await eventually(
     "a row for every branch",
-    () => all("[data-task-row]").length === branchNames.length
+    () => all("[data-branch-row]").length === branchNames.length
   )
   checks["listsEveryBranch"] = loaded
   const mismatches: Array<string> = []
   for (const [name, expected] of Object.entries(manifest.branches)) {
-    const row = one(`[data-task-row="${attr(name)}"]`)
+    const row = one(`[data-branch-row="${attr(name)}"]`)
     if (row === null) {
       mismatches.push(`${name}: no row`)
       continue
@@ -461,16 +461,17 @@ async function mainPhase(
   report["branchMismatches"] = mismatches
   checks["everyBranchMatchesTheSample"] = loaded && mismatches.length === 0
   checks["mergedBranchSaysMerged"] =
-    one(`[data-task-row="chore/merged"] [data-against-base]`)?.textContent.startsWith("merged") ===
-    true
+    one(`[data-branch-row="chore/merged"] [data-against-base]`)?.textContent.startsWith(
+      "merged"
+    ) === true
   checks["baseIsNamed"] =
     (one("header")?.textContent ?? "").includes(`compared with ${manifest.base}`) &&
-    (one('[data-task-row="main"]')?.textContent ?? "").includes("base")
+    (one('[data-branch-row="main"]')?.textContent ?? "").includes("base")
 
   const locationMismatches: Array<string> = []
   for (const location of manifest.locations) {
     const row =
-      one(`[data-task-row][data-location-path="${attr(location.path)}"]`) ??
+      one(`[data-branch-row][data-location-path="${attr(location.path)}"]`) ??
       one(`[data-location-row="${attr(location.path)}"]`)
     const got = row?.dataset["counts"] ?? "(no row)"
     if (got !== countsText(location.counts))
@@ -495,43 +496,43 @@ async function mainPhase(
   const sidebarHover =
     sidebarLink === null || sidebarLink === undefined ? null : await hoveredPath(sidebarLink)
   report["paths"] = { ...header.report, sidebarHover }
-  checks["taskListShowsNoWholePath"] = header.noWholePathOnThePage
+  checks["branchListShowsNoWholePath"] = header.noWholePathOnThePage
   checks["pathHoverShowsTheWholePath"] = header.hoverShowsTheWholePath
   checks["sidebarRowShowsNoPathOnHover"] = sidebarLink != null && sidebarHover === undefined
   checks["pathClickCopiesTheWholePath"] = header.clickCopiesTheWholePath
   checks["pathTooltipShowsItUncut"] = header.tooltipShowsItUncut
   checks["pathLabelDoesNotMove"] = header.nothingMovesOnHoverOrCopy
 
-  log("notes, in the task's drawer")
-  // The note is edited in the drawer the row's menu opens ("Details and note…"), and in a task
+  log("notes, in the branch's drawer")
+  // The note is edited in the drawer the row's menu opens ("Details and note…"), and in a branch
   // page's Info tab (below).
-  await fromRowMenu(one('[data-task-row="feat/login"]'), "task-details", "the feat/login row")
-  const inDrawer = (selector: string) => one(`[data-drawer="task"] ${selector}`)
+  await fromRowMenu(one('[data-branch-row="feat/login"]'), "branch-details", "the feat/login row")
+  const inDrawer = (selector: string) => one(`[data-drawer="branch"] ${selector}`)
   await required(
-    "the task's drawer",
+    "the branch's drawer",
     () => inDrawer('[data-note-description="feat/login"]') !== null
   )
   const description = asInput(inDrawer('[data-note-description="feat/login"]'))
   if (description !== null) report["typing"] = type(description, "Login form, first pass")
   const saved = await eventually("the note to be saved", async () => {
-    const note = (await backend.taskNotes(repository.id)).find((n) => n.branch === "feat/login")
+    const note = (await backend.branchNotes(repository.id)).find((n) => n.branch === "feat/login")
     return note?.description === "Login form, first pass"
   })
-  report["notes"] = await ask("the notes", backend.taskNotes(repository.id))
+  report["notes"] = await ask("the notes", backend.branchNotes(repository.id))
   checks["noteIsSaved"] = saved
-  // A task has no status any more: none in its drawer, none on the rows of the list.
+  // A branch has no status any more: none in its drawer, none on the rows of the list.
   report["statusInTheDrawerOrTheList"] = statusShown()
   checks["noStatusInTheDrawerOrTheList"] = statusShown().length === 0
-  checks["noStatusControlFindsOnePutBack"] = statusControl(one('[data-task-row="feat/login"]'))
+  checks["noStatusControlFindsOnePutBack"] = statusControl(one('[data-branch-row="feat/login"]'))
   inDrawer('[data-slot="sheet-close"]')?.click()
   checks["drawerCloses"] = await eventually(
     "the drawer to close",
-    () => one('[data-drawer="task"]') === null,
+    () => one('[data-drawer="branch"]') === null,
     5000
   )
 
   log("a row's menu: hidden until wanted, the same from its button and a right-click")
-  const agentRow = one('[data-task-row="agent/a"]')
+  const agentRow = one('[data-branch-row="agent/a"]')
   const menuButton = agentRow?.querySelector<HTMLElement>("[data-row-menu]") ?? null
   // Only an open menu can be produced from the page: not :hover, and not keyboard focus
   // either (WebKit does not treat a script's focus as keyboard focus, and a window that is
@@ -571,11 +572,11 @@ async function mainPhase(
   }
 
   log("the hover card: what the row keeps out of sight")
-  const loginLink = one('[data-task-link="feat/login"]')
+  const loginLink = one('[data-branch-link="feat/login"]')
   const loginPath = manifest.branches["feat/login"]?.location ?? ""
   if (loginLink !== null) hover(loginLink)
-  const card = () => one('[data-task-card="feat/login"]')
-  checks["hoverCardShowsTheRest"] = await eventually("the task's hover card", () => {
+  const card = () => one('[data-branch-card="feat/login"]')
+  checks["hoverCardShowsTheRest"] = await eventually("the branch's hover card", () => {
     const shown = card()
     return (
       shown !== null &&
@@ -615,7 +616,7 @@ async function mainPhase(
 
   log("detail: uncommitted, staged and not, untracked files included")
   const previous = detailDiffView.get()
-  one('[data-task-link="feat/login"]')?.click()
+  one('[data-branch-link="feat/login"]')?.click()
   let view = await nextDetailView(previous)
   const { uncommitted, uncommittedMain, uncommittedOverLimit, branch } = manifest.diffs
   compareFiles("uncommittedDiff", view, uncommitted.files, checks, report)
@@ -629,7 +630,7 @@ async function mainPhase(
   const between = betweenTopBarAndTabs()
   report["betweenTopBarAndTabs"] = between
   checks["nothingBetweenTheTopBarAndTheTabs"] = nothingBetween(between)
-  const tabsRoot = one("[data-task-tabs]")?.closest<HTMLElement>('[data-slot="tabs"]') ?? null
+  const tabsRoot = one("[data-branch-tabs]")?.closest<HTMLElement>('[data-slot="tabs"]') ?? null
   const planted = document.createElement("div")
   planted.style.height = "36px"
   tabsRoot?.before(planted)
@@ -637,14 +638,14 @@ async function mainPhase(
   planted.remove()
   report["betweenTopBarAndTabsControl"] = withARow
   checks["betweenControlSeesARowPutBack"] = withARow !== undefined && !nothingBetween(withARow)
-  report["statusOnTheTaskPage"] = statusShown()
-  checks["noStatusOnTheTaskPage"] = statusShown().length === 0
-  checks["noStatusOnTheTaskPageControlFindsOnePutBack"] = statusControl(one("[data-task-tabs]"))
+  report["statusOnTheBranchPage"] = statusShown()
+  checks["noStatusOnTheBranchPage"] = statusShown().length === 0
+  checks["noStatusOnTheBranchPageControlFindsOnePutBack"] = statusControl(one("[data-branch-tabs]"))
 
   log("detail: committed against the base")
   const uncommittedView = view
   const committedTab = one('[data-tab="committed"]')
-  if (committedTab === null) throw new Error("the task detail has no committed tab")
+  if (committedTab === null) throw new Error("the branch detail has no committed tab")
   press(committedTab)
   const firstCommitted = branch.files[0]?.split(" ").at(-1) ?? ""
   // What a person sees: the tab is selected and the panel on screen lists the files.
@@ -697,15 +698,17 @@ async function mainPhase(
     checks["detachedInfoShowsWhereAndItsCommit"] = await eventually(
       "the detached checkout's Info tab",
       () =>
-        one(`[data-task-info] [data-path-label="${attr(detached.path)}"]`) !== null &&
-        /^[0-9a-f]{7,}$/.test(one("[data-task-info] [data-detached-at] code")?.textContent ?? "") &&
-        one("[data-task-info] [data-note-description]") === null
+        one(`[data-branch-info] [data-path-label="${attr(detached.path)}"]`) !== null &&
+        /^[0-9a-f]{7,}$/.test(
+          one("[data-branch-info] [data-detached-at] code")?.textContent ?? ""
+        ) &&
+        one("[data-branch-info] [data-note-description]") === null
     )
   }
 }
 
 /**
- * A task page's Sessions and Info tabs (feat/login, which has a note and no sessions: none are
+ * A branch page's Sessions and Info tabs (feat/login, which has a note and no sessions: none are
  * scanned in this self-test): the tabs' count, the empty list, the note edited in place and
  * read back after the page is left and the notes read again, where it is checked out (short;
  * whole on hover; copied on click, never to the real clipboard), and both tabs' cards on the
@@ -721,7 +724,7 @@ async function sessionsAndInfoTabs(
 ) {
   log("detail: the Sessions tab")
   const sessionsTab = one('[data-tab="sessions"]')
-  if (sessionsTab === null) throw new Error("the task detail has no Sessions tab")
+  if (sessionsTab === null) throw new Error("the branch detail has no Sessions tab")
   // Its count is read with the page: 0 here, once read.
   const count = () => sessionsTab.querySelector(".tabular-nums")?.textContent
   checks["sessionsTabCountsNone"] = await eventually(
@@ -731,11 +734,11 @@ async function sessionsAndInfoTabs(
   // Control: the same reading, held against a count of 1, is judged wrong.
   checks["sessionsTabCountControlSeesAWrongCount"] = count() !== undefined && count() !== "1"
   press(sessionsTab)
-  const emptyCard = () => one('[data-task-sessions="feat/login"] [data-state="empty"]')
+  const emptyCard = () => one('[data-branch-sessions="feat/login"] [data-state="empty"]')
   const emptyShown = () =>
     sessionsTab.getAttribute("aria-selected") === "true" &&
     emptyCard() !== null &&
-    one('[data-task-sessions="feat/login"] [data-action="all-sessions"]') !== null
+    one('[data-branch-sessions="feat/login"] [data-action="all-sessions"]') !== null
   checks["sessionsTabShowsTheEmptyState"] = await eventually(
     "the Sessions tab's empty state",
     emptyShown
@@ -751,7 +754,7 @@ async function sessionsAndInfoTabs(
   report["sessionsTabLine"] = sessionsLine
   checks["sessionsTabStartsOnTheLine"] = lined(sessionsLine)
   checks["sessionsTabLineControlSeesItOff"] = offTheLineControl(
-    one("[data-task-sessions]"),
+    one("[data-branch-sessions]"),
     emptyCard
   )
   checks["noDiffViewOnTheSessionsTab"] = await eventually(
@@ -762,9 +765,9 @@ async function sessionsAndInfoTabs(
 
   log("detail: the Info tab")
   const infoTab = one('[data-tab="info"]')
-  if (infoTab === null) throw new Error("the task detail has no Info tab")
+  if (infoTab === null) throw new Error("the branch detail has no Info tab")
   press(infoTab)
-  const field = () => asInput(one('[data-task-info] [data-note-description="feat/login"]'))
+  const field = () => asInput(one('[data-branch-info] [data-note-description="feat/login"]'))
   checks["noteShownInTheInfoTab"] = await eventually(
     "the note in the Info tab",
     () => field()?.value === "Login form, first pass"
@@ -773,7 +776,7 @@ async function sessionsAndInfoTabs(
   const infoLine = onTheLine(field())
   report["infoTabLine"] = infoLine
   checks["infoTabStartsOnTheLine"] = lined(infoLine)
-  checks["infoTabLineControlSeesItOff"] = offTheLineControl(one("[data-task-info]"), field)
+  checks["infoTabLineControlSeesItOff"] = offTheLineControl(one("[data-branch-info]"), field)
   const frames = framesAround(field())
   report["infoNoteFrames"] = frames.length
   checks["infoNoteIsTheBoxWithNoFrameAroundIt"] = frames.length === 1 && frames[0] === field()
@@ -781,7 +784,7 @@ async function sessionsAndInfoTabs(
   // had before), the same count sees two.
   checks["infoNoteFrameControlSeesACardAroundIt"] =
     whileStyled(
-      one('[data-task-info] [data-info-part="note"]'),
+      one('[data-branch-info] [data-info-part="note"]'),
       "border",
       "1px solid",
       () => framesAround(field()).length === 2
@@ -789,7 +792,7 @@ async function sessionsAndInfoTabs(
   // Two columns, their headings and boxes on one line; one column, the note first, when the
   // tab is held to a narrow window's width (no script can resize the window).
   const wide = infoColumns()
-  const panel = one("[data-task-info]")?.closest<HTMLElement>('[role="tabpanel"]') ?? null
+  const panel = one("[data-branch-info]")?.closest<HTMLElement>('[role="tabpanel"]') ?? null
   const narrow = whileStyled(panel, "max-width", "620px", infoColumns)
   report["infoColumns"] = { wide, narrow }
   checks["infoColumnsSideBySideTopsLevel"] = sideBySide(wide)
@@ -800,9 +803,9 @@ async function sessionsAndInfoTabs(
   checks["noStatusOnTheInfoTab"] = statusShown().length === 0
 
   const loginPath =
-    samplePaths.find((path) => one(`[data-task-info] [data-path-label="${attr(path)}"]`)) ?? ""
+    samplePaths.find((path) => one(`[data-branch-info] [data-path-label="${attr(path)}"]`)) ?? ""
   const where = await checkPathLabel(
-    one(`[data-task-info] [data-path-label="${attr(loginPath)}"]`),
+    one(`[data-branch-info] [data-path-label="${attr(loginPath)}"]`),
     loginPath,
     samplePaths
   )
@@ -822,18 +825,18 @@ async function sessionsAndInfoTabs(
   const input = field()
   if (input !== null) report["infoTyping"] = type(input, edited)
   const savedHere = await eventually("the note edited in the Info tab to be saved", async () =>
-    (await backend.taskNotes(repositoryId)).some(
+    (await backend.branchNotes(repositoryId)).some(
       (note) => note.branch === "feat/login" && note.description === edited
     )
   )
   // Read back: away to the list, the notes forgotten, then the tab again.
   await go(router, "/repos/$repoId", { repoId: String(repositoryId) })
-  await required("the task list", () => one('[data-task-row="feat/login"]') !== null)
+  await required("the branch list", () => one('[data-branch-row="feat/login"]') !== null)
   queryClient.removeQueries({ queryKey: queryKeys.notes(repositoryId) })
   await within(
     "the navigation to the Info tab",
     router.navigate({
-      to: "/repos/$repoId/task",
+      to: "/repos/$repoId/branch",
       params: { repoId: String(repositoryId) },
       search: { branch: "feat/login", tab: "info" },
     }),
@@ -843,7 +846,7 @@ async function sessionsAndInfoTabs(
   report["infoNote"] = { savedHere, readBack, shown: field()?.value }
   checks["noteEditedInTheInfoTabIsSavedAndReadBack"] = savedHere && readBack
   // Control: the same two readings, held against the text before the edit, are judged wrong.
-  const kept = (await backend.taskNotes(repositoryId)).some(
+  const kept = (await backend.branchNotes(repositoryId)).some(
     (note) => note.branch === "feat/login" && note.description === before
   )
   checks["noteReadBackControlSeesTheOldTextGone"] =
@@ -854,7 +857,7 @@ async function sessionsAndInfoTabs(
   if (box === null) throw new Error("the Info tab has no note field")
   typeIn(box, NOTE_LAST)
   const savedAs = async (text: string) =>
-    (await backend.taskNotes(repositoryId)).some(
+    (await backend.branchNotes(repositoryId)).some(
       (note) => note.branch === "feat/login" && note.description === text
     )
   // Control first: a plain Enter leaves the field where it is and saves nothing.
@@ -871,17 +874,17 @@ async function sessionsAndInfoTabs(
 
   log("the list: a note of several lines, one line in the hover card, the rows as high")
   await go(router, "/repos/$repoId", { repoId: String(repositoryId) })
-  await required("the task list", () => one('[data-task-link="feat/login"]') !== null)
-  const link = one('[data-task-link="feat/login"]')
+  await required("the branch list", () => one('[data-branch-link="feat/login"]') !== null)
+  const link = one('[data-branch-link="feat/login"]')
   if (link !== null) hover(link)
-  const noteLine = () => one('[data-task-card="feat/login"] [data-note-line]')
+  const noteLine = () => one('[data-branch-card="feat/login"] [data-note-line]')
   const firstLine = NOTE_LAST.split("\n")[0] ?? ""
   const oneLine = await eventually(
     "the note's first line in the hover card",
     () => noteLine()?.textContent === `${firstLine}…` && noteLine()?.dataset["noteLine"] === "more"
   )
   const height = (branch: string) =>
-    one(`[data-task-row="${branch}"]`)?.getBoundingClientRect().height
+    one(`[data-branch-row="${branch}"]`)?.getBoundingClientRect().height
   const shownLine = noteLine()
   const lineHeight =
     shownLine === null ? 0 : Number.parseFloat(getComputedStyle(shownLine).lineHeight)
@@ -926,7 +929,7 @@ function framesAround(element: HTMLElement | null): Array<HTMLElement> {
       )
     )
       frames.push(node)
-    if (node.hasAttribute("data-task-info")) break
+    if (node.hasAttribute("data-branch-info")) break
   }
   return frames
 }
@@ -954,8 +957,8 @@ const at = (value: number) => Number(value.toFixed(2))
 
 /** Where the Info tab's two parts are: their headings, their boxes, their edges. */
 function infoColumns() {
-  const note = one('[data-task-info] [data-info-part="note"]')
-  const facts = one('[data-task-info] [data-info-part="facts"]')
+  const note = one('[data-branch-info] [data-info-part="note"]')
+  const facts = one('[data-branch-info] [data-info-part="facts"]')
   const noteHead = note?.querySelector("h2")
   const factsHead = facts?.querySelector("h2")
   const noteBox = note?.querySelector("textarea")
@@ -1087,7 +1090,7 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
     pathsShownWhole([doomed.path]).length === 0 &&
     one(`[data-state="missing"] [data-path-label="${attr(doomed.path)}"]`) !== null
   const sampleNote = async () =>
-    (await ask("the sample's notes", backend.taskNotes(repository.id))).some(
+    (await ask("the sample's notes", backend.branchNotes(repository.id))).some(
       (note) => note.branch === "feat/login" && note.description === NOTE_LAST
     )
   checks["notesSurviveARestart"] = await sampleNote()
@@ -1096,10 +1099,10 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
   const doomedNote = { branch: "main", description: "Kept while archived" }
   await ask(
     "a note on the missing repository",
-    backend.taskNoteSet(doomed.id, doomedNote.branch, doomedNote.description)
+    backend.branchNoteSet(doomed.id, doomedNote.branch, doomedNote.description)
   )
   const doomedHasItsNote = async () =>
-    (await ask("the missing repository's notes", backend.taskNotes(doomed.id))).some(
+    (await ask("the missing repository's notes", backend.branchNotes(doomed.id))).some(
       (note) => note.branch === doomedNote.branch && note.description === doomedNote.description
     )
 
@@ -1188,11 +1191,11 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
       () => sidebarItem(repository.path) !== null
     ))
   checks["addingAgainKeepsNotes"] = await sampleNote()
-  checks["addingAgainOpensItsTasks"] = await eventually(
-    "the restored sample's task list",
+  checks["addingAgainOpensItsBranches"] = await eventually(
+    "the restored sample's branch list",
     () =>
       router.state.location.pathname === `/repos/${repository.id}` &&
-      all("[data-task-row]").length === Object.keys(manifest.branches).length
+      all("[data-branch-row]").length === Object.keys(manifest.branches).length
   )
 
   log("deleting for good")
@@ -1219,7 +1222,7 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
       (await backend.repoArchivedList()).length === 0
   )
   checks["deletingTakesItsNotes"] =
-    (await ask("the deleted repository's notes", backend.taskNotes(doomed.id))).length === 0
+    (await ask("the deleted repository's notes", backend.branchNotes(doomed.id))).length === 0
 
   log("deleting a repository that is not archived")
   const refused = await ask(
@@ -1236,19 +1239,19 @@ async function archivePhase(router: AnyRouter, manifest: Manifest, checks: Check
 }
 
 /**
- * The self-test of repositories, tasks and locations: everything a person would do,
- * through the sidebar, the task list and the task detail, compared with what the
+ * The self-test of repositories, branches and locations: everything a person would do,
+ * through the sidebar, the branch list and the branch detail, compared with what the
  * sample generator built. Reports every check by name; `error` lists the failed ones, or
  * says what it was waiting for when it stopped.
  */
-export async function runTasksCheck(
+export async function runBranchesCheck(
   router: AnyRouter,
   queryClient: QueryClient,
-  args: TasksArgs
+  args: BranchesArgs
 ): Promise<Report> {
   const { checks, decidedAt } = trackedChecks()
   const report: Report = {
-    check: "tasks",
+    check: "branches",
     phase: args.phase,
     visibility: document.visibilityState,
     checks,

@@ -7,12 +7,12 @@ import type { PullRequest } from "@/lib/bindings/PullRequest"
 import type { RunEvent } from "@/lib/bindings/RunEvent"
 import type { Upstream } from "@/lib/bindings/Upstream"
 
-/** The operations a task's menu offers, in its order. */
+/** The operations a branch's menu offers, in its order. */
 export const MENU_KINDS = ["pull", "push", "merge", "openPullRequest"] as const
 export type MenuKind = (typeof MENU_KINDS)[number]
 
 /**
- * The operations a task's menu offers: no "Open pull request…" where there can be none (off
+ * The operations a branch's menu offers: no "Open pull request…" where there can be none (off
  * GitHub, or with one open). While it is not known yet whether the repository is on GitHub
  * (its pull requests not read), it is offered, and its preview says why it cannot run.
  */

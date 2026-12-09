@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useNow } from "@/features/branches/use-now"
 import { formatBytes, formatCount } from "@/features/diff/format"
 import { messageOf } from "@/features/diff/load"
 import { PathLabel } from "@/features/paths/PathLabel"
@@ -40,7 +41,6 @@ import {
 import { useScanStatus } from "@/features/sessions/scan-status"
 import { SourceMark, TimeAgo } from "@/features/sessions/SessionBits"
 import { Fold, SettingRow, toggleFoldOnClick } from "@/features/settings/rows"
-import { useNow } from "@/features/tasks/use-now"
 import { backend } from "@/lib/backend"
 import type { ScanStatus } from "@/lib/bindings/ScanStatus"
 import type { ScanSummary } from "@/lib/bindings/ScanSummary"

@@ -81,7 +81,7 @@ function summary(report: ToolsReport) {
   }
 }
 
-/** Types into an input so that React sees it (see tasks-check.ts), then submits its form. */
+/** Types into an input so that React sees it (see branches-check.ts), then submits its form. */
 async function typeAndSubmit(input: HTMLInputElement, value: string) {
   input.focus()
   input.select()
@@ -242,7 +242,7 @@ async function missingPhase(router: AnyRouter, args: ToolsArgs, checks: Checks, 
     one(`[data-state="git-missing"] [data-path-label="${CSS.escape(args.wrapper)}"]`) !== null &&
     !notice.includes(args.wrapper) &&
     one('[data-state="error"]') === null &&
-    one("[data-task-row]") === null
+    one("[data-branch-row]") === null
   const link = one('[data-action="open-settings"]')
   checks["noticeLinksToSettings"] = link !== null
   link?.click()
@@ -261,14 +261,14 @@ async function missingPhase(router: AnyRouter, args: ToolsArgs, checks: Checks, 
     UI_MS
   )
   checks["repositoryPageWorksAgain"] = await pollUntil(
-    () => one("[data-task-row]") !== null && one('[data-state="git-missing"]') === null,
+    () => one("[data-branch-row]") !== null && one('[data-state="git-missing"]') === null,
     UI_MS
   )
 }
 
 /**
  * Opens the repository's page (registering the sample first if this database does not have
- * it) and waits for its task list. Returns when the list showed, as epoch milliseconds for
+ * it) and waits for its branch list. Returns when the list showed, as epoch milliseconds for
  * the runner, and whether the git-missing notice ever showed on the way.
  */
 async function openRepository(router: AnyRouter, repo: string) {
@@ -285,7 +285,7 @@ async function openRepository(router: AnyRouter, repo: string) {
   const listShown = await pollUntil(
     () => {
       if (one('[data-state="git-missing"]') !== null) noticeSeen = true
-      return one("[data-task-row]") !== null
+      return one("[data-branch-row]") !== null
     },
     CALL_MS,
     20

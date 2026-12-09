@@ -911,8 +911,8 @@ the same. Every wait in it has a limit and names what it waited for when it runs
 # database, compares the task list and every kind of diff with what the generator built,
 # then relaunches with one repository moved aside to see it marked missing, archive it,
 # restore it, add an archived path back and delete it permanently
-node bench/make-tasks-sample.mjs /tmp/gitool-tasks
-node bench/tasks-selftest.mjs /tmp/gitool-tasks
+node bench/make-branches-sample.mjs /tmp/gitool-branches
+node bench/branches-selftest.mjs /tmp/gitool-branches
 ```
 
 The runner moves that repository back when it is done, so the same sample can be run
@@ -1208,8 +1208,8 @@ To time the task list's overview call on any repository (one `git worktree list`
 `for-each-ref`, one `git status` per checkout):
 
 ```sh
-node bench/make-tasks-sample.mjs /tmp/gitool-tasks-400 --bulk-branches 400
-cargo run --release -p gitool-core --example overview -- /tmp/gitool-tasks-400/repo
+node bench/make-branches-sample.mjs /tmp/gitool-branches-400 --bulk-branches 400
+cargo run --release -p gitool-core --example overview -- /tmp/gitool-branches-400/repo
 ```
 
 ## Diff benchmark

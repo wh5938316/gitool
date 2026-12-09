@@ -1,4 +1,4 @@
-//! Which sessions belong to a repository, and to which of its tasks and locations. Worked
+//! Which sessions belong to a repository, and to which of its branches and locations. Worked
 //! out on every query against the worktree and branch lists git gives just before, never
 //! stored: a repository added later, a worktree removed, a branch renamed all show as they
 //! are now. Only a binding made by hand is stored, and it wins.
@@ -9,12 +9,12 @@
 //!   inside another registered repository nested in this one belongs to that one.
 //! - A place inside the main checkout's directory that no longer exists is not the main
 //!   checkout: it was a worktree, since removed, or a folder since deleted. The session
-//!   still belongs to the repository and, by the branch it recorded, to a task.
-//! - The task is the branch the session recorded there. GitButler's workspace branch, a
-//!   detached `HEAD` or no branch at all name no task: such a session is placed by directory
+//!   still belongs to the repository and, by the branch it recorded, to that branch.
+//! - Its branch is the one the session recorded there. GitButler's workspace branch, a
+//!   detached `HEAD` or no branch at all give it none: such a session is placed by directory
 //!   only, except that in a linked worktree a detached `HEAD` or no branch takes the
 //!   worktree's branch (GitButler's never does).
-//! - A session bound by hand appears under its bound task (and the locations of that
+//! - A session bound by hand appears under its bound branch (and the locations of that
 //!   repository it ran in) and nowhere else.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -112,10 +112,10 @@ impl RepositorySessions {
         Self {
             repository_id,
             sessions: Vec::new(),
-            tasks: Vec::new(),
+            branches: Vec::new(),
             gone_branches: Vec::new(),
             locations: Vec::new(),
-            without_task: group(String::new()),
+            without_branch: group(String::new()),
             total: 0,
             git_ms: 0.0,
             query_ms: 0.0,
@@ -135,14 +135,14 @@ fn group(key: String) -> SessionGroup {
 /// Where one session landed in this repository.
 #[derive(Default)]
 struct Landing {
-    tasks: BTreeMap<String, Span>,
+    branches: BTreeMap<String, Span>,
     locations: BTreeMap<usize, Span>,
     overall: Span,
     in_repository: bool,
 }
 
-/// The sessions of the repository `shape` describes, by task and location. With
-/// `detailed` false only the counts are filled (for a task list); with it, every session
+/// The sessions of the repository `shape` describes, by branch and location. With
+/// `detailed` false only the counts are filled (for a branch list); with it, every session
 /// and every group's entries.
 ///
 /// # Errors
@@ -230,18 +230,18 @@ pub fn for_repository(
         }
     }
 
-    let mut tasks: BTreeMap<&str, Vec<(u32, Span)>> = BTreeMap::new();
+    let mut branches: BTreeMap<&str, Vec<(u32, Span)>> = BTreeMap::new();
     let mut locations: BTreeMap<usize, Vec<(u32, Span)>> = BTreeMap::new();
-    let mut without_task: Vec<(u32, Span)> = Vec::new();
+    let mut without_branch: Vec<(u32, Span)> = Vec::new();
     for (index, (_, landing)) in (0_u32..).zip(&landings) {
-        for (branch, span) in &landing.tasks {
-            tasks.entry(branch).or_default().push((index, *span));
+        for (branch, span) in &landing.branches {
+            branches.entry(branch).or_default().push((index, *span));
         }
         for (location, span) in &landing.locations {
             locations.entry(*location).or_default().push((index, *span));
         }
-        if landing.tasks.is_empty() {
-            without_task.push((index, landing.overall));
+        if landing.branches.is_empty() {
+            without_branch.push((index, landing.overall));
         }
     }
     let build = |key: String, members: Vec<(u32, Span)>| {
@@ -267,7 +267,7 @@ pub fn for_repository(
     };
     let mut existing = Vec::new();
     let mut gone = Vec::new();
-    for (branch, members) in tasks {
+    for (branch, members) in branches {
         let built = build(branch.to_owned(), members);
         if shape.branches.contains(branch) {
             existing.push(built);
@@ -291,10 +291,10 @@ pub fn for_repository(
     Ok(RepositorySessions {
         repository_id: shape.repository_id,
         sessions,
-        tasks: existing,
+        branches: existing,
         gone_branches: gone,
         locations,
-        without_task: build(String::new(), without_task),
+        without_branch: build(String::new(), without_branch),
         total: u32::try_from(landings.len()).unwrap_or(u32::MAX),
         git_ms: shape.git_ms,
         query_ms: started.elapsed().as_secs_f64() * 1000.0,
@@ -349,18 +349,22 @@ fn land(
             continue;
         }
         // No branch recorded (or a detached HEAD) in a linked worktree: the worktree's
-        // branch. GitButler's workspace branch gets no task at all, wherever it is.
-        let task = usable_branch(&place.branch).map(str::to_owned).or_else(|| {
+        // branch. GitButler's workspace branch puts it under none at all, wherever it is.
+        let branch = usable_branch(&place.branch).map(str::to_owned).or_else(|| {
             (still_there && !location.is_main && place.branch.trim() != GITBUTLER_WORKSPACE)
                 .then(|| location.branch.clone())
                 .flatten()
         });
-        if let Some(task) = task {
-            landing.tasks.entry(task).or_default().merge(place.span);
+        if let Some(branch) = branch {
+            landing
+                .branches
+                .entry(branch)
+                .or_default()
+                .merge(place.span);
         }
     }
     if let Some(binding) = binding {
-        // Bound here: in the repository whatever its directories say, under its task only.
+        // Bound here: in the repository whatever its directories say, under its branch only.
         landing.in_repository = true;
         let mut span = Span::default();
         for place in places {
@@ -369,7 +373,7 @@ fn land(
             }
         }
         landing.overall.merge(span);
-        landing.tasks.insert(binding.branch.clone(), span);
+        landing.branches.insert(binding.branch.clone(), span);
     }
     landing
 }

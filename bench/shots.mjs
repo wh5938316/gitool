@@ -7,7 +7,7 @@
 // The pictures are WebKit's snapshots of the app's own web view: nothing else on the screen
 // is in them and no Screen Recording permission is asked for. They show a synthetic sample
 // only: it is built under the system's temporary folder (paths there name no person), with
-// `bench/make-tasks-sample.mjs --long --bulk-branches 40` (so the task list runs past a
+// `bench/make-branches-sample.mjs --long --bulk-branches 40` (so the branch list runs past a
 // screen), a repository with no commits and one that is broken before the second launch. Each launch has the environment Finder gives an app, and a fake
 // login shell whose PATH lists the usual folders, so Settings shows nobody's own PATH.
 //
@@ -128,10 +128,10 @@ const work = join(realpathSync(tmpdir()), "gitool-shots")
 rmSync(work, { recursive: true, force: true })
 mkdirSync(work, { recursive: true })
 const sample = join(work, "sample")
-// Forty more branches, so the task list runs past a screen (the scroll capsule's picture).
+// Forty more branches, so the branch list runs past a screen (the scroll capsule's picture).
 execFileSync(
   "node",
-  [join(root, "bench/make-tasks-sample.mjs"), sample, "--long", "--bulk-branches", "40"],
+  [join(root, "bench/make-branches-sample.mjs"), sample, "--long", "--bulk-branches", "40"],
   {
     stdio: "ignore",
   }

@@ -12,7 +12,7 @@ import { readerScrolls, readerStops, readerTurn, watchTheReader } from "@/featur
  * 3. After data loads (the first read, a live refresh while agents commit) the reader stays
  *    where they were: the rows they were looking at stay where they were on screen, whatever
  *    was added or taken away above them. A view at its top stays at its top. Leaving the page
- *    and coming back (to a task and back) finds it where it was left, once its rows are in.
+ *    and coming back (to a branch and back) finds it where it was left, once its rows are in.
  *
  * Every scroll that is not the reader's (see reader.ts) is put back: a field focused by
  * code, the browser clamping a page that went short for a moment. Places are measured as

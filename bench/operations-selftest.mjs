@@ -79,7 +79,7 @@ const lines = (changes) =>
 
 // From outside: only when the page got that far.
 const outside = {}
-if (report.checks?.aMergedTaskReadsMergedOnceItsMergeIsPushed !== undefined) {
+if (report.checks?.aMergedBranchReadsMergedOnceItsMergeIsPushed !== undefined) {
   const remoteMain = tip(manifest.appRemote, "refs/heads/main")
   // main moved only by the merge the page pushed: its first parent is where it was.
   outside.remoteMainMovedOnlyByThePushedMerge =

@@ -15,6 +15,15 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdow
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { BranchInfo } from "@/features/branches/BranchInfo"
+import {
+  ArchivedRepository,
+  MissingRepository,
+  RepositoryError,
+} from "@/features/branches/BranchList"
+import { detailDiffView } from "@/features/branches/detail-probe"
+import { buildBranchList, findBranch, locationLabel } from "@/features/branches/model"
+import { useNow } from "@/features/branches/use-now"
 import { CommitsTab } from "@/features/commits/CommitsTab"
 import { type CommitsPlan, planCommits } from "@/features/commits/model"
 import { useDocumentColorScheme } from "@/features/diff/color-scheme"
@@ -26,7 +35,7 @@ import type { DiffSource } from "@/features/diff/source"
 import { OperationItems } from "@/features/operations/OperationItems"
 import { PullRequestMark } from "@/features/operations/PullRequestMark"
 import { refreshPullRequests, usePullRequests } from "@/features/operations/queries"
-import { useLocationStatus, useOverview, useTaskNotes } from "@/features/repos/queries"
+import { useLocationStatus, useOverview, useBranchNotes } from "@/features/repos/queries"
 import { queryKeys } from "@/features/repos/query"
 import { ScrollEnds } from "@/features/scroll/ScrollEnds"
 import { type SessionTarget, groupFor, shapeKey } from "@/features/sessions/model"
@@ -39,11 +48,6 @@ import {
 } from "@/features/sessions/TargetSessions"
 import { useUncommitted } from "@/features/staging/queries"
 import { UncommittedView } from "@/features/staging/UncommittedView"
-import { detailDiffView } from "@/features/tasks/detail-probe"
-import { buildTaskList, findTask, locationLabel } from "@/features/tasks/model"
-import { TaskInfo } from "@/features/tasks/TaskInfo"
-import { ArchivedRepository, MissingRepository, RepositoryError } from "@/features/tasks/TaskList"
-import { useNow } from "@/features/tasks/use-now"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 
 export type DetailTab = "uncommitted" | "committed" | "commits" | "sessions" | "info"
@@ -57,7 +61,7 @@ export const DETAIL_TABS: ReadonlyArray<DetailTab> = [
 
 type Props = {
   repositoryId: number
-  /** The task, by branch name; or `location` for a checkout that is not on a branch. */
+  /** The branch, by name; or `location` for a checkout that is not on a branch. */
   branch: string | undefined
   location: string | undefined
   tab: DetailTab | undefined
@@ -95,10 +99,10 @@ const isChangeTab = (plan: TabPlan): plan is ChangeTab =>
   plan.tab === "uncommitted" || plan.tab === "committed" || plan.tab === "commits"
 
 /**
- * Which tabs a task has: the uncommitted changes of its location (HEAD against the files,
+ * Which tabs a branch has: the uncommitted changes of its location (HEAD against the files,
  * untracked ones included, each ticked as far as it is staged), when it is checked out
  * somewhere with a working tree; what its branch committed since it left the base; its
- * commits; then, for a task and a checkout on no branch alike, its sessions and its info.
+ * commits; then, for a branch and a checkout on no branch alike, its sessions and its info.
  */
 function planTabs(
   overview: RepositoryOverview,
@@ -106,8 +110,8 @@ function planTabs(
   location: string | undefined
 ) {
   // Without notes: a note saved here must not rebuild the diffs' sources.
-  const list = buildTaskList(overview, [])
-  const found = findTask(list, branch, location)
+  const list = buildBranchList(overview, [])
+  const found = findBranch(list, branch, location)
   const tabs: Array<TabPlan> = []
   const entry = found.location
   if (entry !== undefined && entry.location.prunable === null && !entry.location.bare) {
@@ -139,7 +143,7 @@ function planTabs(
       changes: row.branch.againstBase.ahead,
     })
   }
-  // Every branch has a history: a task's own commits against the base, the base's own list.
+  // Every branch has a history: a branch's own commits against the base, the base's own list.
   if (row !== undefined) {
     const commits = planCommits(overview, row)
     tabs.push({ tab: "commits", commits, changes: commits.ownCount })
@@ -154,13 +158,13 @@ function planTabs(
  */
 function tabLabel(plan: TabPlan, t: TFunction): string {
   if (plan.tab === "uncommitted") return t("staging.tab.uncommitted")
-  if (plan.tab === "committed") return t("tasks.detail.committed", { base: plan.base })
-  if (plan.tab === "commits") return t("tasks.detail.commits")
-  if (plan.tab === "sessions") return t("tasks.detail.sessions")
-  return t("tasks.detail.info")
+  if (plan.tab === "committed") return t("branches.detail.committed", { base: plan.base })
+  if (plan.tab === "commits") return t("branches.detail.commits")
+  if (plan.tab === "sessions") return t("branches.detail.sessions")
+  return t("branches.detail.info")
 }
 
-/** The top bar of the task's page: the way back, where it is, and what acts on it. */
+/** The top bar of the branch's page: the way back, where it is, and what acts on it. */
 function DetailTopBar({
   repositoryId,
   repositoryName,
@@ -175,7 +179,7 @@ function DetailTopBar({
   title: string
   isBase: boolean
   actions?: React.ReactNode
-  /** Shown after the title: the task's pull request. */
+  /** Shown after the title: the branch's pull request. */
   marks?: React.ReactNode
   /**
    * Whether the arrow is what Escape, ⌘[ and the mouse's back button press (`data-back`); not
@@ -230,7 +234,7 @@ function DetailTopBar({
             </TooltipContent>
           </Tooltip>
         </h1>
-        {isBase && <Badge variant="secondary">{t("tasks.row.base")}</Badge>}
+        {isBase && <Badge variant="secondary">{t("branches.row.base")}</Badge>}
         {marks}
       </nav>
     </TopBar>
@@ -238,7 +242,7 @@ function DetailTopBar({
 }
 
 /**
- * A task page's Sessions tab: the list its sessions drawer shows (`TargetSessionList`), then
+ * A branch page's Sessions tab: the list its sessions drawer shows (`TargetSessionList`), then
  * the way to all of the repository's. The repository's whole list is read only once the tab is
  * shown (a tab's panel is in the page only while it is chosen).
  */
@@ -254,13 +258,13 @@ function SessionsTab({
   const sessions = useTargetSessions(overview, target, true)
   const memoryKey = `sessions\u0000${overview.repository.id}\u0000${targetKey(target)}`
   return (
-    // min-w-0: see TaskInfo.
+    // min-w-0: see BranchInfo.
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <PageView
         memoryKey={memoryKey}
-        // 12px in, as the Commits tab's cards are (see TaskInfo).
+        // 12px in, as the Commits tab's cards are (see BranchInfo).
         className="max-w-[1224px] gap-2.5 px-3 pt-2.5"
-        data-task-sessions={target.kind === "task" ? target.branch : target.path}
+        data-branch-sessions={target.kind === "branch" ? target.branch : target.path}
       >
         <TargetSessionList
           overview={overview}
@@ -279,11 +283,11 @@ function SessionsTab({
 }
 
 /**
- * One task: its changes as diffs, its commits, its sessions, and its note and facts, a tab
+ * One branch: its changes as diffs, its commits, its sessions, and its note and facts, a tab
  * each. Only one diff view is mounted at a time (tabs), so there is one scroller and one set of
  * items.
  */
-export function TaskDetail({
+export function BranchDetail({
   repositoryId,
   branch,
   location,
@@ -302,7 +306,7 @@ export function TaskDetail({
       !overview.data.repository.missing
   )
   const client = useQueryClient()
-  const notes = useTaskNotes(repositoryId)
+  const notes = useBranchNotes(repositoryId)
   const colorScheme = useDocumentColorScheme()
   const now = useNow()
   const counts = useSessionCounts(
@@ -343,7 +347,7 @@ export function TaskDetail({
       ? null
       : uncommitted.data.files.length + uncommitted.data.hidden.length
 
-  // The tab asked for; else, as a task always opened, on its changes (the first of its tabs of
+  // The tab asked for; else, as a branch always opened, on its changes (the first of its tabs of
   // changes that has some, else the first of them: the Commits tab only when asked for or when
   // nothing else changed); a checkout with none of those (no working tree) on its info.
   const changeTabs = plan?.tabs.filter(isChangeTab) ?? []
@@ -376,21 +380,21 @@ export function TaskDetail({
         <DetailTopBar
           repositoryId={repositoryId}
           repositoryName={repository.name}
-          title={branch ?? t("tasks.detail.checkout")}
+          title={branch ?? t("branches.detail.checkout")}
           isBase={false}
         />
         {/* 12px in, not a page's 16: the card's edge on the line of the back button above, as
-            the cards of a task's tabs are. */}
+            the cards of a branch's tabs are. */}
         <PageView className="max-w-[1224px] px-3">
           <EmptyState
             data-state="not-found"
             icon={<MagnifierIcon />}
-            title={t("tasks.detail.notFound")}
+            title={t("branches.detail.notFound")}
             className="mt-2 border-solid bg-card"
           >
             {branch === undefined
-              ? t("tasks.detail.checkoutGone", { repository: repository.name })
-              : t("tasks.detail.branchGone", { repository: repository.name, branch })}
+              ? t("branches.detail.checkoutGone", { repository: repository.name })
+              : t("branches.detail.branchGone", { repository: repository.name, branch })}
           </EmptyState>
         </PageView>
       </>
@@ -399,7 +403,7 @@ export function TaskDetail({
   const note = notes.data?.find((candidate) => candidate.branch === branch)
   const sessionTarget: SessionTarget | undefined =
     row !== undefined
-      ? { kind: "task", branch: row.branch.name }
+      ? { kind: "branch", branch: row.branch.name }
       : entry === undefined
         ? undefined
         : { kind: "location", path: entry.location.path }
@@ -428,13 +432,13 @@ export function TaskDetail({
           onClick={() => {
             void copyAndSay(
               row.branch.name,
-              t("tasks.menu.branchCopied"),
-              t("tasks.menu.branchNotCopied")
+              t("branches.menu.branchCopied"),
+              t("branches.menu.branchNotCopied")
             )
           }}
         >
           <CloneIcon />
-          {t("tasks.menu.copyBranch")}
+          {t("branches.menu.copyBranch")}
         </DropdownMenuItem>
       )}
       {entry !== undefined && (
@@ -477,7 +481,7 @@ export function TaskDetail({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    aria-label={t("tasks.detail.reload")}
+                    aria-label={t("branches.detail.reload")}
                     data-action="reload"
                     onClick={() => {
                       void overview.refetch()
@@ -493,7 +497,7 @@ export function TaskDetail({
                   className={overview.isFetching ? "animate-spin" : undefined}
                 />
               </TooltipTrigger>
-              <TooltipContent side="bottom">{t("tasks.detail.reload")}</TooltipContent>
+              <TooltipContent side="bottom">{t("branches.detail.reload")}</TooltipContent>
             </Tooltip>
             <RowMenuButton
               label={t("common.row.actions", { name: title })}
@@ -509,8 +513,8 @@ export function TaskDetail({
           className="mx-3 mt-1 mb-2.5 flex min-w-0 items-center gap-2 rounded-lg bg-err-soft px-2.5 py-1.5 text-xs text-err"
           data-conflicts
         >
-          <Dot tone="err" label={t("tasks.changes.conflictsLabel")} />
-          <span className="shrink-0 font-medium">{t("tasks.detail.conflictsIn")}</span>
+          <Dot tone="err" label={t("branches.changes.conflictsLabel")} />
+          <span className="shrink-0 font-medium">{t("branches.detail.conflictsIn")}</span>
           <span className="min-w-0 truncate">
             {status.data?.conflicted.join(t("common.list.separator")) ??
               (status.isError ? messageOf(status.error) : "…")}
@@ -527,7 +531,7 @@ export function TaskDetail({
               (file-rows' ROW_LAYOUT), the commit bar under the tabs its ends on, and the other
               tabs' cards theirs, so the tabs stand over the ticks. Right under the top bar (or
               the line of conflicts), with a little room above as below. */}
-          <div className={conflicted ? "px-3 pb-2.5" : "px-3 pt-1 pb-2.5"} data-task-tabs>
+          <div className={conflicted ? "px-3 pb-2.5" : "px-3 pt-1 pb-2.5"} data-branch-tabs>
             <TabsList>
               {plan.tabs.map((candidate) => {
                 const count =
@@ -560,7 +564,7 @@ export function TaskDetail({
                   <SessionsTab overview={overview.data} target={sessionTarget} now={now} />
                 )
               ) : candidate.tab === "info" ? (
-                <TaskInfo
+                <BranchInfo
                   repositoryId={repositoryId}
                   row={row}
                   entry={entry}
@@ -571,7 +575,7 @@ export function TaskDetail({
                 />
               ) : candidate.tab === "commits" ? (
                 <CommitsTab
-                  // A task's own: nothing read for another (its pages kept on screen while
+                  // A branch's own: nothing read for another (its pages kept on screen while
                   // the next are read, its earlier history shown) carries over.
                   key={`${repositoryId}\u0000${candidate.commits.branch}`}
                   repositoryId={repositoryId}

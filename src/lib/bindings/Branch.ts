@@ -4,7 +4,7 @@ import type { PullRequest } from "./PullRequest";
 import type { Upstream } from "./Upstream";
 
 /**
- * One local branch: a task.
+ * One local branch.
  */
 export type Branch = { 
 /**

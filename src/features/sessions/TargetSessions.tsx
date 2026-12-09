@@ -20,10 +20,14 @@ import { cn } from "@/lib/utils"
 
 /** A target as one string: the group a row is listed in (`data-in-group`), a memory's name. */
 export const targetKey = (target: SessionTarget | undefined) =>
-  target === undefined ? "" : target.kind === "task" ? `task:${target.branch}` : `at:${target.path}`
+  target === undefined
+    ? ""
+    : target.kind === "branch"
+      ? `branch:${target.branch}`
+      : `at:${target.path}`
 
 /**
- * The sessions of one task (or of a checkout on no branch), read from the repository's whole
+ * The sessions of one branch (or of a checkout on no branch), read from the repository's whole
  * list: asked for only while `enabled` (the list is shown), not before.
  */
 export function useTargetSessions(
@@ -49,9 +53,9 @@ export function useTargetSessions(
 export type TargetSessions = ReturnType<typeof useTargetSessions>
 
 /**
- * The rows of one task's (or checkout's) sessions, the newest first, only those in view in the
- * page, each with its menu (open the session, copy, move to another task by hand, put back).
- * The same in the sessions drawer and on a task page's Sessions tab: `place` only says how it
+ * The rows of one branch's (or checkout's) sessions, the newest first, only those in view in the
+ * page, each with its menu (open the session, copy, move to another branch by hand, put back).
+ * The same in the sessions drawer and on a branch page's Sessions tab: `place` only says how it
  * is framed (the drawer's body holds the rows as they are; a page puts them in a card) and
  * where the list scrolls with. Moving a session opens its dialog here, inside whatever holds
  * the list (so a drawer knows it as its own).
@@ -86,7 +90,7 @@ export function TargetSessionList({
     [overview.branches]
   )
   const group = targetKey(target)
-  const listed = target.kind === "task" ? target.branch : target.path
+  const listed = target.kind === "branch" ? target.branch : target.path
   const onPage = place === "page"
 
   const body = list.isPending ? (
@@ -175,7 +179,7 @@ export function TargetSessionList({
   )
 }
 
-/** To the repository's Sessions page, listed the way that finds this target: by task or by checkout. */
+/** To the repository's Sessions page, listed the way that finds this target: by branch or by checkout. */
 export function AllSessionsLink({
   overview,
   target,
@@ -191,7 +195,7 @@ export function AllSessionsLink({
     <Link
       to="/repos/$repoId/sessions"
       params={{ repoId: String(repository.id) }}
-      search={{ view: target.kind === "task" ? "tasks" : "locations" }}
+      search={{ view: target.kind === "branch" ? "branches" : "locations" }}
       className={buttonVariants({ variant: "outline" })}
       data-action="all-sessions"
       onClick={onClick}

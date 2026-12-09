@@ -6,8 +6,8 @@ import { RepositorySessionsPage } from "@/features/sessions/RepositorySessionsPa
 type SessionsSearch = { view?: SessionView }
 
 /**
- * `/repos/<id>/sessions?view=tasks|none|gone|locations`: every agent session of one
- * repository, by task (and the ones left over) or by checkout.
+ * `/repos/<id>/sessions?view=branches|none|gone|locations`: every agent session of one
+ * repository, by branch (and the ones left over) or by checkout.
  */
 export const Route = createFileRoute("/_app/repos/$repoId/sessions")({
   validateSearch: (search: Record<string, unknown>): SessionsSearch => ({
@@ -24,7 +24,7 @@ function SessionsPage() {
     <RepositorySessionsPage
       key={repoId}
       repositoryId={Number(repoId)}
-      view={view ?? "tasks"}
+      view={view ?? "branches"}
       onView={(next) => {
         void navigate({ search: { view: next }, replace: true })
       }}

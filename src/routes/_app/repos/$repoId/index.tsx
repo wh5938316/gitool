@@ -1,14 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router"
 
-import { TaskList } from "@/features/tasks/TaskList"
+import { BranchList } from "@/features/branches/BranchList"
 
-/** `/repos/<id>`: the tasks of one registered repository. */
+/** `/repos/<id>`: the branches of one registered repository. */
 export const Route = createFileRoute("/_app/repos/$repoId/")({
-  component: TaskListPage,
+  component: BranchListPage,
 })
 
-function TaskListPage() {
+function BranchListPage() {
   const { repoId } = Route.useParams()
   // Keyed: another repository is another list, with nothing carried over.
-  return <TaskList key={repoId} repositoryId={Number(repoId)} />
+  return <BranchList key={repoId} repositoryId={Number(repoId)} />
 }

@@ -1,25 +1,25 @@
 import { perLanguage, t } from "@/i18n"
 import type { BaseComparison } from "@/lib/bindings/BaseComparison"
 import type { Branch } from "@/lib/bindings/Branch"
+import type { BranchNote } from "@/lib/bindings/BranchNote"
 import type { Location } from "@/lib/bindings/Location"
 import type { LocationOverview } from "@/lib/bindings/LocationOverview"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 import type { StatusCounts } from "@/lib/bindings/StatusCounts"
-import type { TaskNote } from "@/lib/bindings/TaskNote"
 
-/** One row of the task list: a branch, where it is checked out, and its note. */
-export type TaskRow = {
+/** One row of the branch list: a branch, where it is checked out, and its note. */
+export type BranchRow = {
   branch: Branch
   /** The base branch's local copy (`main` when the base is `origin/main`). */
   isBase: boolean
   /** The location that has this branch checked out. */
   location: LocationOverview | undefined
-  note: TaskNote | undefined
+  note: BranchNote | undefined
 }
 
-export type TaskList = {
+export type BranchList = {
   /** The base's local copy first, then the others most recently committed first. */
-  rows: Array<TaskRow>
+  rows: Array<BranchRow>
   /**
    * Locations no row owns: detached HEADs, a bare repository, a branch with no commits
    * yet. Shown on their own, so uncommitted changes there never disappear from view.
@@ -27,15 +27,15 @@ export type TaskList = {
   otherLocations: Array<LocationOverview>
 }
 
-export function buildTaskList(
+export function buildBranchList(
   overview: RepositoryOverview,
-  notes: ReadonlyArray<TaskNote>
-): TaskList {
+  notes: ReadonlyArray<BranchNote>
+): BranchList {
   const byPath = new Map(overview.locations.map((entry) => [entry.location.path, entry]))
   const noteByBranch = new Map(notes.map((note) => [note.branch, note]))
   const baseName = overview.base?.branchName
   const owned = new Set<string>()
-  const rows = overview.branches.map((branch): TaskRow => {
+  const rows = overview.branches.map((branch): BranchRow => {
     const location = branch.location === null ? undefined : byPath.get(branch.location)
     if (location !== undefined) owned.add(location.location.path)
     return {
@@ -52,7 +52,7 @@ export function buildTaskList(
 }
 
 /**
- * A note where there is room for one line (the task's hover card): its first line with words
+ * A note where there is room for one line (the branch's hover card): its first line with words
  * in it, and whether more lines follow. A note may have many lines (it is written in a text
  * box on the Info tab); shown whole there and in the drawer, it is never let make a row taller.
  */
@@ -62,11 +62,11 @@ export function noteFirstLine(description: string): { line: string; more: boolea
 }
 
 /** The row for `branch`, or the location at `path`, as the detail view needs them. */
-export function findTask(
-  list: TaskList,
+export function findBranch(
+  list: BranchList,
   branch: string | undefined,
   path: string | undefined
-): { row: TaskRow | undefined; location: LocationOverview | undefined } {
+): { row: BranchRow | undefined; location: LocationOverview | undefined } {
   if (branch !== undefined) {
     const row = list.rows.find((candidate) => candidate.branch.name === branch)
     return { row, location: row?.location }
@@ -82,7 +82,8 @@ export function findTask(
  * (a worktree inside the main checkout too); the whole path is one hover away.
  */
 export function locationLabel(location: Location): string {
-  if (location.isMain) return location.bare ? t("tasks.location.bare") : t("tasks.location.main")
+  if (location.isMain)
+    return location.bare ? t("branches.location.bare") : t("branches.location.main")
   const parts = location.path.split("/").filter((part) => part !== "")
   return parts.at(-1) ?? location.path
 }
@@ -90,10 +91,10 @@ export function locationLabel(location: Location): string {
 export type CountPart = { kind: keyof StatusCounts; count: number; label: string }
 
 const COUNT_WORDS = {
-  staged: "tasks.counts.staged",
-  unstaged: "tasks.counts.unstaged",
-  untracked: "tasks.counts.untracked",
-  conflicted: "tasks.counts.conflicted",
+  staged: "branches.counts.staged",
+  unstaged: "branches.counts.unstaged",
+  untracked: "branches.counts.untracked",
+  conflicted: "branches.counts.conflicted",
 } as const satisfies Record<keyof StatusCounts, string>
 
 /** The non-zero parts of a location's counts, in a fixed order. */
@@ -110,7 +111,9 @@ export function countParts(counts: StatusCounts): Array<CountPart> {
 /** "2 staged · 1 unstaged · 3 untracked", or "clean". */
 export function describeCounts(counts: StatusCounts): string {
   const parts = countParts(counts)
-  return parts.length === 0 ? t("tasks.counts.clean") : parts.map((part) => part.label).join(" · ")
+  return parts.length === 0
+    ? t("branches.counts.clean")
+    : parts.map((part) => part.label).join(" · ")
 }
 
 /** How many files have uncommitted changes of any kind. */
@@ -133,12 +136,12 @@ export function hasChanges(counts: StatusCounts | null): boolean {
 export function describeAgainstBase(comparison: BaseComparison | null): string {
   if (comparison === null) return ""
   const { ahead, behind } = comparison
-  if (ahead === 0 && behind === 0) return t("tasks.base.even")
-  if (comparison.merged) return t("tasks.base.mergedBehind", { behind })
-  if (ahead === 0) return t("tasks.base.behind", { behind })
+  if (ahead === 0 && behind === 0) return t("branches.base.even")
+  if (comparison.merged) return t("branches.base.mergedBehind", { behind })
+  if (ahead === 0) return t("branches.base.behind", { behind })
   return behind === 0
-    ? t("tasks.base.ahead", { ahead })
-    : t("tasks.base.aheadBehind", { ahead, behind })
+    ? t("branches.base.ahead", { ahead })
+    : t("branches.base.aheadBehind", { ahead, behind })
 }
 
 /**
@@ -147,14 +150,14 @@ export function describeAgainstBase(comparison: BaseComparison | null): string {
  */
 export function describeUpstream(branch: Branch): string {
   const { upstream } = branch
-  if (upstream === null) return t("tasks.upstream.notPushed")
-  if (!upstream.ownName) return t("tasks.upstream.followsOther", { upstream: upstream.name })
-  if (upstream.gone) return t("tasks.upstream.gone", { upstream: upstream.name })
+  if (upstream === null) return t("branches.upstream.notPushed")
+  if (!upstream.ownName) return t("branches.upstream.followsOther", { upstream: upstream.name })
+  if (upstream.gone) return t("branches.upstream.gone", { upstream: upstream.name })
   const { ahead, behind } = upstream
-  if (ahead > 0 && behind > 0) return t("tasks.upstream.pushAndPull", { ahead, behind })
-  if (ahead > 0) return t("tasks.upstream.toPush", { ahead })
-  if (behind > 0) return t("tasks.upstream.toPull", { behind })
-  return t("tasks.upstream.upToDate")
+  if (ahead > 0 && behind > 0) return t("branches.upstream.pushAndPull", { ahead, behind })
+  if (ahead > 0) return t("branches.upstream.toPush", { ahead })
+  if (behind > 0) return t("branches.upstream.toPull", { behind })
+  return t("branches.upstream.upToDate")
 }
 
 const relative = perLanguage(
@@ -181,4 +184,4 @@ export function relativeTime(seconds: number, nowMs: number): string {
 
 /** A short form of a commit id. */
 export const shortId = (id: string | null) =>
-  id === null ? t("tasks.commit.none") : id.slice(0, 7)
+  id === null ? t("branches.commit.none") : id.slice(0, 7)

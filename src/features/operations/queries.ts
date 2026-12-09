@@ -25,7 +25,7 @@ const reading = new Map<number, Promise<RepositoryPullRequests>>()
 
 /**
  * Asks the backend for a repository's pull requests (it decides whether gh runs, see
- * `RefreshReason`), keeps the answer, and has the task list read again only when the pull
+ * `RefreshReason`), keeps the answer, and has the branch list read again only when the pull
  * requests changed: a repository with no GitHub remote never refetches anything for it.
  */
 export function refreshPullRequests(
@@ -87,7 +87,7 @@ export function useLastFetched(repositoryId: number) {
   })
 }
 
-/** What each action of a task's menu would do, asked while its menu is open. */
+/** What each action of a branch's menu would do, asked while its menu is open. */
 export function useMenuPreviews(
   repositoryId: number,
   branch: string,

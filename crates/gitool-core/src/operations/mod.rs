@@ -817,7 +817,7 @@ pub struct PreviewAnswer {
     pub error: Option<String>,
 }
 
-/// [`preview`] for several operations at once, side by side: the actions of one task's
+/// [`preview`] for several operations at once, side by side: the actions of one branch's
 /// menu, asked when the menu opens.
 #[must_use]
 pub fn previews(

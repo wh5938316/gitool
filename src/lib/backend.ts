@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 
 import type { Added } from "@/lib/bindings/Added"
+import type { BranchNote } from "@/lib/bindings/BranchNote"
 import type { ChangeBatch } from "@/lib/bindings/ChangeBatch"
 import type { ChangedFile } from "@/lib/bindings/ChangedFile"
 import type { CommitDetails } from "@/lib/bindings/CommitDetails"
@@ -27,7 +28,6 @@ import type { SessionOpened } from "@/lib/bindings/SessionOpened"
 import type { SessionRoot } from "@/lib/bindings/SessionRoot"
 import type { SessionRoots } from "@/lib/bindings/SessionRoots"
 import type { Snapshot } from "@/lib/bindings/Snapshot"
-import type { TaskNote } from "@/lib/bindings/TaskNote"
 import type { TerminalApp } from "@/lib/bindings/TerminalApp"
 import type { TerminalChoice } from "@/lib/bindings/TerminalChoice"
 import type { Tool } from "@/lib/bindings/Tool"
@@ -93,12 +93,13 @@ export const backend = {
   stagingStagedLines: (repo: string, path: string) =>
     invoke<ArrayBuffer>("staging_staged_lines", { repo, path }),
 
-  /** What people wrote about the tasks of one repository. */
-  taskNotes: (repositoryId: number) => invoke<Array<TaskNote>>("task_notes", { repositoryId }),
+  /** What people wrote about the branches of one repository. */
+  branchNotes: (repositoryId: number) =>
+    invoke<Array<BranchNote>>("branch_notes", { repositoryId }),
 
-  /** Saves a task's note. An empty one clears it (returns null). */
-  taskNoteSet: (repositoryId: number, branch: string, description: string) =>
-    invoke<TaskNote | null>("task_note_set", { repositoryId, branch, description }),
+  /** Saves a branch's note. An empty one clears it (returns null). */
+  branchNoteSet: (repositoryId: number, branch: string, description: string) =>
+    invoke<BranchNote | null>("branch_note_set", { repositoryId, branch, description }),
 
   /**
    * Files a target changes, without content; unstaged (untracked files included) when
@@ -152,7 +153,7 @@ export const backend = {
     invoke<string>("diff_fingerprint", { repo, target: target ?? null }),
 
   /**
-   * A page of a task's commits, newest first: `count` (50 when not given, 500 at most) after
+   * A page of a branch's commits, newest first: `count` (50 when not given, 500 at most) after
    * the first `skip`, each marked `unpushed` against where a push of the branch would go.
    */
   commitPage: (repo: string, range: CommitRange, skip: number, count?: number) =>
@@ -217,23 +218,23 @@ export const backend = {
   },
 
   /**
-   * How many sessions each task (branch) and location of a repository has, and the
+   * How many sessions each branch and location of a repository has, and the
    * branches sessions recorded that no longer exist. Counts only (`sessions` and every
-   * group's `entries` are empty): quick enough for every refresh of the task list.
+   * group's `entries` are empty): quick enough for every refresh of the branch list.
    */
   sessionCounts: (repositoryId: number) =>
     invoke<RepositorySessions>("session_counts", { repositoryId }),
 
   /**
    * A repository's sessions, each once in `sessions` (title, times, directory, resume
-   * command), and by task and location in groups whose entries point into it.
+   * command), and by branch and location in groups whose entries point into it.
    */
   sessionList: (repositoryId: number) =>
     invoke<RepositorySessions>("session_list", { repositoryId }),
 
   /**
-   * Assigns a session (its `key`) to a task of a repository by hand. It then appears under
-   * that task and nowhere else until `sessionUnbind`.
+   * Assigns a session (its `key`) to a branch of a repository by hand. It then appears under
+   * that branch and nowhere else until `sessionUnbind`.
    */
   sessionBind: (session: number, repositoryId: number, branch: string) =>
     invoke<null>("session_bind", { session, repositoryId, branch }),
@@ -277,7 +278,7 @@ export const backend = {
 
   /**
    * What each operation would do in a repository, or why it cannot, side by side: the
-   * actions of a task's menu, asked when the menu opens. Reads only.
+   * actions of a branch's menu, asked when the menu opens. Reads only.
    */
   operationPreviews: (repositoryId: number, operations: Array<Operation>) =>
     invoke<Array<PreviewAnswer>>("operation_previews", { id: repositoryId, operations }),

@@ -673,7 +673,7 @@ impl From<rusqlite::Error> for BindError {
     }
 }
 
-/// Assigns a session to a task of a repository by hand. It then appears under that task
+/// Assigns a session to a branch of a repository by hand. It then appears under that branch
 /// and nowhere else, whatever its directories and branches say, until [`unbind`].
 ///
 /// # Errors

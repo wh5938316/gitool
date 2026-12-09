@@ -6,14 +6,14 @@ import { type CommitCalls, watchCommitReads } from "@/bench/hold-still"
 import { inkLeftInContent, leftInContent } from "@/bench/measure"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { detailDiffView } from "@/features/branches/detail-probe"
 import { firstPageCount } from "@/features/commits/model"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
-import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
 
 /**
- * The `commits` self-test: a task's Commits tab on bench/make-commits-sample.mjs. The order,
+ * The `commits` self-test: a branch's Commits tab on bench/make-commits-sample.mjs. The order,
  * the marks, copying, the hover card and the menu; the cards and a commit's top starting where
  * the tabs above them do; the history shared with the base a page at
  * a time without rows moving; a commit's own view (a merge against its first parent, the first
@@ -98,27 +98,27 @@ const same = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
 const near = (a: number, b: number) => Number.isFinite(a) && Math.abs(a - b) <= 1
 const openMenu = () => one('[role="menu"][data-open]')
 const pill = () => one("[data-status-pill]")?.textContent ?? ""
-/** The task page's search as the router has it (only its two commit fields are read). */
+/** The branch page's search as the router has it (only its two commit fields are read). */
 function searchOf(router: AnyRouter): { tab?: unknown; commit?: unknown } {
   const search: unknown = router.state.location.search
   return typeof search === "object" && search !== null ? search : {}
 }
 
-async function openTask(router: AnyRouter, id: number, branch: string, tab?: "commits") {
+async function openBranch(router: AnyRouter, id: number, branch: string, tab?: "commits") {
   await within(
-    `the ${branch} task page`,
+    `the ${branch} branch page`,
     router.navigate({
-      to: "/repos/$repoId/task",
+      to: "/repos/$repoId/branch",
       params: { repoId: String(id) },
       search: tab === undefined ? { branch } : { branch, tab },
     }),
     WAIT_MS
   )
-  await required("the task page", () => one('[data-state="ready"]') !== null)
+  await required("the branch page", () => one('[data-state="ready"]') !== null)
 }
 
 async function openCommits(router: AnyRouter, id: number, branch: string, first: string) {
-  await openTask(router, id, branch, "commits")
+  await openBranch(router, id, branch, "commits")
   await required(`${branch}'s commits`, () => partReady(first))
 }
 
@@ -150,14 +150,14 @@ async function scrollTo(target: HTMLElement | null) {
   await sleep(300)
 }
 
-/** Leaves the task page, so that nothing reads the commits while their cache is emptied. */
-async function leaveTask(router: AnyRouter, queryClient: QueryClient, id: number) {
+/** Leaves the branch page, so that nothing reads the commits while their cache is emptied. */
+async function leaveBranch(router: AnyRouter, queryClient: QueryClient, id: number) {
   await within(
     "the repository's page",
     router.navigate({ to: "/repos/$repoId", params: { repoId: String(id) } }),
     WAIT_MS
   )
-  await required("the task list", () => one("[data-task-row]") !== null)
+  await required("the branch list", () => one("[data-branch-row]") !== null)
   queryClient.removeQueries({ queryKey: queryKeys.commits(id) })
 }
 
@@ -193,7 +193,7 @@ const sinceCalls = (before: CommitCalls, after: CommitCalls) => ({
 const leftOf = (target: Element | null) => leftInContent(target) ?? Number.NaN
 
 /**
- * The task's own commits start where the tabs above them do (12px in, the task page's line;
+ * The branch's own commits start where the tabs above them do (12px in, the branch page's line;
  * the window narrower than a page's widest content). The control moves the tabs to a page's
  * 16px, and the same measurement must see the two apart.
  */
@@ -204,7 +204,7 @@ async function cardsOnTheTabsLine(checks: Checks, report: Report) {
   const tabs = () => leftOf(one('[data-slot="tabs-list"]'))
   const card = leftOf(one('[data-commit-card-list="own"]'))
   const shown = tabs()
-  const tabsRow = one("[data-task-tabs]")
+  const tabsRow = one("[data-branch-tabs]")
   let moved = Number.NaN
   try {
     tabsRow?.style.setProperty("padding-left", "16px")
@@ -226,13 +226,13 @@ async function ledgerList(
   copied: Array<string>
 ) {
   const ledger = args.ledger
-  log("a task opens on its changes, with a Commits tab")
-  await openTask(router, id, ledger.branch)
+  log("a branch opens on its changes, with a Commits tab")
+  await openBranch(router, id, ledger.branch)
   await required("the tabs", () => one('[data-tab="commits"]') !== null)
-  checks["aTaskStillOpensOnItsChanges"] =
+  checks["aBranchStillOpensOnItsChanges"] =
     one('[data-tab="committed"]')?.getAttribute("aria-selected") === "true"
   press(await element("the Commits tab", '[data-tab="commits"]'))
-  await required("the task's own commits", () => partReady("own"))
+  await required("the branch's own commits", () => partReady("own"))
   checks["theTabIsInTheUrl"] = searchOf(router).tab === "commits"
   await cardsOnTheTabsLine(checks, report)
 
@@ -355,7 +355,7 @@ async function oneCommit(router: AnyRouter, args: CommitsArgs, checks: Checks, r
   await openCommit(router, ledger.merge)
   const files = await diffFiles("the merge")
   report["mergeFiles"] = files
-  // The commit's top starts on the task page's line too: its byline where the tabs above start.
+  // The commit's top starts on the branch page's line too: its byline where the tabs above start.
   const lefts = {
     tabs: leftOf(one('[data-slot="tabs-list"]')),
     author: leftOf(one("[data-commit-header] [data-commit-author]")),
@@ -474,12 +474,12 @@ async function otherLists(
     one('[data-action="commits-earlier"]') === null &&
     one('[data-commit-mark="unpushed"]') === null
 
-  log("a task without commits of its own")
+  log("a branch without commits of its own")
   await openCommits(router, id, args.empty.branch, "own")
   const empty = one('[data-commit-part="own"] [data-commit-empty]') !== null
   press(await element("Show earlier history", '[data-action="commits-earlier"]'))
   await required("the shared history", () => partReady("shared"))
-  checks["aTaskWithoutCommitsSaysSoAndStillReachesHistory"] =
+  checks["aBranchWithoutCommitsSaysSoAndStillReachesHistory"] =
     empty && rowsOf("shared")[0] === args.mainTip
 
   for (const [name, sample] of [
@@ -505,11 +505,11 @@ async function heldBack(
   report: Report
 ) {
   log("the list's shape while it is read")
-  await leaveTask(router, queryClient, id)
+  await leaveBranch(router, queryClient, id)
   let held = watchCommitReads(true)
   let shape: Record<string, unknown> = {}
   try {
-    await openTask(router, id, args.noUpstream.branch, "commits")
+    await openBranch(router, id, args.noUpstream.branch, "commits")
     await required("the list while it is read", () => part("own")?.dataset["reading"] === "true")
     await sleep(300)
     const placeholders = all('[data-commit-part="own"] [data-commit-placeholder]')
@@ -535,14 +535,14 @@ async function heldBack(
     near(after.earlierTop, Number(shape["earlierTop"]))
 
   log("a commit's shape while it is read")
-  await leaveTask(router, queryClient, id)
+  await leaveBranch(router, queryClient, id)
   held = watchCommitReads(true)
   let header: Record<string, unknown> = {}
   try {
     await within(
       "the commit's page",
       router.navigate({
-        to: "/repos/$repoId/task",
+        to: "/repos/$repoId/branch",
         params: { repoId: String(id) },
         search: { branch: args.noUpstream.branch, tab: "commits", commit: args.mainTip },
       }),

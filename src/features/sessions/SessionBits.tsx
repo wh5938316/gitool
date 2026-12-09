@@ -130,7 +130,7 @@ export function TimeAgo({
 }
 
 /**
- * How many sessions worked on a task (or ran in a checkout) and when the last one was active,
+ * How many sessions worked on a branch (or ran in a checkout) and when the last one was active,
  * small: a bot, the count, the time. Opens the list on click. Nothing at all for none, so a
  * row without sessions looks as it did before there were any.
  */
@@ -485,7 +485,7 @@ export function SessionRow({
   onPutBack,
 }: {
   info: SessionInfo
-  /** When it was last active here (on this task, in this checkout). */
+  /** When it was last active here (on this branch, in this checkout). */
   lastAt: number | null
   startedAt: number | null
   now: number

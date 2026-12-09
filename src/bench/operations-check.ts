@@ -69,7 +69,7 @@ async function required(what: string, condition: () => Promise<boolean> | boolea
 const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)]
 const one = (selector: string) => document.querySelector<HTMLElement>(selector)
 const attr = (value: string) => CSS.escape(value)
-const row = (branch: string) => one(`[data-task-row="${attr(branch)}"]`)
+const row = (branch: string) => one(`[data-branch-row="${attr(branch)}"]`)
 const rowData = (branch: string, name: string) => row(branch)?.dataset[name]
 const dialog = () => one('[data-dialog="operation"]')
 const dialogText = () => dialog()?.textContent ?? ""
@@ -295,7 +295,7 @@ async function goToRepository(router: AnyRouter, id: number) {
     router.navigate({ to: "/repos/$repoId", params: { repoId: String(id) } }),
     UI_MS
   )
-  await required("the task list", () => one("[data-task-row]") !== null)
+  await required("the branch list", () => one("[data-branch-row]") !== null)
 }
 
 async function appPhase(
@@ -322,15 +322,15 @@ async function appPhase(
     rowData("feat/merged", "pushPull") === "" &&
     row("feat/merged")?.querySelector("[data-push-pull-mark]") === null
   // Made from origin/main: its upstream is the base, so no "1 to push" on the row.
-  checks["aTaskNotPushedYetShowsNoUpstreamCounts"] =
+  checks["aBranchNotPushedYetShowsNoUpstreamCounts"] =
     rowData("feat/new", "ownUpstream") === "false" &&
     rowData("feat/new", "pushPull") === "" &&
     row("feat/new")?.querySelector("[data-push-pull-mark]") === null
   checks["noPullRequestBitsWithoutGitHub"] =
     one("[data-pull-request]") === null && one("[data-pull-requests-problem]") === null
   report["appRows"] = Object.fromEntries(
-    all("[data-task-row]").map((element) => [
-      element.dataset["taskRow"],
+    all("[data-branch-row]").map((element) => [
+      element.dataset["branchRow"],
       `${element.dataset["merged"] ?? ""}|${element.dataset["pushPull"] ?? ""}`,
     ])
   )
@@ -364,7 +364,7 @@ async function appPhase(
     () => Number(one('[data-action="fetch"]')?.dataset["lastFetched"] ?? "0") > before
   )
 
-  log("app: the menu of a task, its answers held back")
+  log("app: the menu of a branch, its answers held back")
   const rowMenu = await menuWhileAsked("feat/conflict's menu", () => openRowMenu("feat/conflict"))
   report["menu"] = rowMenu
   await required("the actions of feat/conflict to be asked", actionsReady)
@@ -404,7 +404,7 @@ async function appPhase(
     !conflict.confirmEnabled
   await noDialog()
 
-  log("app: the right-click menu of a task, its answers held back")
+  log("app: the right-click menu of a branch, its answers held back")
   const contextMenu = await menuWhileAsked("feat/conflict's right-click menu", async () => {
     await noMenuOpen()
     const target = row("feat/conflict")
@@ -498,7 +498,7 @@ async function appPhase(
     (await confirmAndWaitDone("pushing feat/clean", "Pushed feat/clean")) &&
     (await eventually("feat/clean to be even", () => rowData("feat/clean", "pushPull") === ""))
 
-  log("app: the first push of a task made from origin/main")
+  log("app: the first push of a branch made from origin/main")
   await fromRowMenu("feat/new", "operation-push")
   const first = await readDialog("first push")
   report["firstPush"] = first
@@ -538,7 +538,7 @@ async function appPhase(
   )
   await fromRowMenu("main", "operation-push")
   await readDialog("push main")
-  checks["aMergedTaskReadsMergedOnceItsMergeIsPushed"] =
+  checks["aMergedBranchReadsMergedOnceItsMergeIsPushed"] =
     (await confirmAndWaitDone("pushing main", "Pushed main")) &&
     (await eventually(
       "feat/clean to read merged",
@@ -623,8 +623,8 @@ async function hubPhase(
   const mark = (branch: string) => row(branch)?.querySelector<HTMLElement>("[data-pull-request]")
   await required("the pull request marks", () => mark("feat/open-pr") != null)
   report["hubRows"] = Object.fromEntries(
-    all("[data-task-row]").map((element) => [
-      element.dataset["taskRow"],
+    all("[data-branch-row]").map((element) => [
+      element.dataset["branchRow"],
       `${element.dataset["merged"] ?? ""}|${element.dataset["mergedBy"] ?? ""}|${
         element.querySelector<HTMLElement>("[data-pull-request]")?.dataset["pullRequestState"] ?? ""
       }`,
@@ -730,32 +730,32 @@ async function hubPhase(
     one("[data-run-details]")?.textContent.includes("not allowed") === true
   await noDialog()
 
-  log("hub: the task page")
+  log("hub: the branch page")
   await within(
-    "the navigation to the task page",
+    "the navigation to the branch page",
     router.navigate({
-      to: "/repos/$repoId/task",
+      to: "/repos/$repoId/branch",
       params: { repoId: String(hub) },
       search: { branch: "feat/open-pr" },
     }),
     UI_MS
   )
-  await required("the task page", () => one('[data-state="ready"]') !== null)
-  checks["theTaskPageShowsThePullRequest"] = await eventually(
-    "the task page's mark",
+  await required("the branch page", () => one('[data-state="ready"]') !== null)
+  checks["theBranchPageShowsThePullRequest"] = await eventually(
+    "the branch page's mark",
     () =>
       one(`[data-top-bar] [data-pull-request="${args.pullRequests.open}"]`) !== null ||
       one(`[data-pull-request="${args.pullRequests.open}"]`) !== null
   )
   const pageMenu = one("[data-top-bar] [data-row-menu]")
-  const taskPageMenu = await menuWhileAsked("the task page's menu", async () => {
+  const branchPageMenu = await menuWhileAsked("the branch page's menu", async () => {
     if (pageMenu !== null) press(pageMenu)
-    await required("the task page's menu", () => openMenu() !== null)
+    await required("the branch page's menu", () => openMenu() !== null)
   })
-  report["taskPageMenu"] = taskPageMenu
-  checks["taskPageMenuKeepsItsEdgesWhenTheAnswersCome"] = keptItsEdges(taskPageMenu)
-  checks["theTaskPageMenuHasTheActions"] = await eventually(
-    "the task page's actions",
+  report["branchPageMenu"] = branchPageMenu
+  checks["branchPageMenuKeepsItsEdgesWhenTheAnswersCome"] = keptItsEdges(branchPageMenu)
+  checks["theBranchPageMenuHasTheActions"] = await eventually(
+    "the branch page's actions",
     () => openMenuItem("operation-pull") !== null && openMenuItem("pull-request-open") !== null
   )
   await noMenuOpen()

@@ -9,6 +9,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
+import { locationLabel } from "@/features/branches/model"
 import { lastPart } from "@/features/paths/short-path"
 import { type SessionTarget, sessionCount } from "@/features/sessions/model"
 import {
@@ -17,13 +18,12 @@ import {
   targetKey,
   useTargetSessions,
 } from "@/features/sessions/TargetSessions"
-import { locationLabel } from "@/features/tasks/model"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
 
 /**
- * The sessions of one task (or of a checkout on no branch), in a drawer at the window's
+ * The sessions of one branch (or of a checkout on no branch), in a drawer at the window's
  * right edge: one row per session, the newest first, only the rows in view in the page (the
- * list a task page's Sessions tab shows, `TargetSessionList`). The repository's list is asked
+ * list a branch page's Sessions tab shows, `TargetSessionList`). The repository's list is asked
  * for when the drawer opens, not before.
  */
 export function SessionsDrawer({
@@ -55,7 +55,7 @@ export function SessionsDrawer({
   const title =
     current === undefined
       ? ""
-      : current.kind === "task"
+      : current.kind === "branch"
         ? current.branch
         : (() => {
             const location = locations.find((candidate) => candidate.path === current.path)
@@ -79,13 +79,13 @@ export function SessionsDrawer({
           // the page), so it is the drawer either way; Tab goes on to the first row.
           initialFocus={popup}
           data-drawer="sessions"
-          data-drawer-target={current.kind === "task" ? current.branch : current.path}
+          data-drawer-target={current.kind === "branch" ? current.branch : current.path}
         >
           <SheetHeader>
             <SheetTitle>{t("sessions.page.title")}</SheetTitle>
             <SheetDescription className="truncate">
-              {current.kind === "task"
-                ? t("sessions.drawer.ofTask", { name: title, repository: repository.name })
+              {current.kind === "branch"
+                ? t("sessions.drawer.ofBranch", { name: title, repository: repository.name })
                 : t("sessions.drawer.ofCheckout", { name: title, repository: repository.name })}
               {group !== undefined && ` · ${sessionCount(group.count)}`}
             </SheetDescription>

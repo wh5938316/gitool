@@ -4,7 +4,7 @@
 //   pnpm tauri build --no-bundle
 //   node bench/ui-selftest.mjs <scratch-dir>
 //
-// Builds the sample afresh every run (bench/make-tasks-sample.mjs --bulk-branches 400, plus a
+// Builds the sample afresh every run (bench/make-branches-sample.mjs --bulk-branches 400, plus a
 // long new file in the main checkout so a diff runs past a screen). The
 // page asks for a change from outside with a `ui-cue <name>` line on stderr: `new-branch`
 // makes a branch with a commit newer than every other (so its row comes in near the top of
@@ -31,11 +31,11 @@ if (target === undefined) {
 }
 execFileSync(
   "node",
-  [join(root, "bench/make-tasks-sample.mjs"), target, "--bulk-branches", String(BRANCHES)],
+  [join(root, "bench/make-branches-sample.mjs"), target, "--bulk-branches", String(BRANCHES)],
   { stdio: "ignore" }
 )
 const manifest = JSON.parse(readFileSync(join(target, "manifest.json"), "utf8"))
-// A long new file in the main checkout: the base task's Unstaged diff runs past a screen, for
+// A long new file in the main checkout: the base branch's Unstaged diff runs past a screen, for
 // the scroll capsule over a diff.
 writeFileSync(
   join(manifest.repo, "notes-long.txt"),

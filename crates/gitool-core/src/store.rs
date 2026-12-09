@@ -1,5 +1,5 @@
 //! The local database: only what git does not know. For now that is the list of
-//! registered repositories, per task (repository and branch name) a free-text note, and a
+//! registered repositories, per branch (repository and branch name) a free-text note, and a
 //! few settings. Git state is never stored here; it is read live.
 
 use std::path::{Path, PathBuf};
@@ -58,9 +58,12 @@ pub enum StoreError {
 /// database records its version in `PRAGMA user_version`. Never edit an entry that has
 /// shipped: add a new one.
 const MIGRATIONS: &[&str] = &[
-    // 1: registered repositories and per-task notes. A task's status (`status`) is no longer
+    // 1: registered repositories and per-branch notes. A branch's status (`status`) is no longer
     // shown or written: the rows keep what they hold, and a note is never deleted while a
-    // status is stored with it (see `Store::set_task_note`).
+    // status is stored with it (see `Store::set_branch_note`). The notes' table keeps the name
+    // `task_notes` from when the app called branches tasks: renaming it takes a migration, and
+    // a build refuses a database migrated past the versions it knows, while the release and
+    // development builds share one database.
     "CREATE TABLE repositories (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         path TEXT NOT NULL UNIQUE,
@@ -85,7 +88,7 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     ) WITHOUT ROWID;",
     // 4: the agent session index (see `sessions`). Only links: which session ran in which
-    // directory on which branch and when, and its title. Which repository and task a
+    // directory on which branch and when, and its title. Which repository and branch a
     // session belongs to is worked out when asked, against the live worktree list; only a
     // binding made by hand is stored. Nothing here is deleted when the agents' own files
     // are cleaned up: that is what the index is for.
@@ -181,11 +184,11 @@ pub enum Registration {
 
 const RECORD_COLUMNS: &str = "id, path, name, added_at, position, archived_at";
 
-/// What a person wrote about a task.
+/// What a person wrote about a branch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct TaskNote {
+pub struct BranchNote {
     #[ts(type = "number")]
     pub repository_id: i64,
     /// Branch name without `refs/heads/`. A renamed branch loses its note.
@@ -387,7 +390,7 @@ impl Store {
         self.repository(id)
     }
 
-    /// Deletes an archived repository for good, with every note about its tasks. Refuses
+    /// Deletes an archived repository for good, with every note about its branches. Refuses
     /// one that is not archived. Nothing on disk is touched.
     ///
     /// # Errors
@@ -405,37 +408,38 @@ impl Store {
         Ok(())
     }
 
-    /// Every note about the tasks of one repository; a row whose note is empty (one that only
-    /// keeps a status from an earlier version) is not one.
+    /// Every note about the branches of one repository; a row whose note is empty (one that
+    /// only keeps a status from an earlier version) is not one.
     ///
     /// # Errors
     /// Fails when SQLite cannot be read.
-    pub fn task_notes(&self, repository_id: i64) -> Result<Vec<TaskNote>, StoreError> {
+    pub fn branch_notes(&self, repository_id: i64) -> Result<Vec<BranchNote>, StoreError> {
+        // Still `task_notes`, the name from when the app called branches tasks (see MIGRATIONS).
         let mut statement = self.connection.prepare(
             "SELECT repository_id, branch, description, updated_at
              FROM task_notes WHERE repository_id = ?1 ORDER BY branch",
         )?;
         let rows = statement.query_map([repository_id], note_from_row)?;
-        let notes: Vec<TaskNote> = rows.collect::<Result<_, _>>()?;
+        let notes: Vec<BranchNote> = rows.collect::<Result<_, _>>()?;
         Ok(notes
             .into_iter()
             .filter(|note| !is_blank(&note.description))
             .collect())
     }
 
-    /// Saves what a person wrote about a task. An empty note clears it: the row goes, so the
-    /// table only holds tasks someone wrote about, unless it still keeps a status from an
+    /// Saves what a person wrote about a branch. An empty note clears it: the row goes, so the
+    /// table only holds branches someone wrote about, unless it still keeps a status from an
     /// earlier version, which is never changed or deleted here (the row stays, its note
     /// emptied). Returns the note as stored, or `None` when it was cleared.
     ///
     /// # Errors
     /// Fails when the repository is not registered or SQLite cannot be written.
-    pub fn set_task_note(
+    pub fn set_branch_note(
         &self,
         repository_id: i64,
         branch: &str,
         description: &str,
-    ) -> Result<Option<TaskNote>, StoreError> {
+    ) -> Result<Option<BranchNote>, StoreError> {
         self.repository(repository_id)?;
         let updated_at = now_ms();
         if is_blank(description) {
@@ -460,7 +464,7 @@ impl Store {
                 updated_at = excluded.updated_at",
             params![repository_id, branch, description, updated_at],
         )?;
-        Ok(Some(TaskNote {
+        Ok(Some(BranchNote {
             repository_id,
             branch: branch.to_owned(),
             description: description.to_owned(),
@@ -581,8 +585,8 @@ fn next_position(connection: &Connection) -> rusqlite::Result<i64> {
     )
 }
 
-fn note_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskNote> {
-    Ok(TaskNote {
+fn note_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BranchNote> {
+    Ok(BranchNote {
         repository_id: row.get(0)?,
         branch: row.get(1)?,
         description: row.get(2)?,
@@ -692,7 +696,7 @@ mod tests {
     use super::*;
     use crate::testing::scratch;
 
-    /// The status a row of `task_notes` keeps from an earlier version, read past `TaskNote`
+    /// The status a row of `task_notes` keeps from an earlier version, read past `BranchNote`
     /// (which no longer carries it); `None` for no row or no status.
     fn stored_status(store: &Store, repository_id: i64, branch: &str) -> Option<String> {
         store
@@ -831,7 +835,7 @@ mod tests {
             (records[0].path.as_str(), records[0].archived_at),
             ("/r/old", None)
         );
-        let notes = store.task_notes(records[0].id).unwrap();
+        let notes = store.branch_notes(records[0].id).unwrap();
         assert_eq!(notes[0].description, "written before archiving existed");
         assert_eq!(
             stored_status(&store, records[0].id, "feat/x").as_deref(),
@@ -880,13 +884,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![("/r/kept", None), ("/r/shelved", Some(1_700_000_005_000))]
         );
-        assert_eq!(store.task_notes(1).unwrap()[0].description, "in the list");
+        assert_eq!(store.branch_notes(1).unwrap()[0].description, "in the list");
         assert_eq!(
             stored_status(&store, 1, "main").as_deref(),
             Some("inProgress")
         );
         assert_eq!(
-            store.task_notes(2).unwrap()[0].description,
+            store.branch_notes(2).unwrap()[0].description,
             "archived with it"
         );
         assert_eq!(store.manual_tool_paths().unwrap(), ManualPaths::default());
@@ -943,21 +947,21 @@ mod tests {
             vec![("/r/kept", None), ("/r/shelved", Some(1_700_000_005_000))]
         );
         assert_eq!(
-            store.task_notes(1).unwrap()[0].description,
+            store.branch_notes(1).unwrap()[0].description,
             "before sessions"
         );
         assert_eq!(
             stored_status(&store, 1, "feat/a").as_deref(),
             Some("inReview")
         );
-        assert_eq!(store.task_notes(2).unwrap()[0].description, "archived");
+        assert_eq!(store.branch_notes(2).unwrap()[0].description, "archived");
         assert_eq!(
             store.manual_tool_paths().unwrap().git.as_deref(),
             Some("/opt/git/bin/git")
         );
         assert!(store.remembered_environment().unwrap().is_some());
 
-        // The new tables work next to the old rows: a session bound to a task of the
+        // The new tables work next to the old rows: a session bound to a branch of the
         // archived repository goes when that repository is deleted for good, the session
         // itself stays.
         store
@@ -1098,7 +1102,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let (one, _) = store.insert_repository("/r/one", "one").unwrap();
         let (two, _) = store.insert_repository("/r/two", "two").unwrap();
-        store.set_task_note(one.id, "feat/x", "keep me").unwrap();
+        store.set_branch_note(one.id, "feat/x", "keep me").unwrap();
 
         let archived = store.archive_repository(one.id).unwrap();
         assert!(archived.archived_at.is_some());
@@ -1107,7 +1111,10 @@ mod tests {
             again.archived_at, archived.archived_at,
             "archiving twice changes nothing"
         );
-        assert_eq!(store.task_notes(one.id).unwrap()[0].description, "keep me");
+        assert_eq!(
+            store.branch_notes(one.id).unwrap()[0].description,
+            "keep me"
+        );
 
         let restored = store.restore_repository(one.id).unwrap();
         assert_eq!(restored.archived_at, None);
@@ -1115,7 +1122,10 @@ mod tests {
             restored.position > two.position,
             "back at the end of the list"
         );
-        assert_eq!(store.task_notes(one.id).unwrap()[0].description, "keep me");
+        assert_eq!(
+            store.branch_notes(one.id).unwrap()[0].description,
+            "keep me"
+        );
         assert_eq!(store.restore_repository(one.id).unwrap(), restored);
         assert!(matches!(
             store.archive_repository(999),
@@ -1131,7 +1141,7 @@ mod tests {
     fn only_an_archived_repository_can_be_deleted_and_its_notes_go_with_it() {
         let mut store = Store::open_in_memory().unwrap();
         let (one, _) = store.insert_repository("/r/one", "one").unwrap();
-        store.set_task_note(one.id, "feat/x", "note").unwrap();
+        store.set_branch_note(one.id, "feat/x", "note").unwrap();
         let refused = store.delete_repository(one.id).unwrap_err();
         assert!(matches!(refused, StoreError::NotArchived(_)));
         assert!(refused.to_string().contains("not archived"));
@@ -1156,7 +1166,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let (one, _) = store.insert_repository("/r/one", "one").unwrap();
         let (two, _) = store.insert_repository("/r/two", "two").unwrap();
-        store.set_task_note(one.id, "main", "still here").unwrap();
+        store.set_branch_note(one.id, "main", "still here").unwrap();
         store.archive_repository(one.id).unwrap();
 
         let (back, registration) = store.insert_repository("/r/one", "one").unwrap();
@@ -1166,28 +1176,28 @@ mod tests {
         assert!(back.position > two.position);
         assert_eq!(store.repositories().unwrap().len(), 2);
         assert_eq!(
-            store.task_notes(one.id).unwrap()[0].description,
+            store.branch_notes(one.id).unwrap()[0].description,
             "still here"
         );
     }
 
     #[test]
-    fn task_notes_are_saved_updated_and_cleared() {
+    fn branch_notes_are_saved_updated_and_cleared() {
         let mut store = Store::open_in_memory().unwrap();
         let (repo, _) = store.insert_repository("/r/one", "one").unwrap();
         let (other, _) = store.insert_repository("/r/two", "two").unwrap();
         let note = store
-            .set_task_note(repo.id, "feat/\u{65e5}\u{672c}", "first try")
+            .set_branch_note(repo.id, "feat/\u{65e5}\u{672c}", "first try")
             .unwrap()
             .unwrap();
         assert_eq!(note.description, "first try");
         store
-            .set_task_note(other.id, "feat/\u{65e5}\u{672c}", "elsewhere")
+            .set_branch_note(other.id, "feat/\u{65e5}\u{672c}", "elsewhere")
             .unwrap();
         store
-            .set_task_note(repo.id, "feat/\u{65e5}\u{672c}", "second try")
+            .set_branch_note(repo.id, "feat/\u{65e5}\u{672c}", "second try")
             .unwrap();
-        let notes = store.task_notes(repo.id).unwrap();
+        let notes = store.branch_notes(repo.id).unwrap();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].description, "second try");
         // A note written here never has a status.
@@ -1197,18 +1207,18 @@ mod tests {
         );
         assert!(
             store
-                .set_task_note(repo.id, "feat/\u{65e5}\u{672c}", "  ")
+                .set_branch_note(repo.id, "feat/\u{65e5}\u{672c}", "  ")
                 .unwrap()
                 .is_none()
         );
-        assert!(store.task_notes(repo.id).unwrap().is_empty());
+        assert!(store.branch_notes(repo.id).unwrap().is_empty());
         assert_eq!(
             note_rows(&store),
             1,
             "the cleared row is gone, the other stays"
         );
         assert!(matches!(
-            store.set_task_note(999, "x", "y"),
+            store.set_branch_note(999, "x", "y"),
             Err(StoreError::UnknownRepository(999))
         ));
         // Deleting a repository for good deletes its notes.
@@ -1236,7 +1246,7 @@ mod tests {
             .unwrap();
         let listed = |store: &Store| {
             store
-                .task_notes(repo.id)
+                .branch_notes(repo.id)
                 .unwrap()
                 .into_iter()
                 .map(|note| (note.branch, note.description))
@@ -1248,7 +1258,9 @@ mod tests {
             vec![("feat/old".to_owned(), "written with a status".to_owned())]
         );
 
-        store.set_task_note(repo.id, "feat/old", "changed").unwrap();
+        store
+            .set_branch_note(repo.id, "feat/old", "changed")
+            .unwrap();
         assert_eq!(
             listed(&store),
             vec![("feat/old".to_owned(), "changed".to_owned())]
@@ -1260,7 +1272,7 @@ mod tests {
 
         assert!(
             store
-                .set_task_note(repo.id, "feat/old", "")
+                .set_branch_note(repo.id, "feat/old", "")
                 .unwrap()
                 .is_none()
         );
@@ -1281,7 +1293,7 @@ mod tests {
         assert_eq!(emptied, "");
 
         store
-            .set_task_note(repo.id, "feat/old", "back again")
+            .set_branch_note(repo.id, "feat/old", "back again")
             .unwrap();
         assert_eq!(
             listed(&store),
@@ -1293,7 +1305,7 @@ mod tests {
         );
 
         // Clearing a row that only kept a status changes nothing about it either.
-        store.set_task_note(repo.id, "feat/bare", "").unwrap();
+        store.set_branch_note(repo.id, "feat/bare", "").unwrap();
         assert_eq!(
             stored_status(&store, repo.id, "feat/bare").as_deref(),
             Some("blocked")

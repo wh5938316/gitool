@@ -17,10 +17,10 @@ import type { SessionRoot } from "@/lib/bindings/SessionRoot"
 /**
  * The `sessions-ui` self-test: the session pages on screen, against synthetic agent folders
  * (bench/make-sessions-sample.mjs --bulk-sessions), with bench/sessions-ui-selftest.mjs
- * changing the sample from outside when asked (`sessions-ui-cue`). The task list's counts and
- * leftovers, a task's sessions in the drawer, each row's menu (open the session, copy the
+ * changing the sample from outside when asked (`sessions-ui-cue`). The branch list's counts and
+ * leftovers, a branch's sessions in the drawer, each row's menu (open the session, copy the
  * resume command, open the folder, copy the id, move by hand and put back), the repository's
- * sessions by task and by checkout, the counts following a scan, a renamed branch and a removed
+ * sessions by branch and by checkout, the counts following a scan, a renamed branch and a removed
  * worktree without a reload, Settings' folders and Scan now, and a repository with thousands of
  * sessions: how long its list takes and how much of it is in the page. Never writes the real
  * clipboard, never opens a folder or an app; never scans unless the sample's folders are the
@@ -42,9 +42,9 @@ export type SessionsUiArgs = {
   roots: Array<SessionRoot>
   ids: Record<string, string>
   first: {
-    tasks: Record<string, Array<string>>
+    branches: Record<string, Array<string>>
     goneBranches: Record<string, Array<string>>
-    withoutTask: Array<string>
+    withoutBranch: Array<string>
     locations: Record<string, Array<string>>
   }
   details: Record<string, { title?: string | null; resumeCommand?: string }>
@@ -55,9 +55,9 @@ export type SessionsUiArgs = {
   bulk: {
     repo: string
     sessions: number
-    biggestTask: string
-    tasks: Record<string, number>
-    withoutTask: number
+    biggestBranch: string
+    branches: Record<string, number>
+    withoutBranch: number
     goneBranches: Record<string, number>
   }
 }
@@ -206,9 +206,9 @@ async function scanned(args: SessionsUiArgs, start: () => Promise<unknown>) {
   )
 }
 
-const taskRow = (branch: string) => one(`[data-task-row="${attr(branch)}"]`)
+const branchRow = (branch: string) => one(`[data-branch-row="${attr(branch)}"]`)
 const countOf = (branch: string) =>
-  taskRow(branch)?.querySelector<HTMLElement>("[data-session-count]")?.dataset["sessionCount"]
+  branchRow(branch)?.querySelector<HTMLElement>("[data-session-count]")?.dataset["sessionCount"]
 
 /** Session rows in view now, as `label` per group, from a drawer or a page. */
 function rowsInView(byId: Map<string, string>, scope = document.body) {
@@ -292,54 +292,59 @@ async function appChecks(
   const byId = new Map(Object.entries(args.ids).map(([label, id]) => [id, label] as const))
   const app = await repoIdOf(args.repos.app)
 
-  log("app: the task list")
+  log("app: the branch list")
   await within(
-    "the navigation to app's tasks",
+    "the navigation to app's branches",
     router.navigate({ to: "/repos/$repoId", params: { repoId: String(app) } }),
     WAIT_MS
   )
   await waitFor("the session counts", () => countOf("feat/login") !== undefined)
   await frames()
   const counts = Object.fromEntries(
-    Object.keys(args.first.tasks).map((branch) => [branch, Number(countOf(branch) ?? 0)] as const)
+    Object.keys(args.first.branches).map(
+      (branch) => [branch, Number(countOf(branch) ?? 0)] as const
+    )
   )
-  checks["taskList: each task says how many sessions worked on it"] = same(
+  checks["branchList: each branch says how many sessions worked on it"] = same(
     "counts",
     counts,
     Object.fromEntries(
-      Object.entries(args.first.tasks).map(([branch, labels]) => [branch, labels.length] as const)
+      Object.entries(args.first.branches).map(
+        ([branch, labels]) => [branch, labels.length] as const
+      )
     )
   )
-  checks["taskList: a task with no sessions shows nothing for them"] =
-    taskRow(args.quietBranch) !== null && countOf(args.quietBranch) === undefined
+  checks["branchList: a branch with no sessions shows nothing for them"] =
+    branchRow(args.quietBranch) !== null && countOf(args.quietBranch) === undefined
   const total = new Set([
-    ...Object.values(args.first.tasks).flat(),
+    ...Object.values(args.first.branches).flat(),
     ...Object.values(args.first.goneBranches).flat(),
-    ...args.first.withoutTask,
+    ...args.first.withoutBranch,
   ]).size
-  checks["taskList: the top bar leads to all of them, with their number"] = same(
+  checks["branchList: the top bar leads to all of them, with their number"] = same(
     "open-sessions",
     one('[data-action="open-sessions"]')?.dataset["sessionTotal"],
     String(total)
   )
-  checks["taskList: sessions with no task and gone branches are one line under the list"] = same(
-    "leftovers",
-    one("[data-session-leftovers]")?.dataset["sessionLeftovers"],
-    `${args.first.withoutTask.length},${Object.keys(args.first.goneBranches).length}`
-  )
-  checks["taskList: the full list is not asked for"] = cachedList(queryClient, app).every(
+  checks["branchList: sessions with no branch and gone branches are one line under the list"] =
+    same(
+      "leftovers",
+      one("[data-session-leftovers]")?.dataset["sessionLeftovers"],
+      `${args.first.withoutBranch.length},${Object.keys(args.first.goneBranches).length}`
+    )
+  checks["branchList: the full list is not asked for"] = cachedList(queryClient, app).every(
     (data) => data === undefined
   )
 
   log("app: a count's tooltip")
   const count = await element(
     "feat/login's count",
-    `[data-task-row="feat/login"] [data-session-count]`
+    `[data-branch-row="feat/login"] [data-session-count]`
   )
   hover(count)
   const tip = await element("the count's tooltip", "[data-session-count-tip]")
   report["countTip"] = tip.textContent
-  checks["taskList: a count's tooltip says how many and the exact time"] =
+  checks["branchList: a count's tooltip says how many and the exact time"] =
     /^3 sessions, the last active (.* ago|just now)/.test(tip.textContent) &&
     /\b20\d\d\b/.test(tip.textContent)
   leave(count)
@@ -385,10 +390,10 @@ async function appChecks(
   checks["drawer: opened again with its rows there, the focus is on the drawer, nothing pops up"] =
     refocused?.matches('[data-drawer="sessions"]') === true &&
     all("[data-slot=tooltip-content], [data-slot=hover-card-content]").length === 0
-  checks["drawer: one row per session of the task"] = same(
+  checks["drawer: one row per session of the branch"] = same(
     "drawer rows",
     sorted(rowsInView(byId, drawer()).map((row) => row.label)),
-    sorted(args.first.tasks["feat/login"] ?? [])
+    sorted(args.first.branches["feat/login"] ?? [])
   )
   checks["drawer: the full list is asked for once it is opened"] = cachedList(
     queryClient,
@@ -557,11 +562,11 @@ async function appChecks(
 
   log("app: moving S9 to feat/old by hand")
   await within(
-    "the navigation to app's tasks",
+    "the navigation to app's branches",
     router.navigate({ to: "/repos/$repoId", params: { repoId: String(app) } }),
     WAIT_MS
   )
-  press(await element("feat/login's count", `[data-task-row="feat/login"] [data-session-count]`))
+  press(await element("feat/login's count", `[data-branch-row="feat/login"] [data-session-count]`))
   await pick(await waitForRow(byId, "S9", drawer), "session-move")
   const filter = await element("the move dialog's filter", "[data-move-filter]")
   filter.focus()
@@ -579,10 +584,10 @@ async function appChecks(
     "the counts to follow",
     () => countOf("feat/login") === "2" && countOf("feat/old") === "2"
   )
-  checks["move: the session leaves its task and the counts follow"] = true
-  press(await element("feat/old's count", `[data-task-row="feat/old"] [data-session-count]`))
+  checks["move: the session leaves its branch and the counts follow"] = true
+  press(await element("feat/old's count", `[data-branch-row="feat/old"] [data-session-count]`))
   const moved = await waitForRow(byId, "S9", drawer)
-  checks["move: it shows under its new task, marked as moved"] =
+  checks["move: it shows under its new branch, marked as moved"] =
     moved.dataset["bound"] === "feat/old" &&
     moved.querySelector('[data-session-flag="moved"]') !== null
   await pick(moved, "session-put-back")
@@ -597,7 +602,7 @@ async function appChecks(
   log("app: every session of the repository")
   press(await element("the top bar's Sessions", '[data-action="open-sessions"]'))
   await element("the sessions page", '[data-page="sessions"][data-state="ready"]')
-  // Its back button's box 12px in, where a task page's is (the owner, 2026-12-09); the control
+  // Its back button's box 12px in, where a branch page's is (the owner, 2026-12-09); the control
   // puts the top bar back to 10px, as it was, and the same measure must see it off.
   const backBox = () => leftInContent(one('[data-top-bar] [data-action="back"]'))
   const backAt = backBox()
@@ -606,33 +611,36 @@ async function appChecks(
   const backAtBefore = backBox()
   bar?.style.removeProperty("padding-left")
   report["sessionsPageBack"] = { box: backAt, control: backAtBefore }
-  checks["page: the back button's box is 12px in, as on a task page"] =
+  checks["page: the back button's box is 12px in, as on a branch page"] =
     backAt !== null && Math.abs(backAt - 12) <= 0.5
   checks["page: the back button's control sees 10px off the line"] =
     backAtBefore !== null && Math.abs(backAtBefore - 12) > 0.5
-  const heads = all('[data-session-group][data-group-kind="task"]')
-  checks["page: a task's head leads to the task's page"] =
+  const heads = all('[data-session-group][data-group-kind="branch"]')
+  checks["page: a branch's head leads to the branch's page"] =
     heads.length > 0 &&
     heads.every((head) => {
       const href = head.querySelector("a")?.getAttribute("href") ?? ""
       const [path = "", query = ""] = href.split("?")
       return (
-        path.endsWith(`/repos/${app}/task`) &&
+        path.endsWith(`/repos/${app}/branch`) &&
         new URLSearchParams(query).get("branch") === head.dataset["sessionGroup"]
       )
     })
-  const byTask = await collectPage(byId)
-  checks["page: by task, every task's sessions"] = same(
-    "by task",
-    byTask,
-    expectGroups("task", args.first.tasks)
+  const byBranch = await collectPage(byId)
+  checks["page: by branch, every branch's sessions"] = same(
+    "by branch",
+    byBranch,
+    expectGroups("branch", args.first.branches)
   )
-  press(await element("No task", '[data-session-view] [data-value="none"]'))
-  await element("the no-task view", '[data-page="sessions"][data-view="none"][data-state="ready"]')
-  checks["page: the sessions with no task"] = same(
-    "no task",
+  press(await element("No branch", '[data-session-view] [data-value="none"]'))
+  await element(
+    "the no-branch view",
+    '[data-page="sessions"][data-view="none"][data-state="ready"]'
+  )
+  checks["page: the sessions with no branch"] = same(
+    "no branch",
     await collectPage(byId),
-    expectGroups("none", { "": args.first.withoutTask })
+    expectGroups("none", { "": args.first.withoutBranch })
   )
   press(await element("Gone branches", '[data-session-view] [data-value="gone"]'))
   await element("the gone view", '[data-page="sessions"][data-view="gone"][data-state="ready"]')
@@ -652,9 +660,12 @@ async function appChecks(
     expectGroups("location", args.first.locations)
   )
 
-  log("app: binding a session with no task from the page, with Enter")
-  press(await element("No task", '[data-session-view] [data-value="none"]'))
-  await element("the no-task view", '[data-page="sessions"][data-view="none"][data-state="ready"]')
+  log("app: binding a session with no branch from the page, with Enter")
+  press(await element("No branch", '[data-session-view] [data-value="none"]'))
+  await element(
+    "the no-branch view",
+    '[data-page="sessions"][data-view="none"][data-state="ready"]'
+  )
   const s4 = await waitForRow(byId, "S4", undefined, "none:")
   await pick(s4, "session-move")
   const typed = await element("the move dialog's filter", "[data-move-filter]")
@@ -664,21 +675,25 @@ async function appChecks(
   key("Enter", typed)
   await waitFor("the dialog to close", () => one('[data-dialog="move-session"]') === null)
   await element(
-    "an empty no-task view",
+    "an empty no-branch view",
     '[data-page="sessions"][data-view="none"][data-state="empty"]'
   )
-  press(await element("By task", '[data-session-view] [data-value="tasks"]'))
-  await element("the task view", '[data-page="sessions"][data-view="tasks"][data-state="ready"]')
+  press(await element("By branch", '[data-session-view] [data-value="branches"]'))
+  await element(
+    "the branch view",
+    '[data-page="sessions"][data-view="branches"][data-state="ready"]'
+  )
   const withS4 = await collectPage(byId)
-  checks["page: a session with no task can be moved to one from here"] =
-    withS4["task:main"]?.includes("S4") === true
+  checks["page: a session with no branch can be moved to one from here"] =
+    withS4["branch:main"]?.includes("S4") === true
   const view = one("[data-page-view]")
   // S4 is under main now; put it back from there.
   let s4Row: HTMLElement | null = null
   if (view !== null)
     for (let guard = 0; guard < 40 && s4Row === null; guard += 1) {
       s4Row =
-        rowsInView(byId).find((row) => row.label === "S4" && row.group === "task:main")?.row ?? null
+        rowsInView(byId).find((row) => row.label === "S4" && row.group === "branch:main")?.row ??
+        null
       if (s4Row === null) {
         wheelTo(view, view.scrollTop + Math.floor(view.clientHeight / 2))
         await frames(2)
@@ -688,12 +703,15 @@ async function appChecks(
   await pick(s4Row, "session-put-back")
   await waitFor(
     "S4 to leave main",
-    () => !rowsInView(byId).some((row) => row.label === "S4" && row.group === "task:main")
+    () => !rowsInView(byId).some((row) => row.label === "S4" && row.group === "branch:main")
   )
-  press(await element("No task", '[data-session-view] [data-value="none"]'))
-  await element("the no-task view", '[data-page="sessions"][data-view="none"][data-state="ready"]')
+  press(await element("No branch", '[data-session-view] [data-value="none"]'))
+  await element(
+    "the no-branch view",
+    '[data-page="sessions"][data-view="none"][data-state="ready"]'
+  )
   await waitForRow(byId, "S4", undefined, "none:")
-  checks["page: put back, it has no task again"] = true
+  checks["page: put back, it has no branch again"] = true
 }
 
 /** What a session's menu should hold once "Open session" is offered for it, in order. */
@@ -758,7 +776,9 @@ async function openChecks(
   log("app: D2 opens in Claude Desktop, first in its menu")
   const d2Id = args.ids["D2"] ?? "?"
   const cxId = args.ids["CX"] ?? "?"
-  press(await element("feat/inside's count", `[data-task-row="feat/inside"] [data-session-count]`))
+  press(
+    await element("feat/inside's count", `[data-branch-row="feat/inside"] [data-session-count]`)
+  )
   await element("the sessions drawer", '[data-drawer="sessions"] [data-session-list]')
   const d2Menu = await openableMenu(byId, "D2")
   const menus: Record<string, unknown> = { D2: d2Menu }
@@ -839,16 +859,16 @@ async function openChecks(
     replaceSessionOpener(handOver)
     const lib = await repoIdOf(args.repos.lib)
     await within(
-      "the navigation to lib's tasks",
+      "the navigation to lib's branches",
       router.navigate({ to: "/repos/$repoId", params: { repoId: String(lib) } }),
       WAIT_MS
     )
     // app has a main too (three sessions): wait for lib's own list (S6 and CX) first.
     await waitFor(
-      "lib's task list",
-      () => taskRow("feat/login") === null && countOf("main") === "2"
+      "lib's branch list",
+      () => branchRow("feat/login") === null && countOf("main") === "2"
     )
-    press(await element("lib's main count", `[data-task-row="main"] [data-session-count]`))
+    press(await element("lib's main count", `[data-branch-row="main"] [data-session-count]`))
     await element("the sessions drawer", '[data-drawer="sessions"] [data-session-list]')
     const cxMenu = await openableMenu(byId, "CX")
     menus["CX"] = cxMenu
@@ -929,12 +949,12 @@ async function terminalChecks(
   log("app: S9 resumes in a terminal, first in its menu")
   const app = await repoIdOf(args.repos.app)
   await within(
-    "the navigation to app's tasks",
+    "the navigation to app's branches",
     router.navigate({ to: "/repos/$repoId", params: { repoId: String(app) } }),
     WAIT_MS
   )
-  await waitFor("app's task list", () => countOf("feat/login") === "3")
-  press(await element("feat/login's count", `[data-task-row="feat/login"] [data-session-count]`))
+  await waitFor("app's branch list", () => countOf("feat/login") === "3")
+  press(await element("feat/login's count", `[data-branch-row="feat/login"] [data-session-count]`))
   await element("the sessions drawer", '[data-drawer="sessions"] [data-session-list]')
   const menu = await openableMenu(byId, "S9")
   report["terminalMenu"] = menu
@@ -1040,7 +1060,9 @@ async function focusTipChecks(drawer: () => HTMLElement, checks: Checks, report:
  */
 async function recordGoneChecks(byId: Map<string, string>, checks: Checks) {
   log("live: D2's record gone, Open session greyed out")
-  press(await element("feat/inside's count", `[data-task-row="feat/inside"] [data-session-count]`))
+  press(
+    await element("feat/inside's count", `[data-branch-row="feat/inside"] [data-session-count]`)
+  )
   await waitFor("D2 to be marked record gone", () => {
     const row = rowsInView(byId, sessionsDrawer()).find((entry) => entry.label === "D2")?.row
     return (row?.querySelector('[data-session-flag="record-gone"]') ?? null) !== null
@@ -1079,9 +1101,9 @@ async function waitForRow(
 }
 
 /**
- * A task page's Sessions tab: the list the task's drawer shows (the same rows, in the same
+ * A branch page's Sessions tab: the list the branch's drawer shows (the same rows, in the same
  * group, each with its menu), the tab's count (the list's), the way to all of the repository's
- * sessions; and for a task with no sessions, the empty state and a count of 0.
+ * sessions; and for a branch with no sessions, the empty state and a count of 0.
  */
 async function sessionsTabChecks(
   router: AnyRouter,
@@ -1096,7 +1118,7 @@ async function sessionsTabChecks(
 
   log("app: feat/login's Sessions tab, against its drawer")
   await within(
-    "the navigation to app's tasks",
+    "the navigation to app's branches",
     router.navigate({ to: "/repos/$repoId", params: { repoId: app } }),
     WAIT_MS
   )
@@ -1105,16 +1127,16 @@ async function sessionsTabChecks(
   await closePopups()
   // Its hover card names its sessions (a count and when last active); the Info tab, checked
   // below, does not (the Sessions tab beside it counts them).
-  const taskLink = await element("feat/login's link", '[data-task-link="feat/login"]')
-  hover(taskLink)
+  const branchLink = await element("feat/login's link", '[data-branch-link="feat/login"]')
+  hover(branchLink)
   const inCard = await pollUntil(
-    () => one('[data-task-card="feat/login"] [data-sessions-fact]') !== null,
+    () => one('[data-branch-card="feat/login"] [data-sessions-fact]') !== null,
     5000
   )
-  leave(taskLink)
+  leave(branchLink)
   await closePopups()
-  await waitFor("the hover card to close", () => one("[data-task-card]") === null, 5000)
-  press(await element("feat/login's count", `[data-task-row="feat/login"] [data-session-count]`))
+  await waitFor("the hover card to close", () => one("[data-branch-card]") === null, 5000)
+  press(await element("feat/login's count", `[data-branch-row="feat/login"] [data-session-count]`))
   await element("the sessions drawer", '[data-drawer="sessions"] [data-session-row]')
   await frames()
   const inDrawer = labelled(sessionsDrawer())
@@ -1122,13 +1144,13 @@ async function sessionsTabChecks(
   await within(
     "the navigation to feat/login's Sessions tab",
     router.navigate({
-      to: "/repos/$repoId/task",
+      to: "/repos/$repoId/branch",
       params: { repoId: app },
       search: { branch: "feat/login", tab: "sessions" },
     }),
     WAIT_MS
   )
-  const tab = '[data-task-sessions="feat/login"]'
+  const tab = '[data-branch-sessions="feat/login"]'
   await element("the tab's rows", `${tab} [data-session-row]`)
   await frames()
   const inTab = labelled(one(tab) ?? document.body)
@@ -1137,9 +1159,9 @@ async function sessionsTabChecks(
     (row) => row.querySelector("[data-row-menu]") !== null
   )
   report["sessionsTab"] = { inDrawer, inTab, listed, tabCount, menus }
-  checks["sessionsTab: the same sessions as the task's drawer, each with its menu"] =
+  checks["sessionsTab: the same sessions as the branch's drawer, each with its menu"] =
     inDrawer.length > 0 && same("sessions tab rows", inTab, inDrawer) && menus
-  checks["sessionsTab: its count is the task's"] =
+  checks["sessionsTab: its count is the branch's"] =
     listed !== undefined && same("sessions tab count", tabCount, listed)
   const allLink = () => one(`${tab} [data-action="all-sessions"]`)
   checks["sessionsTab: it leads to all of the repository's sessions"] = allLink() !== null
@@ -1157,29 +1179,29 @@ async function sessionsTabChecks(
     one('[data-tab="sessions"] .tabular-nums')?.textContent === "0" &&
     all(`${scope} [data-session-row]`).length === 0 &&
     one(`${scope} [data-state="empty"]`) !== null
-  // Control for the quiet task's check below: the same judgement here, on a task with sessions.
+  // Control for the quiet branch's check below: the same judgement here, on a branch with sessions.
   checks["sessionsTab: the 'none' judgement sees feat/login's sessions"] = !saysNone(tab)
 
   log("app: feat/login's Info tab, with no sessions line")
   press(await element("the Info tab", '[data-tab="info"]'))
-  await element("its details", '[data-task-info="feat/login"] [data-info-part="facts"] dt')
-  const inInfo = one("[data-task-info] [data-sessions-fact]") !== null
+  await element("its details", '[data-branch-info="feat/login"] [data-info-part="facts"] dt')
+  const inInfo = one("[data-branch-info] [data-sessions-fact]") !== null
   report["sessionsFact"] = { inCard, inInfo }
   checks["infoTab: no sessions line among the details (the tab beside counts them)"] = !inInfo
-  // Control: the same look, in the task's hover card, finds the line.
+  // Control: the same look, in the branch's hover card, finds the line.
   checks["infoTab: the sessions line's control finds it in the hover card"] = inCard
 
-  log("app: a task with no sessions, its Sessions tab")
+  log("app: a branch with no sessions, its Sessions tab")
   await within(
-    "the navigation to a quiet task's Sessions tab",
+    "the navigation to a quiet branch's Sessions tab",
     router.navigate({
-      to: "/repos/$repoId/task",
+      to: "/repos/$repoId/branch",
       params: { repoId: app },
       search: { branch: args.quietBranch, tab: "sessions" },
     }),
     WAIT_MS
   )
-  const quiet = `[data-task-sessions="${attr(args.quietBranch)}"]`
+  const quiet = `[data-branch-sessions="${attr(args.quietBranch)}"]`
   await element("the empty state", `${quiet} [data-state="empty"]`)
   const counted = await pollUntil(
     () => one('[data-tab="sessions"] .tabular-nums')?.textContent === "0",
@@ -1189,14 +1211,14 @@ async function sessionsTabChecks(
     count: one('[data-tab="sessions"] .tabular-nums')?.textContent,
     rows: all(`${quiet} [data-session-row]`).length,
   }
-  checks["sessionsTab: a task with none says so, and counts 0"] = counted && saysNone(quiet)
+  checks["sessionsTab: a branch with none says so, and counts 0"] = counted && saysNone(quiet)
 }
 
 async function liveChecks(router: AnyRouter, args: SessionsUiArgs, checks: Checks, report: Report) {
   const byId = new Map(Object.entries(args.ids).map(([label, id]) => [id, label] as const))
   const app = await repoIdOf(args.repos.app)
   await within(
-    "the navigation to app's tasks",
+    "the navigation to app's branches",
     router.navigate({ to: "/repos/$repoId", params: { repoId: String(app) } }),
     WAIT_MS
   )
@@ -1216,7 +1238,7 @@ async function liveChecks(router: AnyRouter, args: SessionsUiArgs, checks: Check
     OUTSIDE_MS
   )
   timings["scanToCountMs"] = Math.round(performance.now() - from)
-  checks["live: a finished scan shows on the task list by itself"] = true
+  checks["live: a finished scan shows on the branch list by itself"] = true
 
   log("live: a branch renamed from outside")
   from = performance.now()
@@ -1224,10 +1246,10 @@ async function liveChecks(router: AnyRouter, args: SessionsUiArgs, checks: Check
   await waitFor(
     "the renamed branch and its session among the gone ones",
     () =>
-      taskRow("feat/old-renamed") !== null &&
-      taskRow("feat/old") === null &&
+      branchRow("feat/old-renamed") !== null &&
+      branchRow("feat/old") === null &&
       one("[data-session-leftovers]")?.dataset["sessionLeftovers"] ===
-        `${args.first.withoutTask.length},${Object.keys(args.first.goneBranches).length + 1}`,
+        `${args.first.withoutBranch.length},${Object.keys(args.first.goneBranches).length + 1}`,
     OUTSIDE_MS
   )
   timings["renameToCountsMs"] = Math.round(performance.now() - from)
@@ -1239,12 +1261,15 @@ async function liveChecks(router: AnyRouter, args: SessionsUiArgs, checks: Check
   await cue("remove-worktree")
   await waitFor(
     "feat/doomed-wt to be checked out nowhere",
-    () => taskRow("feat/doomed-wt")?.dataset["locationPath"] === "",
+    () => branchRow("feat/doomed-wt")?.dataset["locationPath"] === "",
     OUTSIDE_MS
   )
   timings["worktreeToListMs"] = Math.round(performance.now() - from)
   press(
-    await element("feat/doomed-wt's count", `[data-task-row="feat/doomed-wt"] [data-session-count]`)
+    await element(
+      "feat/doomed-wt's count",
+      `[data-branch-row="feat/doomed-wt"] [data-session-count]`
+    )
   )
   const drawer = () => one('[data-drawer="sessions"]') ?? document.body
   const s8 = await waitForRow(byId, "S8", drawer)
@@ -1480,20 +1505,20 @@ async function bulkChecks(
   const numbers: Record<string, unknown> = { sessions: args.bulk.sessions }
   report["bulk"] = numbers
 
-  log(`bulk: the task list of a repository with ${args.bulk.sessions} sessions`)
+  log(`bulk: the branch list of a repository with ${args.bulk.sessions} sessions`)
   let from = performance.now()
   await within(
     "the navigation to the big repository",
     router.navigate({ to: "/repos/$repoId", params: { repoId: String(big) } }),
     WAIT_MS
   )
-  await waitFor("its session counts", () => countOf(args.bulk.biggestTask) !== undefined, 60_000)
-  numbers["taskListCountsMs"] = Math.round(performance.now() - from)
-  checks["bulk: the task list's counts"] =
+  await waitFor("its session counts", () => countOf(args.bulk.biggestBranch) !== undefined, 60_000)
+  numbers["branchListCountsMs"] = Math.round(performance.now() - from)
+  checks["bulk: the branch list's counts"] =
     same(
       "biggest",
-      Number(countOf(args.bulk.biggestTask)),
-      args.bulk.tasks[args.bulk.biggestTask]
+      Number(countOf(args.bulk.biggestBranch)),
+      args.bulk.branches[args.bulk.biggestBranch]
     ) &&
     same(
       "big total",
@@ -1502,12 +1527,12 @@ async function bulkChecks(
     ) &&
     cachedList(queryClient, big).every((data) => data === undefined)
 
-  log("bulk: the biggest task's drawer")
+  log("bulk: the biggest branch's drawer")
   from = performance.now()
   press(
     await element(
-      "the biggest task's count",
-      `[data-task-row="${attr(args.bulk.biggestTask)}"] [data-session-count]`
+      "the biggest branch's count",
+      `[data-branch-row="${attr(args.bulk.biggestBranch)}"] [data-session-count]`
     )
   )
   await element("its rows", '[data-drawer="sessions"] [data-session-row]')
@@ -1528,11 +1553,11 @@ async function bulkChecks(
     rowsInPageAtEnd: drawerEnd,
     elementsInDrawer: one('[data-drawer="sessions"]')?.querySelectorAll("*").length,
   }
-  checks["bulk: the drawer of a task with hundreds of sessions keeps few rows in the page"] =
-    listTotal === args.bulk.tasks[args.bulk.biggestTask] && drawerTop <= 40 && drawerEnd <= 40
+  checks["bulk: the drawer of a branch with hundreds of sessions keeps few rows in the page"] =
+    listTotal === args.bulk.branches[args.bulk.biggestBranch] && drawerTop <= 40 && drawerEnd <= 40
   await closePopups()
 
-  log("bulk: every session of it, by task (asked for afresh)")
+  log("bulk: every session of it, by branch (asked for afresh)")
   // The drawer asked for the list already: drop it, so the page's time includes asking.
   queryClient.removeQueries({
     predicate: (query) =>
@@ -1544,7 +1569,7 @@ async function bulkChecks(
     router.navigate({
       to: "/repos/$repoId/sessions",
       params: { repoId: String(big) },
-      search: { view: "tasks" },
+      search: { view: "branches" },
     }),
     WAIT_MS
   )
@@ -1583,7 +1608,7 @@ async function bulkChecks(
     lastGroupShown &&
     end.scrollTop > middle.scrollTop
 
-  log("bulk: to a task and back, the list where it was")
+  log("bulk: to a branch and back, the list where it was")
   wheelTo(view, Math.round(view.scrollHeight / 3))
   await frames(4)
   // Measured after a reader's scroll has settled: where the keeper has the reader now.
@@ -1594,22 +1619,22 @@ async function bulkChecks(
   if (anchor === undefined) throw new Error("no row in view")
   const anchorKey = anchor.dataset["scrollKey"] ?? ""
   const anchorTop = anchor.getBoundingClientRect().top
-  // To a task's page (a group's head links there; which heads are in view depends on where
+  // To a branch's page (a group's head links there; which heads are in view depends on where
   // the list is), then back the way a person would come.
   await within(
-    "the navigation to a task",
+    "the navigation to a branch",
     router.navigate({
-      to: "/repos/$repoId/task",
+      to: "/repos/$repoId/branch",
       params: { repoId: String(big) },
-      search: { branch: args.bulk.biggestTask },
+      search: { branch: args.bulk.biggestBranch },
     }),
     WAIT_MS
   )
-  await element("the task's page", '[data-state="ready"] [data-action="back"]')
+  await element("the branch's page", '[data-state="ready"] [data-action="back"]')
   await frames(3)
-  // The task's back arrow goes to the task list; its top bar leads to the sessions again.
+  // The branch's back arrow goes to the branch list; its top bar leads to the sessions again.
   press(await element("the way back", "[data-back]"))
-  press(await element("the task list's Sessions", '[data-action="open-sessions"]'))
+  press(await element("the branch list's Sessions", '[data-action="open-sessions"]'))
   await waitFor(
     "the same row back where it was",
     () => {

@@ -25,7 +25,7 @@ type Props = {
   now: number
 }
 
-/** The tasks whose earlier history was asked for, so it is there again on coming back. */
+/** The branches whose earlier history was asked for, so it is there again on coming back. */
 const sharedShown = new Set<string>()
 
 /** The row a commit id (perhaps a short one, from the URL) names in a part, with its mark's target. */
@@ -35,7 +35,7 @@ function find(pages: Pages, id: string) {
 }
 
 /**
- * One part of the list (the task's own commits, the history it shares with the base, or a
+ * One part of the list (the branch's own commits, the history it shares with the base, or a
  * branch's whole history), a card of rows a page at a time. While its first page is read it
  * shows rows of the same shape; while a next page is read, the row that asked for it gives
  * way to rows of the same shape, so the row above it (where a click on it was held) stays.
@@ -126,7 +126,7 @@ function CommitPart({
 }
 
 /**
- * A task's Commits tab: what its branch has that the base does not, newest first, with the
+ * A branch's Commits tab: what its branch has that the base does not, newest first, with the
  * history it shares with the base a click away; the base's own branch (or any branch of a
  * repository without a base) lists its history. A click on a commit shows it over the list,
  * which stays as it was underneath, so going back finds the same rows where they were.
@@ -167,7 +167,7 @@ export function CommitsTab({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={commit !== undefined}>
         <PageView
           memoryKey={`commits\u0000${repositoryId}\u0000${plan.branch}`}
-          // 12px in, not a page's 16: the cards start where the task page's tabs above do (its
+          // 12px in, not a page's 16: the cards start where the branch page's tabs above do (its
           // rows keep the changed-file lists' line). The widest stays 1200px, as on a page.
           className="max-w-[1224px] gap-2.5 px-3 pt-2.5"
           data-commit-list={plan.branch}

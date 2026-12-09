@@ -7,11 +7,8 @@ import { Dot } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { pullRequestState } from "@/features/operations/model"
-import { PathLabel } from "@/features/paths/PathLabel"
-import { exactTime, sessionCount } from "@/features/sessions/model"
 import {
-  type TaskRow,
+  type BranchRow,
   changeTotal,
   describeAgainstBase,
   describeCounts,
@@ -20,7 +17,10 @@ import {
   noteFirstLine,
   relativeTime,
   shortId,
-} from "@/features/tasks/model"
+} from "@/features/branches/model"
+import { pullRequestState } from "@/features/operations/model"
+import { PathLabel } from "@/features/paths/PathLabel"
+import { exactTime, sessionCount } from "@/features/sessions/model"
 import type { LocationOverview } from "@/lib/bindings/LocationOverview"
 import type { SessionGroup } from "@/lib/bindings/SessionGroup"
 import type { StatusCounts } from "@/lib/bindings/StatusCounts"
@@ -33,7 +33,7 @@ export const countsAttribute = (counts: StatusCounts | null | undefined) =>
     : `${counts.staged},${counts.unstaged},${counts.untracked},${counts.conflicted}`
 
 /**
- * Where a task is checked out, short: the main checkout by name, any other by its last
+ * Where a branch is checked out, short: the main checkout by name, any other by its last
  * folder; the whole path on hover, copied on click. A directory that is gone is struck
  * through; a locked worktree has a lock whose tooltip says why.
  */
@@ -48,7 +48,7 @@ export function Where({
   if (entry === undefined)
     return (
       <span className={cn("truncate text-xs text-faint", className)}>
-        {t("tasks.where.notCheckedOut")}
+        {t("branches.where.notCheckedOut")}
       </span>
     )
   const { location } = entry
@@ -63,7 +63,7 @@ export function Where({
       />
       {gone && (
         <Badge variant="warn" data-badge="directory-missing">
-          {t("tasks.where.missing")}
+          {t("branches.where.missing")}
         </Badge>
       )}
       {location.locked !== null && (
@@ -71,7 +71,7 @@ export function Where({
           <TooltipTrigger
             render={
               <span
-                aria-label={t("tasks.where.locked")}
+                aria-label={t("branches.where.locked")}
                 className="inline-flex shrink-0 rounded-xs"
               />
             }
@@ -80,8 +80,8 @@ export function Where({
           </TooltipTrigger>
           <TooltipContent>
             {location.locked === ""
-              ? t("tasks.where.locked")
-              : t("tasks.where.lockedWhy", { reason: location.locked })}
+              ? t("branches.where.locked")
+              : t("branches.where.lockedWhy", { reason: location.locked })}
           </TooltipContent>
         </Tooltip>
       )}
@@ -102,7 +102,7 @@ export function ChangesSummary({ entry }: { entry: LocationOverview | undefined 
       <Tooltip>
         <TooltipTrigger render={<span className="flex items-center gap-1.5 text-xs text-err" />}>
           <Dot tone="err" label={t("common.notice.error")} />
-          {t("tasks.changes.statusFailed")}
+          {t("branches.changes.statusFailed")}
         </TooltipTrigger>
         <TooltipContent className="max-w-96 whitespace-pre-wrap">
           {entry.statusError}
@@ -110,9 +110,9 @@ export function ChangesSummary({ entry }: { entry: LocationOverview | undefined 
       </Tooltip>
     )
   if (entry.counts === null)
-    return <span className="text-xs text-faint">{t("tasks.changes.noWorkingTree")}</span>
+    return <span className="text-xs text-faint">{t("branches.changes.noWorkingTree")}</span>
   const total = changeTotal(entry.counts)
-  if (total === 0) return <span className="text-xs text-faint">{t("tasks.counts.clean")}</span>
+  if (total === 0) return <span className="text-xs text-faint">{t("branches.counts.clean")}</span>
   const { conflicted } = entry.counts
   return (
     <Tooltip>
@@ -127,10 +127,10 @@ export function ChangesSummary({ entry }: { entry: LocationOverview | undefined 
           />
         }
       >
-        {conflicted > 0 && <Dot tone="err" label={t("tasks.changes.conflictsLabel")} />}
+        {conflicted > 0 && <Dot tone="err" label={t("branches.changes.conflictsLabel")} />}
         {conflicted > 0
-          ? t("tasks.changes.conflicts", { count: conflicted })
-          : t("tasks.changes.files", { count: total })}
+          ? t("branches.changes.conflicts", { count: conflicted })
+          : t("branches.changes.files", { count: total })}
       </TooltipTrigger>
       <TooltipContent>{describeCounts(entry.counts)}</TooltipContent>
     </Tooltip>
@@ -173,7 +173,7 @@ export const FACTS_GRID =
 export function ChangesFact({ entry }: { entry: LocationOverview }) {
   const { t } = useTranslation()
   return (
-    <Fact label={t("tasks.facts.changes")}>
+    <Fact label={t("branches.facts.changes")}>
       {entry.counts !== null && entry.statusError === null ? (
         <span data-changes-fact>{describeCounts(entry.counts)}</span>
       ) : (
@@ -184,14 +184,14 @@ export function ChangesFact({ entry }: { entry: LocationOverview }) {
 }
 
 /**
- * What a task row keeps out of sight: how it stands against the base and its upstream,
+ * What a branch row keeps out of sight: how it stands against the base and its upstream,
  * its last commit, where it is checked out, the agent sessions that worked on it and the
  * first line of its note. Shown in the row's hover card and in the details drawer, where the checkout's whole
- * path is written out; and on the task page's Info tab (`onPage`), where the checkout is shown
+ * path is written out; and on the branch page's Info tab (`onPage`), where the checkout is shown
  * short like every path on a page (whole on hover, copied on click) and a `git status` that
  * failed says so.
  */
-export function TaskFacts({
+export function BranchFacts({
   row,
   baseName,
   now,
@@ -199,7 +199,7 @@ export function TaskFacts({
   showNote = true,
   onPage = false,
 }: {
-  row: TaskRow
+  row: BranchRow
   baseName: string | undefined
   now: number
   sessions?: SessionGroup
@@ -213,7 +213,7 @@ export function TaskFacts({
   return (
     <dl className={FACTS_GRID}>
       {onPage && (
-        <Fact label={t("tasks.facts.checkedOut")} top>
+        <Fact label={t("branches.facts.checkedOut")} top>
           <Where entry={location} />
         </Fact>
       )}
@@ -222,18 +222,18 @@ export function TaskFacts({
       ) : (
         location !== undefined &&
         location.counts !== null && (
-          <Fact label={t("tasks.facts.changes")}>{describeCounts(location.counts)}</Fact>
+          <Fact label={t("branches.facts.changes")}>{describeCounts(location.counts)}</Fact>
         )
       )}
       {!row.isBase && branch.againstBase !== null && (
-        <Fact label={t("tasks.facts.againstBase")}>
+        <Fact label={t("branches.facts.againstBase")}>
           <span data-against-base-full>
             {describeAgainstBase(branch.againstBase)}
             {baseName !== undefined && <span className="text-muted-foreground"> · {baseName}</span>}
           </span>
         </Fact>
       )}
-      <Fact label={t("tasks.facts.upstream")}>
+      <Fact label={t("branches.facts.upstream")}>
         <span data-upstream-fact>
           {describeUpstream(branch)}
           {branch.upstream?.ownName === true && (
@@ -242,14 +242,14 @@ export function TaskFacts({
         </span>
       </Fact>
       {branch.pullRequest !== null && (
-        <Fact label={t("tasks.facts.pullRequest")}>
+        <Fact label={t("branches.facts.pullRequest")}>
           <span data-pull-request-fact={branch.pullRequest.number}>
             #{branch.pullRequest.number} · {pullRequestState(branch.pullRequest)}
             <span className="block text-fg">{branch.pullRequest.title}</span>
           </span>
         </Fact>
       )}
-      <Fact label={t("tasks.facts.lastCommit")}>
+      <Fact label={t("branches.facts.lastCommit")}>
         <span className="block text-fg">{branch.tipSubject}</span>
         <span className="text-muted-foreground">
           <code className="text-cap">{shortId(branch.tip)}</code> ·{" "}
@@ -257,9 +257,9 @@ export function TaskFacts({
         </span>
       </Fact>
       {!onPage && (
-        <Fact label={t("tasks.facts.checkedOut")}>
+        <Fact label={t("branches.facts.checkedOut")}>
           {location === undefined ? (
-            t("tasks.facts.nowhere")
+            t("branches.facts.nowhere")
           ) : (
             <>
               <span className="block">{locationLabel(location.location)}</span>
@@ -278,7 +278,7 @@ export function TaskFacts({
               <span className="text-muted-foreground">
                 {" "}
                 ·{" "}
-                {t("tasks.facts.lastActive", {
+                {t("branches.facts.lastActive", {
                   time: relativeTime(sessions.lastActiveAt / 1000, now),
                 })}
                 <span className="block">{exactTime(sessions.lastActiveAt)}</span>
@@ -288,7 +288,7 @@ export function TaskFacts({
         </Fact>
       )}
       {noteLine !== undefined && noteLine.line !== "" && (
-        <Fact label={t("tasks.facts.note")}>
+        <Fact label={t("branches.facts.note")}>
           <span className="text-fg" data-note-line={noteLine.more ? "more" : "all"}>
             {noteLine.more ? `${noteLine.line}…` : noteLine.line}
           </span>
@@ -299,10 +299,10 @@ export function TaskFacts({
 }
 
 /**
- * The task's name, opening its changes on click, with everything the row does not show in
+ * The branch's name, opening its changes on click, with everything the row does not show in
  * a card on hover or keyboard focus.
  */
-export function TaskLink({
+export function BranchLink({
   row,
   repositoryId,
   baseName,
@@ -310,7 +310,7 @@ export function TaskLink({
   sessions,
   className,
 }: {
-  row: TaskRow
+  row: BranchRow
   repositoryId: number
   baseName: string | undefined
   now: number
@@ -325,10 +325,10 @@ export function TaskLink({
         delay={500}
         render={
           <Link
-            to="/repos/$repoId/task"
+            to="/repos/$repoId/branch"
             params={{ repoId: String(repositoryId) }}
             search={{ branch: branch.name }}
-            data-task-link={branch.name}
+            data-branch-link={branch.name}
             className={cn(
               "min-w-0 truncate rounded-xs font-medium tracking-[-0.005em] text-fg decoration-faint underline-offset-[3px] hover:underline",
               className
@@ -338,11 +338,11 @@ export function TaskLink({
       >
         {branch.name}
       </HoverCardTrigger>
-      <HoverCardContent className="w-96" data-task-card={branch.name}>
+      <HoverCardContent className="w-96" data-branch-card={branch.name}>
         <p className="mb-2.5 border-b border-line-2 pb-2.5 text-sm font-semibold break-all text-fg">
           {branch.name}
         </p>
-        <TaskFacts row={row} baseName={baseName} now={now} sessions={sessions} />
+        <BranchFacts row={row} baseName={baseName} now={now} sessions={sessions} />
       </HoverCardContent>
     </HoverCard>
   )

@@ -100,7 +100,7 @@ pub(super) fn inspect_with_payload(
             if let Some(base) = &snapshot.base {
                 let receiving = match records.remove(&base.branch_name) {
                     Some(record) => Some(reader.branch_state(record, &locations)?),
-                    // The task is itself the base's local copy: nothing to merge into but itself.
+                    // The branch is itself the base's local copy: nothing to merge into but itself.
                     None if base.branch_name == name => Some(branch.clone()),
                     None => None,
                 };

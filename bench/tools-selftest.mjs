@@ -328,7 +328,7 @@ console.log(
   JSON.stringify({
     loginShellGitDiffersFromBarePath: discriminating,
     wrapperCalls,
-    // From launch to the repository page's task list, and to the fake shell's answer.
+    // From launch to the repository page's branch list, and to the fake shell's answer.
     remembering: remembering.map((result) => ({ phase: result.phase, ...result.runner?.timing })),
   })
 )

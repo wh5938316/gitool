@@ -7,7 +7,7 @@
 //!   into the database. It is incremental: a file already read is read again only from
 //!   where it grew, and only the head of a Codex rollout is ever decoded. What it found
 //!   stays when the agents clean their files up.
-//! - [`for_repository`] assigns sessions to a repository's tasks (branches) and locations
+//! - [`for_repository`] assigns sessions to a repository's branches and locations
 //!   (checkouts) when asked, against the worktree and branch lists read from git just
 //!   before. Nothing of that assignment is stored, so repositories added later, worktrees
 //!   removed and branches renamed are reflected as they are; only a binding made by hand is.
@@ -249,7 +249,7 @@ pub struct ScanStatus {
     pub last: Option<ScanSummary>,
 }
 
-/// A task a session was assigned to by hand.
+/// A branch a session was assigned to by hand.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -301,7 +301,7 @@ pub struct SessionInfo {
     pub deleted_in_app: bool,
     /// Archived in Claude Code Desktop, or in Codex.
     pub archived: bool,
-    /// Assigned to a task by hand; it then appears there and nowhere else.
+    /// Assigned to a branch by hand; it then appears there and nowhere else.
     pub binding: Option<SessionBinding>,
 }
 
@@ -319,13 +319,13 @@ pub struct SessionEntry {
     pub last_at: Option<i64>,
 }
 
-/// The sessions of one task or one location.
+/// The sessions of one branch or one location.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SessionGroup {
-    /// The branch name (tasks) or the location's path (locations); empty for
-    /// `withoutTask`.
+    /// The branch name (branches) or the location's path (locations); empty for
+    /// `withoutBranch`.
     pub key: String,
     pub count: u32,
     /// The latest `lastAt` in the group.
@@ -335,7 +335,7 @@ pub struct SessionGroup {
     pub entries: Vec<SessionEntry>,
 }
 
-/// A repository's sessions, by task and by location.
+/// A repository's sessions, by branch and by location.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -346,14 +346,14 @@ pub struct RepositorySessions {
     /// were asked for.
     pub sessions: Vec<SessionInfo>,
     /// Branches that exist, with the sessions that worked on them.
-    pub tasks: Vec<SessionGroup>,
+    pub branches: Vec<SessionGroup>,
     /// Branches the sessions recorded (or were bound to) that no longer exist.
     pub gone_branches: Vec<SessionGroup>,
     /// Checkouts git lists, with the sessions that ran in them.
     pub locations: Vec<SessionGroup>,
     /// Sessions of this repository that name no usable branch (none recorded, a detached
     /// checkout, or GitButler's workspace branch): only placed by directory.
-    pub without_task: SessionGroup,
+    pub without_branch: SessionGroup,
     /// Sessions of this repository, each counted once.
     pub total: u32,
     /// Time spent reading git (worktrees and branches) and the index, in milliseconds.

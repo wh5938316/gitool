@@ -833,7 +833,7 @@ fn push_is_unavailable_when_it_could_not_or_need_not_go() {
 }
 
 #[test]
-fn a_task_made_from_origin_main_is_pushed_as_not_pushed_yet() {
+fn a_branch_made_from_origin_main_is_pushed_as_not_pushed_yet() {
     let sample = sample();
     // Made the usual ways: both follow origin/main, as git sets them up.
     let work = sample.scratch.path.join("work");
@@ -1242,7 +1242,7 @@ fn a_merge_makes_a_merge_commit_in_the_receiving_folder_whatever_the_configurati
     assert_eq!(
         picture(&work),
         work_before,
-        "the task's own folder is not touched"
+        "the branch's own folder is not touched"
     );
 }
 
@@ -1743,7 +1743,7 @@ fn opening_a_pull_request_pushes_first_then_gives_gh_the_form_safely() {
 }
 
 #[test]
-fn a_pull_request_opens_from_a_task_made_from_origin_main() {
+fn a_pull_request_opens_from_a_branch_made_from_origin_main() {
     let (sample, gh) = github_sample();
     git(
         &sample.app,

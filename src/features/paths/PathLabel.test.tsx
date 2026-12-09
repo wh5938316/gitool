@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { copyText, replaceClipboard } from "@/features/paths/clipboard"
 import { PathLabel, PathTooltip, TextWithPaths } from "@/features/paths/PathLabel"
 
-// What hovering and clicking do runs in a real window: the tasks and tools self-tests.
+// What hovering and clicking do runs in a real window: the branches and tools self-tests.
 // Here: what is on the page before anyone touches it.
 
 /** The text a person sees: the markup without its tags (attributes included). */

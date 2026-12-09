@@ -18,7 +18,7 @@ export const queryKeys = {
   pullRequests: (id: number) => ["repository", id, "pull-requests"] as const,
   /** When the remotes were last fetched. */
   lastFetched: (id: number) => ["repository", id, "last-fetched"] as const,
-  /** What the actions of a task's menu would do, asked when the menu opens. */
+  /** What the actions of a branch's menu would do, asked when the menu opens. */
   menuPreviews: (id: number, branch: string) =>
     ["repository", id, "menu-previews", branch] as const,
   locationStatus: (path: string) => ["location", path, "status"] as const,
@@ -28,7 +28,7 @@ export const queryKeys = {
    */
   uncommitted: (path: string) => ["location", path, "uncommitted"] as const,
   /**
-   * A task's commits (features/commits/queries.ts): the key that says when a list may have
+   * A branch's commits (features/commits/queries.ts): the key that says when a list may have
    * changed, asked again with every overview read (`stamp`), and the pages, under that key, so
    * a branch, base or push target moving reads them again and an edited file does not.
    */

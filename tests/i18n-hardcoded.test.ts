@@ -27,7 +27,7 @@ const CHECKED = [
   "src/features/sessions",
   "src/features/settings",
   "src/features/staging",
-  "src/features/tasks",
+  "src/features/branches",
   "src/features/update",
 ]
 

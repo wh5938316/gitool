@@ -7,7 +7,7 @@
 // 1. Builds the sample afresh (bench/make-sessions-sample.mjs; the run changes it).
 // 2. `first`: the page points the scan roots at the sample's folders (the defaults are a
 //    real person's and are never scanned here), adds the repositories, scans, and compares
-//    the scan's counts and every task and location group with the manifest; binds a
+//    the scan's counts and every branch and location group with the manifest; binds a
 //    session by hand and undoes it; scans again and checks that nothing was read.
 // 3. The runner changes the folders as agents and people would: a transcript grows (its
 //    half-written last line is finished and a branch switch follows), one is deleted, one

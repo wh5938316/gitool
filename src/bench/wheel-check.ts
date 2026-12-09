@@ -6,13 +6,13 @@ import { nextFrame, recordFrames, type FrameStats } from "@/bench/measure"
 import { animationsEnded, pollUntil, seconds, within } from "@/bench/wait"
 import { stopWatchingModals } from "@/components/modal-state"
 import { setPreference } from "@/features/appearance/preferences"
+import { detailDiffView } from "@/features/branches/detail-probe"
 import { holdsStats, stopWatchingInnerScrollers } from "@/features/scroll/holds"
 import { stopWatchingTheReader } from "@/features/scroll/reader"
-import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
 
 /**
- * The `wheel` self-test: how smoothly a real diff scrolls on the task page, inside the app's
+ * The `wheel` self-test: how smoothly a real diff scrolls on the branch page, inside the app's
  * shell (sidebar, top bar, the page's watchers all there), when every frame's scroll comes
  * with a wheel event, as a person's does. The diff benchmark sets `scrollTop` with no event,
  * so what the page does on each wheel event (marking inner scrollers, watching the reader)
@@ -21,7 +21,7 @@ import { backend } from "@/lib/backend"
  * Frame times are reported, not judged.
  */
 export type WheelArgs = {
-  /** bench/make-sample.mjs's repository: uncommitted changes, so the base task shows them. */
+  /** bench/make-sample.mjs's repository: uncommitted changes, so the base branch shows them. */
   repo: string
   off: Array<"holds" | "reader" | "modal">
   /**
@@ -119,11 +119,11 @@ async function run(
   const repository = (await backend.repoList()).find((each) => each.path === args.repo)
   if (repository === undefined) throw new Error("the sample is not registered")
 
-  log("opening its base task")
+  log("opening its base branch")
   await within(
-    "the navigation to the base task",
+    "the navigation to the base branch",
     router.navigate({
-      to: "/repos/$repoId/task",
+      to: "/repos/$repoId/branch",
       params: { repoId: String(repository.id) },
       search: { branch: "main" },
     }),

@@ -11,9 +11,9 @@ import type { SkipCounts } from "@/lib/bindings/SkipCounts"
 
 /** Session labels (S1, D2, C1, ...) per group key. */
 type Groups = {
-  tasks: Record<string, Array<string>>
+  branches: Record<string, Array<string>>
   goneBranches: Record<string, Array<string>>
-  withoutTask: Array<string>
+  withoutBranch: Array<string>
   locations: Record<string, Array<string>>
 }
 
@@ -149,7 +149,7 @@ function checkGroups(
     Object.fromEntries(
       groups.map((group) => [group.key, labelsIn(result, group, byId)] as const).toSorted(byKey)
     )
-  let ok = same(`${name}.tasks`, asRecord(result.tasks), sortedGroups(expected.tasks))
+  let ok = same(`${name}.branches`, asRecord(result.branches), sortedGroups(expected.branches))
   ok =
     same(
       `${name}.goneBranches`,
@@ -158,20 +158,21 @@ function checkGroups(
     ) && ok
   ok =
     same(
-      `${name}.withoutTask`,
-      labelsIn(result, result.withoutTask, byId),
-      expected.withoutTask.toSorted(byText)
+      `${name}.withoutBranch`,
+      labelsIn(result, result.withoutBranch, byId),
+      expected.withoutBranch.toSorted(byText)
     ) && ok
   ok = same(`${name}.locations`, asRecord(result.locations), sortedGroups(expected.locations)) && ok
   // The counts-only answer has the same numbers and nothing else.
-  ok = same(`${name}.counts.tasks`, countsOf(counts.tasks), countsOf(result.tasks)) && ok
+  ok = same(`${name}.counts.branches`, countsOf(counts.branches), countsOf(result.branches)) && ok
   ok =
     same(`${name}.counts.locations`, countsOf(counts.locations), countsOf(result.locations)) && ok
   ok = same(`${name}.counts.total`, counts.total, result.total) && ok
   ok =
     same(
       `${name}.counts.empty`,
-      counts.sessions.length + counts.tasks.reduce((sum, group) => sum + group.entries.length, 0),
+      counts.sessions.length +
+        counts.branches.reduce((sum, group) => sum + group.entries.length, 0),
       0
     ) && ok
   return ok
@@ -251,7 +252,7 @@ async function firstPhase(args: SessionsArgs, checks: Checks, report: Record<str
   const list = await ask("the session list", backend.sessionList(repos.app))
   const counts = await ask("the session counts", backend.sessionCounts(repos.app))
   report["queryMs"] = { list: list.queryMs, counts: counts.queryMs, gitMs: counts.gitMs }
-  checks["groups: app's tasks, gone branches and locations"] = checkGroups(
+  checks["groups: app's branches, gone branches and locations"] = checkGroups(
     "first",
     list,
     counts,
@@ -282,8 +283,8 @@ async function firstPhase(args: SessionsArgs, checks: Checks, report: Record<str
   await ask("binding S1 to lib", backend.sessionBind(s1.key, repos.lib, "main"))
   const movedApp = await ask("app after binding", backend.sessionList(repos.app))
   const movedLib = await ask("lib after binding", backend.sessionList(repos.lib))
-  const libMain = movedLib.tasks.find((group) => group.key === "main")
-  checks["binding: a bound session leaves app and joins lib's task"] =
+  const libMain = movedLib.branches.find((group) => group.key === "main")
+  checks["binding: a bound session leaves app and joins lib's branch"] =
     info(movedApp, args, "S1") === undefined &&
     libMain !== undefined &&
     labelsIn(movedLib, libMain, byId).includes("S1") &&

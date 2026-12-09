@@ -1,4 +1,4 @@
-// Runs the `commits` self-test (src/bench/commits-check.ts): a task's Commits tab on screen,
+// Runs the `commits` self-test (src/bench/commits-check.ts): a branch's Commits tab on screen,
 // against bench/make-commits-sample.mjs's repository:
 //
 //   pnpm tauri build --no-bundle

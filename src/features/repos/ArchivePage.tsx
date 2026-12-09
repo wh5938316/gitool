@@ -36,6 +36,8 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
+import { relativeTime } from "@/features/branches/model"
+import { useNow } from "@/features/branches/use-now"
 import { messageOf } from "@/features/diff/load"
 import { PathLabel } from "@/features/paths/PathLabel"
 import {
@@ -43,8 +45,6 @@ import {
   useDeleteRepository,
   useRestoreRepository,
 } from "@/features/repos/queries"
-import { relativeTime } from "@/features/tasks/model"
-import { useNow } from "@/features/tasks/use-now"
 import type { Repository } from "@/lib/bindings/Repository"
 
 /**

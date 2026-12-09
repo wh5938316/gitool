@@ -20,7 +20,7 @@ const ICONS = {
 } as const
 
 /**
- * A task's pull request as a small mark after its name: its number, its state as an icon
+ * A branch's pull request as a small mark after its name: its number, its state as an icon
  * and in words on hover with its title; a click opens it on GitHub.
  */
 export function PullRequestMark({

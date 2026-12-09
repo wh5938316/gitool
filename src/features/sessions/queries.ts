@@ -17,7 +17,7 @@ import type { TerminalApp } from "@/lib/bindings/TerminalApp"
 const keepPrevious = (repositoryId: number) => (previous: RepositorySessions | undefined) =>
   previous?.repositoryId === repositoryId ? previous : undefined
 
-/** How many sessions each task and checkout has: cheap, for the task list. */
+/** How many sessions each branch and checkout has: cheap, for the branch list. */
 export function useSessionCounts(repositoryId: number, shape: string | undefined) {
   return useQuery({
     queryKey: queryKeys.sessionCounts(repositoryId, shape ?? ""),
@@ -39,7 +39,7 @@ export function useSessionList(repositoryId: number, shape: string | undefined, 
   })
 }
 
-/** Binds a session to a task by hand, or (branch null) lets it be placed automatically again. */
+/** Binds a session to a branch by hand, or (branch null) lets it be placed automatically again. */
 export function useBindSession(repositoryId: number) {
   const client = useQueryClient()
   return useMutation({

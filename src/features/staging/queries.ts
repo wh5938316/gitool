@@ -4,7 +4,7 @@ import { queryKeys } from "@/features/repos/query"
 import { backend } from "@/lib/backend"
 
 /**
- * A checkout's uncommitted changes and what of them is staged. Read when the task page opens
+ * A checkout's uncommitted changes and what of them is staged. Read when the branch page opens
  * (its tab counts the files), on focus like every git read, after each tick (the staging
  * controller asks), and when the file watcher reports a change to the checkout or to the
  * repository's refs (features/live/refresh.ts). The answer on screen stays while it is read again.

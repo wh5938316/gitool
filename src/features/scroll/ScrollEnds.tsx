@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils"
  * from under it (unless it has the pointer or the focus). A press scrolls smoothly (at once
  * when motion is reduced) as the reader's own scroll. Its state is the capsule's own: the
  * page under it never re-renders for it, and it never changes the page's height. Placed in
- * the nearest positioned box around `scroller`: a page's view, or the diff of a task's page
+ * the nearest positioned box around `scroller`: a page's view, or the diff of a branch's page
  * (whose scroller is the diff viewer's own; the capsule only lies over it and scrolls it).
  */
 export function ScrollEnds({ scroller }: { scroller: HTMLElement | null }) {

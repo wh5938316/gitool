@@ -1,7 +1,7 @@
-// Builds a throwaway repository with tasks checked out in every kind of place, for the
-// `tasks` self-test, and writes what it built to <target-dir>/manifest.json:
+// Builds a throwaway repository with branches checked out in every kind of place, for the
+// `branches` self-test, and writes what it built to <target-dir>/manifest.json:
 //
-//   node bench/make-tasks-sample.mjs <target-dir> [--bulk-branches N] [--long]
+//   node bench/make-branches-sample.mjs <target-dir> [--bulk-branches N] [--long]
 //
 // Layout under <target-dir>:
 //   origin.git            bare remote; `repo` is cloned from it, so origin/HEAD is known
@@ -34,7 +34,9 @@ const { positionals, values } = parseArgs({
   },
 })
 if (positionals[0] === undefined) {
-  console.error("usage: node bench/make-tasks-sample.mjs <target-dir> [--bulk-branches N] [--long]")
+  console.error(
+    "usage: node bench/make-branches-sample.mjs <target-dir> [--bulk-branches N] [--long]"
+  )
   process.exit(2)
 }
 const BULK = Number(values["bulk-branches"])
@@ -252,7 +254,7 @@ write(doomed, "x.txt", "x\n")
 commit(doomed, "doomed")
 mkdirSync(join(root, "plain"))
 mkdirSync(join(repo, "src/deep/er"), { recursive: true })
-// A second repository with a long name: two tasks, one with changes.
+// A second repository with a long name: two branches, one with changes.
 const longRepository = join(root, LONG_REPOSITORY)
 if (LONG) {
   mkdirSync(longRepository)
@@ -309,7 +311,7 @@ const manifest = {
   notARepository: join(root, "plain"),
   doomed,
   branches,
-  // Every location, with the counts the task list must show (null: no working tree).
+  // Every location, with the counts the branch list must show (null: no working tree).
   locations: [
     { path: repo, branch: "main", counts: counts(2, 1, 2, 0) },
     { path: wt("login"), branch: "feat/login", counts: counts(1, 1, 3, 0) },

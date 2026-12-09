@@ -11,7 +11,7 @@
 //
 // app's branches (the base is origin/main):
 //   main               120 commits from a first one ("Start the ledger"), all pushed: the base
-//                      task's list runs to three pages and ends at the first commit
+//                      branch's list runs to three pages and ends at the first commit
 //   feat/ledger        7 commits of its own, checked out nowhere. Its upstream is
 //                      origin/feat/ledger, which has the first two; after them come a merge
 //                      of topic/rates (2 commits), a commit whose author's name is Latin-1

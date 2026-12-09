@@ -557,13 +557,13 @@ fn merge(snapshot: &Snapshot, preview: &mut Preview) {
             ));
         }
     }
-    if let Some(task_folder) = &branch.folder
-        && task_folder.present
-        && task_folder.tracked_changes
+    if let Some(branch_folder) = &branch.folder
+        && branch_folder.present
+        && branch_folder.tracked_changes
     {
         preview.warnings.push(format!(
             "{name} has uncommitted changes in {}; they are not part of the merge",
-            folder_name(&task_folder.path)
+            folder_name(&branch_folder.path)
         ));
     }
     // Not offered at all when it would conflict or nobody can tell.
@@ -575,7 +575,7 @@ fn merge(snapshot: &Snapshot, preview: &mut Preview) {
 /// `-c branch.<name>.mergeOptions=`: empties the options that configuration adds to every
 /// merge into `name`. Most can be overridden on the command line, but not `-s`: a configured
 /// `-s ours` would be tried before any strategy given there, and a merge would keep none of
-/// the task's changes.
+/// the branch's changes.
 pub(super) fn no_merge_options(name: &str) -> String {
     format!("branch.{name}.mergeOptions=")
 }

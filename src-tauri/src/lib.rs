@@ -22,7 +22,7 @@ use gitool_core::sessions::{
 };
 use gitool_core::staging::{self, Uncommitted};
 use gitool_core::status::{self, LocationStatus};
-use gitool_core::store::{self, Store, TaskNote};
+use gitool_core::store::{self, BranchNote, Store};
 use gitool_core::terminal::{self, TerminalApp, TerminalChoice};
 use gitool_core::tools::{self, Resolution, Tool, ToolsReport};
 use gitool_core::update::{
@@ -353,7 +353,7 @@ async fn operation_target(
     .await
 }
 
-/// What each operation would do in a repository, side by side (the actions of a task's
+/// What each operation would do in a repository, side by side (the actions of a branch's
 /// menu, asked when it opens). Reads only.
 #[tauri::command]
 async fn operation_previews(
@@ -626,28 +626,31 @@ async fn location_status(path: PathBuf) -> Result<LocationStatus, String> {
     blocking(move || status::location_status(&path)).await
 }
 
-/// The notes people wrote on the tasks of one repository.
+/// The notes people wrote on the branches of one repository.
 #[tauri::command]
-async fn task_notes(app: tauri::AppHandle, repository_id: i64) -> Result<Vec<TaskNote>, String> {
+async fn branch_notes(
+    app: tauri::AppHandle,
+    repository_id: i64,
+) -> Result<Vec<BranchNote>, String> {
     with_store(app, move |store| {
         store
-            .task_notes(repository_id)
+            .branch_notes(repository_id)
             .map_err(|error| error.to_string())
     })
     .await
 }
 
-/// Saves the note on a task; an empty one clears it.
+/// Saves the note on a branch; an empty one clears it.
 #[tauri::command]
-async fn task_note_set(
+async fn branch_note_set(
     app: tauri::AppHandle,
     repository_id: i64,
     branch: String,
     description: String,
-) -> Result<Option<TaskNote>, String> {
+) -> Result<Option<BranchNote>, String> {
     with_store(app, move |store| {
         store
-            .set_task_note(repository_id, &branch, &description)
+            .set_branch_note(repository_id, &branch, &description)
             .map_err(|error| error.to_string())
     })
     .await
@@ -717,7 +720,7 @@ async fn diff_fingerprint(repo: PathBuf, target: Option<DiffTarget>) -> Result<S
     blocking(move || diff::fingerprint(&repo, &target.unwrap_or_default())).await
 }
 
-/// A page of a task's commits (its own, the history it shares with the base, or a branch's
+/// A page of a branch's commits (its own, the history it shares with the base, or a branch's
 /// whole history), newest first, each marked when its push target does not have it.
 #[tauri::command]
 async fn commit_page(
@@ -839,8 +842,8 @@ fn session_scan_subscribe(app: tauri::AppHandle, on_status: Channel<ScanStatus>)
         });
 }
 
-/// A repository's sessions by task and location: counts only (`detailed` false, for the
-/// task list) or every session with its resume command. git (worktrees, branches) runs
+/// A repository's sessions by branch and location: counts only (`detailed` false, for the
+/// branch list) or every session with its resume command. git (worktrees, branches) runs
 /// without the database lock, as for the overview.
 async fn repository_sessions(
     app: tauri::AppHandle,
@@ -876,8 +879,8 @@ async fn repository_sessions(
     .await
 }
 
-/// How many sessions each task and location of a repository has. Quick enough for every
-/// refresh of the task list.
+/// How many sessions each branch and location of a repository has. Quick enough for every
+/// refresh of the branch list.
 #[tauri::command]
 async fn session_counts(
     app: tauri::AppHandle,
@@ -886,7 +889,7 @@ async fn session_counts(
     repository_sessions(app, repository_id, false).await
 }
 
-/// A repository's sessions, each with its title, times and resume command, by task and
+/// A repository's sessions, each with its title, times and resume command, by branch and
 /// location.
 #[tauri::command]
 async fn session_list(
@@ -896,7 +899,7 @@ async fn session_list(
     repository_sessions(app, repository_id, true).await
 }
 
-/// Assigns a session to a task by hand; it then appears there and nowhere else.
+/// Assigns a session to a branch by hand; it then appears there and nowhere else.
 #[tauri::command]
 async fn session_bind(
     app: tauri::AppHandle,
@@ -1081,8 +1084,8 @@ pub fn run() {
             location_status,
             staging_uncommitted,
             staging_staged_lines,
-            task_notes,
-            task_note_set,
+            branch_notes,
+            branch_note_set,
             diff_changed_files,
             diff_patch,
             diff_patch_stream,

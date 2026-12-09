@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { queryKeys } from "@/features/repos/query"
 import { backend } from "@/lib/backend"
-import type { TaskNote } from "@/lib/bindings/TaskNote"
+import type { BranchNote } from "@/lib/bindings/BranchNote"
 
 export function useRepositories() {
   return useQuery({ queryKey: queryKeys.repositories, queryFn: backend.repoList })
@@ -17,14 +17,14 @@ export function useOverview(id: number) {
   return useQuery({
     queryKey: queryKeys.overview(id),
     queryFn: () => backend.repoOverview(id),
-    // Between two refetches the old overview stays on screen; a task list that blanks
+    // Between two refetches the old overview stays on screen; a branch list that blanks
     // out on every focus would be worse than one that is a second old.
     placeholderData: (previous) => previous,
   })
 }
 
-export function useTaskNotes(id: number) {
-  return useQuery({ queryKey: queryKeys.notes(id), queryFn: () => backend.taskNotes(id) })
+export function useBranchNotes(id: number) {
+  return useQuery({ queryKey: queryKeys.notes(id), queryFn: () => backend.branchNotes(id) })
 }
 
 export function useLocationStatus(path: string | undefined) {
@@ -79,18 +79,18 @@ export function useDeleteRepository() {
 }
 
 /**
- * Saves a task's note and puts the stored result in the cache at once. Saves of one task run
+ * Saves a branch's note and puts the stored result in the cache at once. Saves of one branch run
  * one after another (a shared mutation scope), so the last one asked for is the one kept.
  */
-export function useSetTaskNote(repositoryId: number, branch: string) {
+export function useSetBranchNote(repositoryId: number, branch: string) {
   const client = useQueryClient()
   const key = queryKeys.notes(repositoryId)
   return useMutation({
     scope: { id: `note:${repositoryId}:${branch}` },
     mutationFn: ({ description }: { description: string }) =>
-      backend.taskNoteSet(repositoryId, branch, description),
+      backend.branchNoteSet(repositoryId, branch, description),
     onSuccess: (saved) => {
-      client.setQueryData<Array<TaskNote>>(key, (notes = []) => {
+      client.setQueryData<Array<BranchNote>>(key, (notes = []) => {
         const others = notes.filter((note) => note.branch !== branch)
         return saved === null ? others : [...others, saved]
       })

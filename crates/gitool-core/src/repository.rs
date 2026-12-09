@@ -204,7 +204,7 @@ pub struct LocationOverview {
     pub status_error: Option<String>,
 }
 
-/// What the task list shows for one repository, read live from git.
+/// What the branch list shows for one repository, read live from git.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -425,13 +425,13 @@ mod tests {
         let repo = repo_with_commit(&scratch);
         let mut store = Store::open_in_memory().unwrap();
         let added = add(&mut store, &repo).unwrap().repository;
-        store.set_task_note(added.id, "main", "kept").unwrap();
+        store.set_branch_note(added.id, "main", "kept").unwrap();
         store.archive_repository(added.id).unwrap();
         let again = add(&mut store, &repo).unwrap();
         assert_eq!(again.outcome, AddOutcome::Restored);
         assert_eq!(again.repository.id, added.id);
         assert_eq!(list(&store).unwrap().len(), 1);
-        assert_eq!(store.task_notes(added.id).unwrap()[0].description, "kept");
+        assert_eq!(store.branch_notes(added.id).unwrap()[0].description, "kept");
     }
 
     #[test]

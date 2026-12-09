@@ -23,8 +23,8 @@ import { cn } from "@/lib/utils"
 const SHOWN = 80
 
 /**
- * Moves a session to a task by hand: the repository's branches, narrowed by typing. The
- * session then shows under that task only, until "Put back" in its menu.
+ * Moves a session to a branch by hand: the repository's branches, narrowed by typing. The
+ * session then shows under that branch only, until "Put back" in its menu.
  */
 export function MoveSessionDialog({
   session,
@@ -36,7 +36,7 @@ export function MoveSessionDialog({
   /** The session to move; undefined closes the dialog. */
   session: SessionInfo | undefined
   repositoryId: number
-  /** The repository's branches, in the task list's order. */
+  /** The repository's branches, in the branch list's order. */
   branches: ReadonlyArray<string>
   now: number
   onClose: () => void

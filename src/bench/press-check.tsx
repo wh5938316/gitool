@@ -7,7 +7,7 @@ import { ChevronRightIcon } from "@/components/icons"
 import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible"
 
 /**
- * Pressing a popup's trigger (a menu's "…" on a task page, a select in Settings), checked in the
+ * Pressing a popup's trigger (a menu's "…" on a branch page, a select in Settings), checked in the
  * `ui` self-test: the popup opens and closes on the release, never on the press, and the box it is placed
  * against does not scale while pressed, so the popup cannot move as the press springs back.
  *
@@ -123,7 +123,7 @@ const apart = (a: Box | null, b: Box | null) =>
 
 const isOpen = (trigger: HTMLElement) => trigger.getAttribute("aria-expanded") === "true"
 /**
- * Escape to the open menu, only when it is open: on a task page an Escape with nothing open
+ * Escape to the open menu, only when it is open: on a branch page an Escape with nothing open
  * presses the way back, and a failed open would take the rest of the run off the page.
  */
 function closeMenu(trigger: HTMLElement) {
@@ -390,7 +390,7 @@ async function stretchedFoldPress(rules: ReadonlyArray<PressRule>, { frames }: H
 }
 
 /**
- * The checks, on a task page (its top bar's "…" and its status select). `plain` is a button
+ * The checks, on a branch page (its top bar's "…" and its status select). `plain` is a button
  * that opens no popup: it must still give as a whole when pressed.
  */
 export async function checkPress(
@@ -407,7 +407,7 @@ export async function checkPress(
   const rawOpened = await rawMenuOpensOnThePress(helpers)
   checks["pressControlRawMenuOpensOnAPressAlone"] = rawOpened
 
-  log("press: the task's menu")
+  log("press: the branch's menu")
   const menuSteps = await opensAndClosesOnRelease(menu, helpers)
   const menuStill = await holdsStill(menu, menuOpen, rules, helpers)
   const menuClosed = await menuSteps.finish()

@@ -30,7 +30,7 @@ type Props = {
   pushedTo: PushTarget | null
   listKey: string | undefined
   onBack: () => void
-  /** The task page's handle on the diff on screen (its Reload button, the self-tests). */
+  /** The branch page's handle on the diff on screen (its Reload button, the self-tests). */
   onView: (handle: DiffViewHandle | null) => (() => void) | undefined
   colorScheme: "light" | "dark"
   now: number
@@ -136,7 +136,7 @@ export function CommitView({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header
-        // 12px in: on the task page's line (its tabs just above) and its diff's file list's.
+        // 12px in: on the branch page's line (its tabs just above) and its diff's file list's.
         className="flex shrink-0 flex-col gap-1 border-b border-line px-3 pt-1.5 pb-2"
         data-commit-header={id}
         data-reading={reading}

@@ -59,6 +59,6 @@ deletedInApp: boolean,
  */
 archived: boolean, 
 /**
- * Assigned to a task by hand; it then appears there and nowhere else.
+ * Assigned to a branch by hand; it then appears there and nowhere else.
  */
 binding: SessionBinding | null, };

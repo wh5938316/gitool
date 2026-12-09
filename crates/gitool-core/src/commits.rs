@@ -1,4 +1,4 @@
-//! A task's commits, a page at a time: what its branch has that the base does not, the
+//! A branch's commits, a page at a time: what it has that the base does not, the
 //! history it shares with the base (asked for separately), or a branch's whole history (the
 //! base's own list, or any branch of a repository without a base).
 //!
@@ -45,7 +45,7 @@ const MESSAGE_BYTES: usize = 64 * 1024;
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export)]
 pub enum CommitRange {
-    /// What `branch` has that `base` does not (`base..branch`): the task's own commits.
+    /// What `branch` has that `base` does not (`base..branch`): the branch's own commits.
     Own { branch: String, base: String },
     /// The history `branch` shares with `base`: every commit both reach, from where they
     /// meet (their merge bases) down.

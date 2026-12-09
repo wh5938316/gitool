@@ -6,10 +6,10 @@ import { looksBlank, nextFrame } from "@/bench/measure"
 import { PageEvents, earlyEvents } from "@/bench/page-events"
 import { press } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { detailDiffView } from "@/features/branches/detail-probe"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { entryFor } from "@/features/diff/state"
 import { liveStats } from "@/features/live/refresh"
-import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
 import type { WatchStatus } from "@/lib/bindings/WatchStatus"
 
@@ -79,7 +79,7 @@ async function required(what: string, condition: () => Promise<boolean> | boolea
 const linesIn = (element: HTMLElement | undefined) =>
   element?.shadowRoot?.querySelectorAll("[data-line]").length ?? 0
 
-const row = (branch: string) => one(`[data-task-row="${attr(branch)}"]`)
+const row = (branch: string) => one(`[data-branch-row="${attr(branch)}"]`)
 function counts(branch: string) {
   const [staged = -1, unstaged = -1, untracked = -1] = (row(branch)?.dataset["counts"] ?? "")
     .split(",")
@@ -131,20 +131,20 @@ function delta(before: Snapshot, after: Snapshot, ids: Array<number>) {
 async function openDetail(router: AnyRouter, repoId: number): Promise<DiffViewHandle> {
   const previous = detailDiffView.get()
   await within(
-    "the navigation to the task detail",
+    "the navigation to the branch detail",
     router.navigate({
-      to: "/repos/$repoId/task",
+      to: "/repos/$repoId/branch",
       params: { repoId: String(repoId) },
       search: { branch: "main", tab: "uncommitted" },
     }),
     CALL_MS
   )
-  await required("the task detail's diff view", () => {
+  await required("the branch detail's diff view", () => {
     const view = detailDiffView.get()
     return view !== null && view !== previous
   })
   const view = detailDiffView.get()
-  if (view === null) throw new Error("the task detail dropped its diff view")
+  if (view === null) throw new Error("the branch detail dropped its diff view")
   await within("the diff to load", view.probe.loaded(), 60_000)
   return view
 }
@@ -263,14 +263,14 @@ async function run(
     idle.diffReloads === 0 &&
     Object.values(idle.watchReports).every((changes) => changes === 0)
 
-  // 2. Changes from outside show on the task list by themselves.
-  log("task list")
+  // 2. Changes from outside show on the branch list by themselves.
+  log("branch list")
   await within(
-    "the navigation to the task list",
+    "the navigation to the branch list",
     router.navigate({ to: "/repos/$repoId", params: { repoId: String(repo.id) } }),
     CALL_MS
   )
-  await required("the task rows", () => row("main") !== null && row(args.featBranch) !== null)
+  await required("the branch rows", () => row("main") !== null && row(args.featBranch) !== null)
   // Mounting the list refetched it; a change during that fetch would show without the watcher.
   await quiet(queryClient)
   const steps: Record<string, unknown> = {}
@@ -526,7 +526,7 @@ async function run(
   const caughtUp = await pollUntil(
     async () =>
       churnView.probe.autoSettled() &&
-      // The task page shows the Uncommitted diff: its fingerprint is that target's.
+      // The branch page shows the Uncommitted diff: its fingerprint is that target's.
       (await backend.diffFingerprint(args.big, { kind: "uncommitted" })) ===
         churnView.probe.shownFingerprint(),
     CATCH_UP_MS,
@@ -556,7 +556,7 @@ async function run(
   report["hasFocus"] = document.hasFocus()
   report["live"] = { ...liveStats }
   report["watch"] = await ask("the watcher's status", backend.watchStatus())
-  report["rowsAtEnd"] = all("[data-task-row]").length
+  report["rowsAtEnd"] = all("[data-branch-row]").length
 }
 
 /**

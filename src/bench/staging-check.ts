@@ -6,6 +6,7 @@ import { inkLeftInContent, leftInContent, looksBlank, nextFrame } from "@/bench/
 import { press } from "@/bench/pointer"
 import { animationsEnded, pollUntil, seconds, within } from "@/bench/wait"
 import { preferences, setPreference } from "@/features/appearance/preferences"
+import { detailDiffView } from "@/features/branches/detail-probe"
 import type { DiffViewHandle } from "@/features/diff/session"
 import {
   DRAG_ATTRIBUTE,
@@ -18,7 +19,6 @@ import {
   STAGE_ATTRIBUTE,
 } from "@/features/staging/line-marks"
 import { shownStaging } from "@/features/staging/UncommittedView"
-import { detailDiffView } from "@/features/tasks/detail-probe"
 import { backend } from "@/lib/backend"
 
 /**
@@ -200,14 +200,14 @@ async function tick(what: string, selector: string) {
   await frames()
 }
 
-async function openTask(router: AnyRouter, id: number, search: Record<string, string>) {
+async function openBranch(router: AnyRouter, id: number, search: Record<string, string>) {
   const previous = detailDiffView.get()
   await within(
-    "the task page",
-    router.navigate({ to: "/repos/$repoId/task", params: { repoId: String(id) }, search }),
+    "the branch page",
+    router.navigate({ to: "/repos/$repoId/branch", params: { repoId: String(id) }, search }),
     WAIT_MS
   )
-  await required("the task page", () => one('[data-state="ready"]') !== null)
+  await required("the branch page", () => one('[data-state="ready"]') !== null)
   await required(
     "the Uncommitted diff",
     () => detailDiffView.get() !== null && detailDiffView.get() !== previous
@@ -304,7 +304,7 @@ async function rowsLineUp(checks: Checks, report: Report) {
   const backButton = () => leftInContent(one(BACK))
   const headBox = leftInContent(one("[data-stage-all]"))
   const shown = { tabs: tabs(), headBox, backButton: backButton() }
-  const rows = [one("[data-task-tabs]")]
+  const rows = [one("[data-branch-tabs]")]
   const bar = one("[data-top-bar]")
   let control: Record<string, unknown> = { rows: rows.filter((shifted) => shifted !== null).length }
   try {
@@ -383,7 +383,7 @@ async function treeView(checks: Checks, report: Report) {
  * The tree (the default view) does what the flat list does: a file's box ticks the file and
  * unticks it again (put back as it was before the runner's next look at the index), and a press
  * on a file's name brings its diff to the top and marks its row. The sample's files are all at
- * its top, so its tree has no folders: folding and a folder's box are pictured on the tasks
+ * its top, so its tree has no folders: folding and a folder's box are pictured on the branches
  * sample's (shots-check.ts) and tested in the controller's tests.
  */
 async function inTheTree(checks: Checks, report: Report) {
@@ -1696,7 +1696,7 @@ async function headBoxTicksEverything(checks: Checks, report: Report) {
 
 async function blocked(router: AnyRouter, id: number, checks: Checks, report: Report) {
   log("a checkout in a merge")
-  await openTask(router, id, { branch: "fix/merge" })
+  await openBranch(router, id, { branch: "fix/merge" })
   await element("what stands in the way", "[data-stage-blockers]")
   const said = all("[data-stage-blocker]").map((line) => line.textContent)
   const boxes = all('[data-staging-list] input[type="checkbox"]')
@@ -1743,7 +1743,7 @@ async function detached(
   report: Report
 ) {
   log("a detached HEAD: ticking allowed, the commit refused")
-  await openTask(router, id, { location: args.detached })
+  await openBranch(router, id, { location: args.detached })
   await element("detached.txt", '[data-stage-row="detached.txt"]')
   await tick("detached.txt", '[data-stage-row="detached.txt"]')
   checks["tickingWorksOnADetachedHead"] = await eventually(
@@ -1781,7 +1781,7 @@ export async function runStagingCheck(
     report["startedAs"] = preferences().fileList
     setPreference("fileList", "list")
     const id = (await within("adding the sample", backend.repoAdd(args.app), WAIT_MS)).repository.id
-    await openTask(router, id, { branch: "main" })
+    await openBranch(router, id, { branch: "main" })
     checks["opensOnUncommitted"] =
       one('[data-tab="uncommitted"]')?.getAttribute("aria-selected") === "true"
     await theList(checks, report)

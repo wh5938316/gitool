@@ -1,11 +1,11 @@
-// Runs the `tasks` self-test against a sample from bench/make-tasks-sample.mjs, twice,
+// Runs the `branches` self-test against a sample from bench/make-branches-sample.mjs, twice,
 // on one throwaway database:
 //
-//   node bench/make-tasks-sample.mjs /tmp/gitool-tasks
+//   node bench/make-branches-sample.mjs /tmp/gitool-branches
 //   pnpm tauri build --no-bundle
-//   node bench/tasks-selftest.mjs /tmp/gitool-tasks
+//   node bench/branches-selftest.mjs /tmp/gitool-branches
 //
-// 1. `main`: adds the sample through the sidebar, compares the task list, the notes and
+// 1. `main`: adds the sample through the sidebar, compares the branch list, the notes and
 //    every kind of diff with the manifest.
 // 2. The sample's `doomed` repository is moved aside, so that it is missing.
 // 3. `archive`: a second launch on the same database sees it marked missing, archives
@@ -32,10 +32,10 @@ const root = resolve(import.meta.dirname, "..")
 const app = join(root, "target/release/gitool")
 const sample = process.argv[2]
 if (sample === undefined) {
-  console.error("usage: node bench/tasks-selftest.mjs <sample-dir>")
+  console.error("usage: node bench/branches-selftest.mjs <sample-dir>")
   process.exit(2)
 }
-const regenerate = `regenerate it: node bench/make-tasks-sample.mjs ${sample}`
+const regenerate = `regenerate it: node bench/make-branches-sample.mjs ${sample}`
 const manifestPath = join(sample, "manifest.json")
 if (!existsSync(manifestPath)) {
   console.error(`${manifestPath} does not exist; ${regenerate}`)
@@ -75,12 +75,12 @@ async function launch(phase) {
   if (limit <= 0) return { phase, error: `not started: the run is over ${TOTAL_MS / 1000} s` }
   const report = await launchApp({
     app,
-    check: "tasks",
+    check: "branches",
     limitMs: limit,
     killAfterMs: KILL_AFTER_MS,
     env: {
       ...process.env,
-      GITOOL_SELFTEST: "tasks",
+      GITOOL_SELFTEST: "branches",
       GITOOL_SELFTEST_ARGS: JSON.stringify({ ...manifest, phase }),
       GITOOL_DATA_DIR: dataDir,
     },
@@ -117,9 +117,9 @@ for (const report of failed)
 // A check that could not run (the window was not drawn) is not a pass.
 const skipped = reports.flatMap((report) => report.skipped ?? [])
 const voided = reports.some(isVoid)
-if (failed.length > 0) console.log("tasks self-test: FAIL")
-else if (voided) console.log(voidLine("tasks", reports))
+if (failed.length > 0) console.log("branches self-test: FAIL")
+else if (voided) console.log(voidLine("branches", reports))
 else if (skipped.length > 0)
-  console.log(`tasks self-test: INCOMPLETE (window not drawn; skipped ${skipped.join(", ")})`)
-else console.log("tasks self-test: PASS")
+  console.log(`branches self-test: INCOMPLETE (window not drawn; skipped ${skipped.join(", ")})`)
+else console.log("branches self-test: PASS")
 process.exit(failed.length > 0 ? 1 : voided ? VOID_EXIT : skipped.length > 0 ? 1 : 0)

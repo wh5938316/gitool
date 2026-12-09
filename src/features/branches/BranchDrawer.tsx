@@ -13,31 +13,31 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
-import type { TaskRow } from "@/features/tasks/model"
-import { TaskFacts } from "@/features/tasks/TaskBits"
-import { TaskDescriptionInput } from "@/features/tasks/TaskNoteEditor"
+import { BranchFacts } from "@/features/branches/BranchBits"
+import { BranchDescriptionInput } from "@/features/branches/BranchNoteEditor"
+import type { BranchRow } from "@/features/branches/model"
 import type { SessionGroup } from "@/lib/bindings/SessionGroup"
 
 type Props = {
-  /** The task to show; undefined closes the drawer. */
-  row: TaskRow | undefined
+  /** The branch to show; undefined closes the drawer. */
+  row: BranchRow | undefined
   repositoryId: number
   repositoryName: string
   baseName: string | undefined
   now: number
-  /** The agent sessions that worked on the task (counts only). */
+  /** The agent sessions that worked on the branch (counts only). */
   sessions?: SessionGroup
   onClose: () => void
 }
 
-const sameRow = (a: TaskRow, b: TaskRow | undefined) =>
+const sameRow = (a: BranchRow, b: BranchRow | undefined) =>
   b !== undefined && a.branch === b.branch && a.location === b.location && a.note === b.note
 
 /**
- * A task's details and its note, in a drawer at the window's right edge: what the row keeps
+ * A branch's details and its note, in a drawer at the window's right edge: what the row keeps
  * out of sight, all of it, and the field to change what people wrote.
  */
-export function TaskDrawer({
+export function BranchDrawer({
   row,
   repositoryId,
   repositoryName,
@@ -47,11 +47,11 @@ export function TaskDrawer({
   onClose,
 }: Props) {
   const { t } = useTranslation()
-  // The last task shown stays while the drawer slides out. Compared by its parts, which
+  // The last branch shown stays while the drawer slides out. Compared by its parts, which
   // keep their identity between renders (a caller may build the row afresh each time).
   const [shown, setShown] = useState(row)
   if (row !== undefined && !sameRow(row, shown)) setShown(row)
-  const task = row ?? shown
+  const current = row ?? shown
   return (
     <Sheet
       open={row !== undefined}
@@ -59,12 +59,12 @@ export function TaskDrawer({
         if (!open) onClose()
       }}
     >
-      {task !== undefined && (
-        <SheetContent data-drawer="task" data-drawer-branch={task.branch.name}>
+      {current !== undefined && (
+        <SheetContent data-drawer="branch" data-drawer-branch={current.branch.name}>
           <SheetHeader>
-            <SheetTitle>{task.branch.name}</SheetTitle>
+            <SheetTitle>{current.branch.name}</SheetTitle>
             <SheetDescription>
-              {t("tasks.drawer.taskIn", { repository: repositoryName })}
+              {t("branches.drawer.branchIn", { repository: repositoryName })}
             </SheetDescription>
           </SheetHeader>
           <SheetBody>
@@ -75,18 +75,20 @@ export function TaskDrawer({
                 drawer's sections are divided by lines, not cards.
               */}
               <div className="grid grid-cols-[fit-content(96px)_minmax(0,1fr)] items-start gap-x-3 gap-y-2.5">
-                <span className="pt-2 text-cap text-muted-foreground">{t("tasks.facts.note")}</span>
-                <TaskDescriptionInput
+                <span className="pt-2 text-cap text-muted-foreground">
+                  {t("branches.facts.note")}
+                </span>
+                <BranchDescriptionInput
                   repositoryId={repositoryId}
-                  branch={task.branch.name}
-                  note={task.note}
+                  branch={current.branch.name}
+                  note={current.note}
                 />
               </div>
-              <p className="text-cap text-pretty text-faint">{t("tasks.drawer.keptHere")}</p>
+              <p className="text-cap text-pretty text-faint">{t("branches.drawer.keptHere")}</p>
             </section>
             <section className="flex flex-col gap-2 border-t border-line-2 pt-4">
-              <TaskFacts
-                row={task}
+              <BranchFacts
+                row={current}
                 baseName={baseName}
                 now={now}
                 sessions={sessions}
@@ -95,37 +97,37 @@ export function TaskDrawer({
             </section>
             <section className="flex flex-wrap gap-1.5 border-t border-line-2 pt-4">
               <Link
-                to="/repos/$repoId/task"
+                to="/repos/$repoId/branch"
                 params={{ repoId: String(repositoryId) }}
-                search={{ branch: task.branch.name }}
+                search={{ branch: current.branch.name }}
                 className={buttonVariants({ variant: "default" })}
                 onClick={onClose}
               >
                 <FileContentIcon />
-                {t("tasks.menu.openChanges")}
+                {t("branches.menu.openChanges")}
               </Link>
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => {
                   void copyAndSay(
-                    task.branch.name,
-                    t("tasks.menu.branchCopied"),
-                    t("tasks.menu.branchNotCopied")
+                    current.branch.name,
+                    t("branches.menu.branchCopied"),
+                    t("branches.menu.branchNotCopied")
                   )
                 }}
               >
                 <CloneIcon />
-                {t("tasks.menu.copyBranch")}
+                {t("branches.menu.copyBranch")}
               </Button>
-              {task.location !== undefined && (
+              {current.location !== undefined && (
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => {
-                    if (task.location !== undefined)
+                    if (current.location !== undefined)
                       void copyAndSay(
-                        task.location.location.path,
+                        current.location.location.path,
                         t("common.copy.pathCopied"),
                         t("common.copy.pathNotCopied")
                       )

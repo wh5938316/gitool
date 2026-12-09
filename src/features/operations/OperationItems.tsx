@@ -49,7 +49,7 @@ function detailOf(answer: PreviewAnswer | undefined, pending: boolean, t: TFunct
 }
 
 /**
- * Pull, Push, Merge into <branch>… and Open pull request… for a task's menu (or, when its
+ * Pull, Push, Merge into <branch>… and Open pull request… for a branch's menu (or, when its
  * pull request is open, Open on GitHub and Copy link). What each would do is asked when the
  * menu opens, in one call. Nothing in the menu moves when the answers come: each item has two
  * lines from the start, and the second is as wide from the start ("Checking…" or the answer,

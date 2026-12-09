@@ -15,7 +15,7 @@
 //!
 //! `query <work-dir> [sessions] [repositories]`: writes that many synthetic Claude Code
 //! transcripts (default 20000, over 40 repositories, one of them holding a quarter of
-//! them) into `<work-dir>`, scans them, and times the query a task list makes per
+//! them) into `<work-dir>`, scans them, and times the query a branch list makes per
 //! repository, counts only and with details.
 
 use std::io::Write;
@@ -198,13 +198,13 @@ fn place(data_dir: &Path, repositories: &[String]) {
             count(&|s| s.source == SessionSource::ClaudeCode),
             count(&|s| s.source == SessionSource::ClaudeDesktop),
             count(&|s| s.source == SessionSource::Codex),
-            list.tasks.len(),
-            in_groups(&list.tasks),
+            list.branches.len(),
+            in_groups(&list.branches),
             list.gone_branches.len(),
             in_groups(&list.gone_branches),
             list.locations.len(),
             in_groups(&list.locations),
-            list.without_task.count,
+            list.without_branch.count,
             count(&|s| s.title.is_none()),
             count(&|s| !s.directory_exists),
             count(&|s| s.record_missing),
@@ -216,9 +216,9 @@ fn place(data_dir: &Path, repositories: &[String]) {
         assert_eq!(counts.total, list.total);
         for (total, value) in totals.iter_mut().zip([
             list.total,
-            in_groups(&list.tasks),
+            in_groups(&list.branches),
             in_groups(&list.gone_branches),
-            list.without_task.count,
+            list.without_branch.count,
             u32::try_from(count(&|s| s.title.is_none())).unwrap_or(0),
             u32::try_from(count(&|s| !s.directory_exists)).unwrap_or(0),
         ]) {
@@ -345,7 +345,7 @@ fn query(work: &Path, count: usize, repositories: usize) {
             println!(
                 "repository {repository}: {} sessions, {} tasks, {} locations; {}: median {:.2} ms, max {:.2} ms, JSON {:.0} kB",
                 result.total,
-                result.tasks.len() + result.gone_branches.len(),
+                result.branches.len() + result.gone_branches.len(),
                 result.locations.len(),
                 if detailed { "detailed" } else { "counts" },
                 times[times.len() / 2],

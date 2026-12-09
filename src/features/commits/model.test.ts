@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import type { BranchRow } from "@/features/branches/model"
 import {
   PAGE,
   commitsOf,
@@ -13,7 +14,6 @@ import {
   sharedRange,
   unpushedWords,
 } from "@/features/commits/model"
-import type { TaskRow } from "@/features/tasks/model"
 import type { CommitPage } from "@/lib/bindings/CommitPage"
 import type { CommitSummary } from "@/lib/bindings/CommitSummary"
 import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
@@ -57,7 +57,7 @@ const overview = (base: RepositoryOverview["base"]): RepositoryOverview => ({
   gitMs: 0,
 })
 
-const row = (name: string, isBase: boolean, ahead: number | null): TaskRow => ({
+const row = (name: string, isBase: boolean, ahead: number | null): BranchRow => ({
   branch: {
     name,
     tip: "2".repeat(40),
@@ -81,7 +81,7 @@ const base = {
 } as const
 
 describe("planCommits", () => {
-  it("lists a task's own commits against the base, with the shared history on demand", () => {
+  it("lists a branch's own commits against the base, with the shared history on demand", () => {
     const plan = planCommits(overview(base), row("feat/x", false, 3))
     expect(plan).toEqual({
       repo: "/r/app",

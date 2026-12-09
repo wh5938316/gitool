@@ -1,4 +1,4 @@
-//! Times the overview of a repository, the call the task list makes on every focus:
+//! Times the overview of a repository, the call the branch list makes on every focus:
 //!
 //!   cargo run --release -p gitool-core --example overview -- <path> [runs]
 //!

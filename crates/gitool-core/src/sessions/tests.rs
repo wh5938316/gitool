@@ -599,7 +599,7 @@ fn find<'a>(groups: &'a [SessionGroup], key: &str) -> &'a SessionGroup {
 }
 
 #[test]
-fn sessions_land_on_tasks_and_locations_by_longest_prefix_and_branch() {
+fn sessions_land_on_branches_and_locations_by_longest_prefix_and_branch() {
     let scratch = scratch();
     let at = layout(&scratch);
     let main = path_text(&at.main);
@@ -700,25 +700,25 @@ fn sessions_land_on_tasks_and_locations_by_longest_prefix_and_branch() {
 
     let ids = |group: &SessionGroup| titles_in(&result, group);
     assert_eq!(
-        ids(find(&result.tasks, "feat/a")),
+        ids(find(&result.branches, "feat/a")),
         vec!["codex-1", "desk-only", "in-main", "two-branches"]
     );
     assert_eq!(
-        ids(find(&result.tasks, "feat/b")),
+        ids(find(&result.branches, "feat/b")),
         vec!["alias", "two-branches"]
     );
     assert_eq!(
-        ids(find(&result.tasks, "feat/wt")),
+        ids(find(&result.branches, "feat/wt")),
         vec!["in-wt", "in-wt-detached"]
     );
-    assert_eq!(ids(find(&result.tasks, "feat/out")), vec!["outside"]);
-    assert_eq!(ids(find(&result.tasks, "feat/gone")), vec!["gone-wt"]);
+    assert_eq!(ids(find(&result.branches, "feat/out")), vec!["outside"]);
+    assert_eq!(ids(find(&result.branches, "feat/gone")), vec!["gone-wt"]);
     assert_eq!(
         ids(find(&result.gone_branches, "feat/deleted")),
         vec!["old-branch"]
     );
     assert_eq!(result.gone_branches.len(), 1);
-    assert_eq!(ids(&result.without_task), vec!["butler", "butler-wt"]);
+    assert_eq!(ids(&result.without_branch), vec!["butler", "butler-wt"]);
     assert_eq!(
         ids(find(&result.locations, &main)),
         vec![
@@ -753,7 +753,7 @@ fn sessions_land_on_tasks_and_locations_by_longest_prefix_and_branch() {
     }
 
     // Each group keeps when the session was there.
-    let two = find(&result.tasks, "feat/b")
+    let two = find(&result.branches, "feat/b")
         .entries
         .iter()
         .find(|entry| result.sessions[entry.session as usize].session_id == "two-branches")
@@ -796,8 +796,8 @@ fn sessions_land_on_tasks_and_locations_by_longest_prefix_and_branch() {
     let counts = for_repository(&store, &shape, Path::new(NO_HOME), false).unwrap();
     assert!(counts.sessions.is_empty());
     assert_eq!(counts.total, result.total);
-    assert_eq!(find(&counts.tasks, "feat/a").count, 4);
-    assert!(counts.tasks.iter().all(|group| group.entries.is_empty()));
+    assert_eq!(find(&counts.branches, "feat/a").count, 4);
+    assert!(counts.branches.iter().all(|group| group.entries.is_empty()));
 
     // The nested repository has its own.
     let nested_shape = shape_of(&store, nested, &at.nested);
@@ -837,7 +837,7 @@ fn a_binding_made_by_hand_wins_until_undone() {
     bind(&store, stray, repo, "feat/b").unwrap();
     let result = list(&store);
     assert_eq!(
-        titles_in(&result, find(&result.tasks, "feat/b")),
+        titles_in(&result, find(&result.branches, "feat/b")),
         vec!["stray"]
     );
     let bound = result
@@ -859,7 +859,7 @@ fn a_binding_made_by_hand_wins_until_undone() {
         titles_in(&result, find(&result.gone_branches, "feat/nowhere")),
         vec!["mine"]
     );
-    assert!(result.tasks.iter().all(|group| group.key != "feat/a"));
+    assert!(result.branches.iter().all(|group| group.key != "feat/a"));
     assert_eq!(
         titles_in(&result, find(&result.locations, &main)),
         vec!["mine"],
@@ -871,7 +871,7 @@ fn a_binding_made_by_hand_wins_until_undone() {
     unbind(&store, mine).unwrap();
     let result = list(&store);
     assert_eq!(
-        titles_in(&result, find(&result.tasks, "feat/a")),
+        titles_in(&result, find(&result.branches, "feat/a")),
         vec!["mine"]
     );
     unbind(&store, mine).unwrap();
@@ -1008,7 +1008,7 @@ fn a_branch_without_commits_yet_is_not_gone() {
     run(&mut store, &[claude.root()]);
     let shape = shape_of(&store, repo, &repo_dir);
     let result = for_repository(&store, &shape, Path::new(NO_HOME), false).unwrap();
-    assert_eq!(find(&result.tasks, "main").count, 1);
+    assert_eq!(find(&result.branches, "main").count, 1);
     assert!(result.gone_branches.is_empty());
 }
 

@@ -102,10 +102,10 @@ describe("the Chinese catalog", () => {
 
 describe("the rules", () => {
   it("find placeholders and tags", () => {
-    expect(placeholders("Moved {{session}} to {{ task }}, {{count}}")).toEqual([
+    expect(placeholders("Moved {{session}} to {{ branch }}, {{count}}")).toEqual([
+      "branch",
       "count",
       "session",
-      "task",
     ])
     expect(tags("From <shell/> at <b>this</b> launch")).toEqual(["</b>", "<b>", "<shell/>"])
   })

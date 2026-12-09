@@ -2,7 +2,7 @@
 import type { BaseSource } from "./BaseSource";
 
 /**
- * The branch every task is compared with.
+ * The branch every other branch is compared with.
  */
 export type BaseBranch = { 
 /**
@@ -15,6 +15,6 @@ refName: string,
 name: string, 
 /**
  * The branch name without its remote: `main`. A local branch of this name is the
- * base's local copy rather than a task.
+ * base's local copy rather than a branch.
  */
 branchName: string, source: BaseSource, };

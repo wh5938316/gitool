@@ -3,7 +3,7 @@
 //
 //   node bench/make-sessions-sample.mjs <target-dir> [--bulk-sessions <n>]
 //
-// `--bulk-sessions <n>` adds a repository of its own, repos/big (40 task branches, three
+// `--bulk-sessions <n>` adds a repository of its own, repos/big (40 branches task/00..39, three
 // linked worktrees), with <n> more sessions in it (Claude Code, and every tenth a Codex
 // rollout): a quarter on task/00, a few with no usable branch or on branches that are gone,
 // a third with titles. The manifest then has a `bulk` entry with what they should give;
@@ -20,7 +20,7 @@
 //   agents/desktop                    a Claude Code Desktop session index
 //   agents/codex                      a Codex home (sessions, archived_sessions, session_index.jsonl)
 //
-// The manifest names each session (S1, D2, C1, ...), says which task and location groups
+// The manifest names each session (S1, D2, C1, ...), says which branch and location groups
 // each should land in, and what the runner changes between the two launches
 // (bench/sessions-selftest.mjs `mutate`), with what the second launch should see then.
 import { execFileSync } from "node:child_process"
@@ -266,33 +266,33 @@ const claudeResume = (dir, session, configDir) =>
 const size = (path) => statSync(path).size
 
 /**
- * `count` sessions in a repository of their own (`--bulk-sessions`), and what its task list
+ * `count` sessions in a repository of their own (`--bulk-sessions`), and what its branch list
  * and sessions page should then show. Every record is made up.
  */
 function bulk(count) {
   const big = join(root, "repos/big")
   repository(big)
-  const tasks = Array.from({ length: 40 }, (_, n) => `task/${String(n).padStart(2, "0")}`)
-  for (const branch of tasks) git(big, "branch", branch)
+  const names = Array.from({ length: 40 }, (_, n) => `task/${String(n).padStart(2, "0")}`)
+  for (const branch of names) git(big, "branch", branch)
   // task/01..03 are checked out in worktrees: their sessions run there.
   const worktrees = {}
-  for (const branch of tasks.slice(1, 4)) {
+  for (const branch of names.slice(1, 4)) {
     const path = join(big, ".claude/worktrees", branch.replace("/", "-"))
     git(big, "worktree", "add", "--quiet", path, branch)
     worktrees[branch] = path
   }
-  const expected = { tasks: {}, withoutTask: 0, goneBranches: {} }
+  const expected = { branches: {}, withoutBranch: 0, goneBranches: {} }
   const latest = Date.parse("2026-11-20T12:00:00.000Z")
   for (let n = 0; n < count; n += 1) {
     const session = `b0000000-0000-4000-8000-${String(n).padStart(12, "0")}`
     const time = new Date(latest - n * 7 * 60_000).toISOString()
-    let branch = n % 4 === 0 ? "task/00" : tasks[1 + (n % 39)]
+    let branch = n % 4 === 0 ? "task/00" : names[1 + (n % 39)]
     if (n % 97 === 1) branch = "HEAD"
     else if (n % 89 === 2) branch = `gone/${String(n).padStart(4, "0")}`
     const cwd = worktrees[branch] ?? big
-    if (branch === "HEAD") expected.withoutTask += 1
+    if (branch === "HEAD") expected.withoutBranch += 1
     else if (branch.startsWith("gone/")) expected.goneBranches[branch] = 1
-    else expected.tasks[branch] = (expected.tasks[branch] ?? 0) + 1
+    else expected.branches[branch] = (expected.branches[branch] ?? 0) + 1
     if (n % 10 === 5) {
       writeRollout(
         rollout(`rollout-${time.replaceAll(":", "-").slice(0, 19)}-${session}.jsonl`),
@@ -334,7 +334,7 @@ function bulk(count) {
   return {
     repo: big,
     sessions: count,
-    biggestTask: "task/00",
+    biggestBranch: "task/00",
     worktrees,
     ...expected,
   }
@@ -367,9 +367,9 @@ const manifest = {
     // S1..S12 except none hidden, D2, C1, C2, C4 (C3 is a child thread).
     sessionsTotal: 16,
   },
-  /** Groups of `app` after the first scan: session labels per task and location. */
+  /** Groups of `app` after the first scan: session labels per branch and location. */
   first: {
-    tasks: {
+    branches: {
       "feat/login": ["S1", "S9", "C1"],
       "feat/inside": ["S2", "D2"],
       "feat/outside": ["S3", "C2"],
@@ -378,7 +378,7 @@ const manifest = {
       main: ["S10", "S11", "C4"],
     },
     goneBranches: { "feat/never-existed": ["S5"] },
-    withoutTask: ["S4"],
+    withoutBranch: ["S4"],
     locations: {
       [app]: ["S1", "S4", "S5", "S9", "S10", "S11", "S12", "C1", "C4"],
       [inside]: ["S2", "D2"],
@@ -429,7 +429,7 @@ const manifest = {
     renameBranch: ["feat/old", "feat/old-renamed"],
   },
   second: {
-    tasks: {
+    branches: {
       "feat/login": ["S1", "S9", "S10", "S13", "C1"],
       "feat/inside": ["S2", "D2"],
       "feat/outside": ["S3", "C2"],
@@ -437,7 +437,7 @@ const manifest = {
       main: ["S10", "S11", "C4"],
     },
     goneBranches: { "feat/never-existed": ["S5"], "feat/old": ["S12"] },
-    withoutTask: ["S4"],
+    withoutBranch: ["S4"],
     locations: {
       [app]: ["S1", "S4", "S5", "S9", "S10", "S11", "S12", "S13", "C1", "C4"],
       [inside]: ["S2", "D2"],

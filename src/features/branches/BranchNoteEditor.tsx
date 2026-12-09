@@ -3,14 +3,14 @@ import { useTranslation } from "react-i18next"
 
 import { Textarea } from "@/components/ui/input"
 import { messageOf } from "@/features/diff/load"
-import { useSetTaskNote } from "@/features/repos/queries"
-import type { TaskNote } from "@/lib/bindings/TaskNote"
+import { useSetBranchNote } from "@/features/repos/queries"
+import type { BranchNote } from "@/lib/bindings/BranchNote"
 import { cn } from "@/lib/utils"
 
 type EditorProps = {
   repositoryId: number
   branch: string
-  note: TaskNote | undefined
+  note: BranchNote | undefined
   /**
    * "box": the Info tab's, the box itself (no card around it), about six lines high when empty.
    * "line" (the drawer's): one line high when empty. Both grow with what is written.
@@ -26,10 +26,10 @@ const SHAPE = {
 } as const
 
 /**
- * A task's note, edited in place: saved when the field loses focus or on ⌘↩, put back on
+ * A branch's note, edited in place: saved when the field loses focus or on ⌘↩, put back on
  * Escape. As many lines as people write: Enter starts another.
  */
-export function TaskDescriptionInput({
+export function BranchDescriptionInput({
   repositoryId,
   branch,
   note,
@@ -37,7 +37,7 @@ export function TaskDescriptionInput({
   className,
 }: EditorProps) {
   const { t } = useTranslation()
-  const save = useSetTaskNote(repositoryId, branch)
+  const save = useSetBranchNote(repositoryId, branch)
   const stored = note?.description ?? ""
   // Undefined while not editing, so a refetched note shows as soon as it arrives.
   const [draft, setDraft] = useState<string>()
@@ -62,8 +62,8 @@ export function TaskDescriptionInput({
       <Textarea
         rows={1}
         value={draft ?? stored}
-        placeholder={t("tasks.note.placeholder")}
-        aria-label={t("tasks.note.noteOn", { branch })}
+        placeholder={t("branches.note.placeholder")}
+        aria-label={t("branches.note.noteOn", { branch })}
         data-note-description={branch}
         aria-invalid={save.isError || undefined}
         onChange={(event) => setDraft(event.target.value)}
@@ -84,7 +84,7 @@ export function TaskDescriptionInput({
       />
       {save.isError && (
         <span role="alert" className="text-cap text-err">
-          {t("tasks.note.notSaved", { reason: messageOf(save.error) })}
+          {t("branches.note.notSaved", { reason: messageOf(save.error) })}
         </span>
       )}
     </div>
