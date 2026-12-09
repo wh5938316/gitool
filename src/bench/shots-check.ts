@@ -6,6 +6,13 @@ import { judgeRun, trackedChecks } from "@/bench/frames"
 import { holdPreviews, watchCommitReads } from "@/bench/hold-still"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { playPress, pressRules } from "@/bench/press-check"
+import {
+  type ListedPhase,
+  SHOT_SCHEMES,
+  type ShotsPhase,
+  listedPhase,
+  shotFile,
+} from "@/bench/shots-states"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
 import { detailDiffView } from "@/features/branches/detail-probe"
@@ -23,7 +30,9 @@ import type { UpdateState } from "@/lib/bindings/UpdateState"
 /**
  * The `shots` self-test: walks the pages on a synthetic sample and saves a picture of the
  * window's own web view for each page and each state shown on demand, in both colour
- * schemes. Run by bench/shots.mjs, in three launches on one database (`phase`).
+ * schemes. Run by bench/shots.mjs, in three launches on one database (`phase`). The pictures,
+ * their order and their numbers are listed in src/bench/shots-states.ts; a picture taken out
+ * of that order stops the walk.
  */
 export type ShotsArgs = {
   /**
@@ -35,7 +44,15 @@ export type ShotsArgs = {
    * and bench/make-operations-sample.mjs: the actions' menus, dialogs and marks. `commits`:
    * a database of its own and bench/make-commits-sample.mjs: the Commits tab.
    */
-  phase: "main" | "states" | "git-missing" | "sessions" | "operations" | "commits" | "staging"
+  phase: ShotsPhase
+  /**
+   * The pictures to save (file names before any language, `light-85-sessions-drawer.png`),
+   * from bench/shots.mjs --shot or --scheme; every picture when not given. The walk goes
+   * through every step up to the last of them as it always does, only without saving the
+   * others, and stops there. Empty: a phase that only a later one needs, which does what that
+   * one builds on (`handOff`) and nothing else.
+   */
+  targets?: Array<string>
   /** Empty synthetic session folders, in use from the start of the first three phases. */
   sessionRoots: Array<SessionRoot>
   /** `sessions`: bench/make-sessions-sample.mjs's manifest, and the synthetic home folder. */
@@ -140,18 +157,83 @@ const shots: Array<Shot> = []
 /** What the pictures cannot show, read from the styles instead. */
 const findings: Record<string, unknown> = {}
 let scheme: "light" | "dark" = "light"
-/** Numbered per scheme, so a state has the same number in both. */
+/** The pictures of each scheme so far, so a state has the same number in both. */
 const counters = { light: 0, dark: 0 }
 
-/** Saves a picture of the page as it is now, named after the page and the state. */
+/** The phase's pictures as listed, which of them to save, and where the time went. */
+type Walk = {
+  listed: ListedPhase
+  /** Undefined: save every picture. */
+  targets: ReadonlySet<string> | undefined
+  /** The targets not saved yet. */
+  left: Set<string>
+  settleMs: number
+  snapshotMs: number
+  /** Pictures walked to but not saved (not targets). */
+  passedOver: number
+}
+const walk: Walk = {
+  listed: listedPhase("main"),
+  targets: undefined,
+  left: new Set(),
+  settleMs: 0,
+  snapshotMs: 0,
+  passedOver: 0,
+}
+
+/** Thrown once the last target has been saved: nothing after it needs to be walked. */
+class LastTargetTaken extends Error {
+  constructor() {
+    super("the last picture asked for has been taken")
+  }
+}
+
+/**
+ * Saves a picture of the page as it is now, named after the page and the state and numbered
+ * from the list (src/bench/shots-states.ts), which it must be the next one in. A picture that
+ * is not a target is waited for as it would be (the steps after it keep their timing) and not
+ * saved.
+ */
 async function snap(page: string, state: string) {
+  const at = counters[scheme]
+  const listed = walk.listed.shots[at]
+  if (listed?.page !== page || listed.state !== state)
+    throw new Error(
+      `${scheme}: ${page}-${state} is not the next picture src/bench/shots-states.ts lists for ${walk.listed.phase} (${listed === undefined ? "it lists no more" : `${listed.page}-${listed.state} is`}): change the list with the walk`
+    )
+  counters[scheme] = at + 1
+  const file = shotFile(scheme, walk.listed.first + at + 1, page, state)
   applyScheme()
+  const settling = performance.now()
   await settle()
-  counters[scheme] += 1
-  const file = `${scheme}-${String(counters[scheme]).padStart(2, "0")}-${page}-${state}.png`
+  walk.settleMs += performance.now() - settling
+  if (walk.targets !== undefined && !walk.targets.has(file)) {
+    walk.passedOver += 1
+    log(`passed over ${file}`)
+    return
+  }
+  const taking = performance.now()
   await within(`the snapshot ${file}`, backend.selftestSnapshot(file), 30_000)
+  walk.snapshotMs += performance.now() - taking
   shots.push({ file, scheme, page, state })
   log(`saved ${file}`)
+  walk.left.delete(file)
+  if (walk.targets !== undefined && walk.left.size === 0) throw new LastTargetTaken()
+}
+
+/** After a walk to its end: every listed picture was walked to, or every target saved. */
+function walkedToTheEnd() {
+  if (walk.targets !== undefined) {
+    if (walk.left.size > 0) throw new Error(`the walk ended before ${[...walk.left].join(", ")}`)
+    return
+  }
+  for (const each of SHOT_SCHEMES) {
+    const next = walk.listed.shots[counters[each]]
+    if (next !== undefined)
+      throw new Error(
+        `${each}: the walk ended after ${counters[each]} of the ${walk.listed.shots.length} pictures src/bench/shots-states.ts lists for ${walk.listed.phase}, before ${next.page}-${next.state}`
+      )
+  }
 }
 
 /** Closes whatever popup is open, by Escape, and waits for it to go. */
@@ -191,6 +273,13 @@ const NOTES: ReadonlyArray<[string, string]> = [
   ["fix/conflict", "Blocked on the README wording"],
 ]
 
+/**
+ * What a phase leaves for the launches after it on the same database, done by itself when the
+ * walk stops early (its last target taken, or none asked for): main's sample and choices,
+ * states' archived repositories and the git chosen for git-missing. Each part once.
+ */
+const handedOff = { sampleAdded: false, archived: false, gitChosen: false }
+
 async function mainPhase(router: AnyRouter, queryClient: QueryClient, args: ShotsArgs) {
   for (const next of ["light", "dark"] as const) {
     await drawIn(next)
@@ -200,6 +289,17 @@ async function mainPhase(router: AnyRouter, queryClient: QueryClient, args: Shot
     await snap("home", "empty")
   }
 
+  const sample = await addTheSample(queryClient, args)
+  for (const next of ["light", "dark"] as const) {
+    await drawIn(next)
+    await branchesPages(router, args, sample)
+    await detailPages(router, args, sample)
+    await otherPages(router, args, sample)
+  }
+}
+
+/** main's sample, its notes and gh, added behind the pages' backs; the sample's id. */
+async function addTheSample(queryClient: QueryClient, args: ShotsArgs): Promise<number> {
   log("adding the sample")
   for (const path of [
     args.repo,
@@ -222,13 +322,8 @@ async function mainPhase(router: AnyRouter, queryClient: QueryClient, args: Shot
   await within("choosing gh", backend.toolPathSet("gh", args.fakeGh), WAIT_MS)
   // Added behind the pages' backs: what they read is read again.
   await queryClient.invalidateQueries()
-
-  for (const next of ["light", "dark"] as const) {
-    await drawIn(next)
-    await branchesPages(router, args, sample)
-    await detailPages(router, args, sample)
-    await otherPages(router, args, sample)
-  }
+  handedOff.sampleAdded = true
+  return sample
 }
 
 const branchRow = (branch: string) => `[data-branch-row="${attr(branch)}"]`
@@ -675,8 +770,37 @@ async function otherPages(router: AnyRouter, args: ShotsArgs, _sample: number) {
   findings[`${scheme}MotionOffToTheEnd`] = document.documentElement.dataset["motion"] === "reduce"
 }
 
+/** states: the long repository and the doomed one archived, a second apart (the archive's order). */
+async function archiveTwo(queryClient: QueryClient, long: number, doomed: number) {
+  log("archiving two repositories")
+  await backend.repoArchive(long)
+  await sleep(1100)
+  await backend.repoArchive(doomed)
+  await queryClient.invalidateQueries()
+  handedOff.archived = true
+}
+
+/** The end of states: a git chosen that the runner deletes before git-missing. */
+async function chooseDoomedGit(args: ShotsArgs) {
+  log("choosing a git that will be gone at the next launch")
+  await backend.toolPathSet("git", args.wrapper)
+  handedOff.gitChosen = true
+}
+
+/** What the launches after this phase build on, when its walk stopped before doing it. */
+async function handOff(queryClient: QueryClient, args: ShotsArgs) {
+  if (args.phase === "main" && !handedOff.sampleAdded) await addTheSample(queryClient, args)
+  if (args.phase !== "states") return
+  if (!handedOff.archived)
+    await archiveTwo(
+      queryClient,
+      await repositoryId(args.long.repository),
+      await repositoryId(args.doomed)
+    )
+  if (!handedOff.gitChosen) await chooseDoomedGit(args)
+}
+
 async function statesPhase(router: AnyRouter, queryClient: QueryClient, args: ShotsArgs) {
-  let archived = false
   // Their ids, read while both are in the list: archived ones leave it.
   const doomed = await repositoryId(args.doomed)
   const broken = await repositoryId(args.brokenRepository)
@@ -696,14 +820,7 @@ async function statesPhase(router: AnyRouter, queryClient: QueryClient, args: Sh
     await sleep(300)
     await snap("branches", "error-details")
 
-    if (!archived) {
-      log("archiving two repositories")
-      await backend.repoArchive(long)
-      await sleep(1100)
-      await backend.repoArchive(doomed)
-      await queryClient.invalidateQueries()
-      archived = true
-    }
+    if (!handedOff.archived) await archiveTwo(queryClient, long, doomed)
     log(`${scheme}: the archive`)
     await go(router, "/archive")
     await element("the archive", "[data-archived-row]")
@@ -726,8 +843,7 @@ async function statesPhase(router: AnyRouter, queryClient: QueryClient, args: Sh
       5000
     )
   }
-  log("choosing a git that will be gone at the next launch")
-  await backend.toolPathSet("git", args.wrapper)
+  await chooseDoomedGit(args)
 }
 
 async function gitMissingPhase(router: AnyRouter, args: ShotsArgs) {
@@ -1621,25 +1737,31 @@ export async function runShotsCheck(
 ): Promise<Report> {
   const report: Report = { check: "shots", phase: args.phase, shots, findings }
   step = "starting"
-  const first = {
-    main: 0,
-    states: 40,
-    "git-missing": 60,
-    sessions: 80,
-    operations: 120,
-    commits: 160,
-    staging: 200,
-  }[args.phase]
-  counters.light = first
-  counters.dark = first
+  counters.light = 0
+  counters.dark = 0
+  walk.listed = listedPhase(args.phase)
+  walk.targets = args.targets === undefined ? undefined : new Set(args.targets)
+  walk.left = new Set(args.targets)
+  walk.settleMs = 0
+  walk.snapshotMs = 0
+  walk.passedOver = 0
+  Object.assign(handedOff, { sampleAdded: false, archived: false, gitChosen: false })
+  const listed = new Set(
+    SHOT_SCHEMES.flatMap((each) =>
+      walk.listed.shots.map((shot, at) =>
+        shotFile(each, walk.listed.first + at + 1, shot.page, shot.state)
+      )
+    )
+  )
+  const unknown = [...walk.left].filter((file) => !listed.has(file))
+  if (unknown.length > 0)
+    return { ...report, error: `not pictures of ${args.phase}: ${unknown.join(", ")}` }
   // No animation in pictures: every transition ends at once (index.css).
   document.documentElement.dataset["motion"] = "reduce"
   // The changed-file lists as a tree (the default), set rather than left to the default, so
   // the pictures stay the same if it changes; the pages that picture the flat list switch to it.
   setPreference("fileList", "tree")
-  const run = async () => {
-    // Settings shows the folders scanned for sessions: synthetic ones, never anyone's own.
-    if (args.phase !== "sessions") await backend.sessionRootsSet(args.sessionRoots)
+  const walkPhase = async () => {
     if (args.phase === "main") await mainPhase(router, queryClient, args)
     else if (args.phase === "states") await statesPhase(router, queryClient, args)
     else if (args.phase === "git-missing") await gitMissingPhase(router, args)
@@ -1647,6 +1769,19 @@ export async function runShotsCheck(
     else if (args.phase === "commits") await commitsPhase(router, queryClient, args)
     else if (args.phase === "staging") await stagingPhase(router, queryClient, args)
     else await sessionsPhase(router, queryClient, args)
+  }
+  const started = performance.now()
+  const run = async () => {
+    // Settings shows the folders scanned for sessions: synthetic ones, never anyone's own.
+    if (args.phase !== "sessions") await backend.sessionRootsSet(args.sessionRoots)
+    try {
+      if (walk.targets?.size === 0) throw new LastTargetTaken()
+      await walkPhase()
+      walkedToTheEnd()
+    } catch (error) {
+      if (!(error instanceof LastTargetTaken)) throw error
+      await handOff(queryClient, args)
+    }
   }
   // No named checks: a picture is taken or the phase stops.
   const { checks, decidedAt } = trackedChecks()
@@ -1661,5 +1796,15 @@ export async function runShotsCheck(
   })
   report["viewport"] = `${window.innerWidth}x${window.innerHeight}`
   report["hasFocus"] = document.hasFocus()
+  // Where the launch's time went (bench/shots.mjs sums it): the whole walk, the waits before
+  // each picture (frames, fonts, 250 ms and animations) and the snapshots themselves (WebKit's
+  // picture, PNG encoding and the file written: one call, not told apart here).
+  report["timing"] = {
+    walkMs: Math.round(performance.now() - started),
+    settleMs: Math.round(walk.settleMs),
+    snapshotMs: Math.round(walk.snapshotMs),
+    pictures: shots.length,
+    passedOver: walk.passedOver,
+  }
   return report
 }

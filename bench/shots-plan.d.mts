@@ -36,6 +36,7 @@ export interface Report {
   phase: string
   language?: string
   shots?: number
+  partial?: boolean
   [key: string]: unknown
 }
 export interface Index {
@@ -47,23 +48,74 @@ export interface NormalizedIndex {
   reports: Array<Report & { language: string }>
 }
 
+/** A listed picture (src/bench/shots-states.ts) with what names it. */
+export interface ListedPicture {
+  phase: Phase
+  scheme: "light" | "dark"
+  number: number
+  page: string
+  state: string
+  /** `sessions-drawer` */
+  name: string
+  /** `85-sessions-drawer` */
+  numbered: string
+  /** `light-85-sessions-drawer.png`, before any language. */
+  file: string
+  varies?: string
+}
+export interface Unmatched {
+  pattern: string
+  near: Array<string>
+  /** Pictures the pattern names outside `--only` or the scheme. */
+  elsewhere: number
+}
+
 export const PHASES: ReadonlyArray<Phase>
 export const LANGUAGES: ReadonlyArray<Language>
 export function prefixOf(language: string): string
 export function languageOfFile(file: string): Language
 export function phasesToRun(only: ReadonlyArray<string> | undefined): Array<Phase>
+export function listedPictures(): Array<ListedPicture>
+export function splitPatterns(text: string): Array<string>
+export function matches(pattern: string, picture: ListedPicture, language?: string): boolean
+export function nearNames(
+  pattern: string,
+  pictures: ReadonlyArray<ListedPicture>,
+  options?: { count?: number; language?: string }
+): Array<string>
+export function chooseTargets(options: {
+  patterns: ReadonlyArray<string> | undefined
+  only: ReadonlyArray<string> | undefined
+  scheme: string | undefined
+  language?: string
+}): { targets: Array<ListedPicture>; unmatched: Array<Unmatched> }
+export function planLaunches(targets: ReadonlyArray<ListedPicture>): {
+  phases: Array<Phase>
+  files: Map<Phase, Array<string>>
+}
+export function listLines(pictures: ReadonlyArray<ListedPicture>): Array<string>
 export function normalizeIndex(index: Index | undefined): NormalizedIndex
-export function picturesToDelete(options: {
+export function launchRecord<R extends { error?: unknown }>(
+  report: R,
+  options: { targeted: boolean; voided: boolean }
+): R & { partial?: true }
+export function isComplete(reports: ReadonlyArray<Report>): boolean
+export function picturesToDrop(options: {
   files: ReadonlyArray<string>
-  index: Index | undefined
-  phases: ReadonlyArray<string>
   language: string
+  taken: ReadonlyArray<string>
+  complete: boolean
 }): Array<string>
+export function notTakenAgain(options: {
+  expected: ReadonlyArray<string>
+  taken: ReadonlyArray<string>
+  files: ReadonlyArray<string>
+}): { old: Array<string>; absent: Array<string> }
 export function mergeIndex(
   previous: Index | undefined,
   run: {
     language: string
-    phases: ReadonlyArray<string>
+    complete?: boolean
     shots: ReadonlyArray<Shot & { phase: string; language: string }>
     reports: ReadonlyArray<Report & { language: string }>
   }

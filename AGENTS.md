@@ -59,7 +59,7 @@
 - **界面信息分层展示**（`docs/requirements.md` 的"界面"一节）：默认只显示够用的那一小部分，细节放进 tooltip、hover card、drawer。路径一律不完整显示：只显示最后一段，悬停看完整路径，点击复制并给出反馈。自测不能写用户真实的剪贴板。
 - **界面按 Magpie 的设计语言**（`docs/ui-magpie-reference.md`，令牌在 `src/index.css`）：行的操作放进行尾的 "…" 菜单（`src/components/row-menu.tsx`），右键打开同一个菜单，不要在行里排一排按钮；悬停才出现的控件也要在键盘焦点和其菜单打开时出现。自测只能检查"菜单打开时出现"：页面里造不出 `:hover`，也造不出键盘焦点（自测窗口不是 key window，`:focus` 和 `:focus-visible` 都不匹配），这两项要人按 Tab 看。菜单项做完的事用底部状态胶囊说（`announce`/`copyAndSay`）。
 - **分支就叫分支，不叫“任务”**（负责人 2026-12-09：“我们现在把branch叫做任务，感觉已经不合适了，我们都去掉status概念了”；问到代码里的名字要不要也改，答“改”）：界面文字、核心产生的句子、代码里的名字（文件夹 `src/features/branches`、组件、类型、命令、路由 `/repos/$repoId/branch`、i18n 的键、`data-branch-*`、自测名 `branches`）都叫 branch，新代码不要再引入 task 这个叫法。意思不是分支的 task（后台任务、microtask、给子会话的“任务说明”）不在此列；样本和夹具里的分支名 `task/NN`、提交说明里的 task 是数据，没动。**数据库的表名仍是 `task_notes`**：改表名要加一条迁移、库的版本号加一，而开发构建和装着的发布版用同一个库文件，旧版本遇到版本号更高的库会拒绝打开；迁移历史也不能改。i18n 的键改名用 `node scripts/i18n/rename.ts`（只改键名，值、顺序、格式不变，`tests/i18n-rename.test.ts`），和清理多余的键一样不算手改译文。
-- **`cn` 只从 `@/lib/utils` 引入**（直接从 `cn` 包引入会被 lint 拦下）：它给 tailwind-merge 登记了 `src/index.css` 里自定义的字号（`FONT_SIZES`：menu、cap、label、tiny、stat）。不登记的话 `text-cap` 这类会被当成文字颜色，和颜色类写在一起时丢掉其中一个，写在后面的字号也替换不了它。在 `index.css` 里加自定义字号时 `FONT_SIZES` 一起改，`tests/class-merge.test.ts` 会查两处一致。
+- **`cn` 只从 `@/lib/utils` 引入**（直接从 `cn` 包引入会被 lint 拦下）：它给 tailwind-merge 登记了 `src/index.css` 里自定义的字号（`FONT_SIZES`：menu、cap、label、tiny、stat）。不登记的话 `text-cap` 这类会被当成文字颜色，和颜色类写在一起时丢掉其中一个，写在后面的字号也替换不了它。在 `index.css` 里加自定义字号时 `FONT_SIZES` 一起改，`tests/class-merge.test.ts` 会查两处一致。修好之后各处的字号和颜色回到了代码里写的样子（提示、行的第二行、抽屉副标题、哈希和 PR 标记 11.5px，菜单项、选择框选项、标签页 12.5px，小号折叠标题是 `text-ctl` 的灰色）；负责人 2026-12-09 看了改前改后的对比图，答“全部接受”。设置页 “Add a folder” 那一行因此换了排法（输入框独占一行，Choose… 和 Add 在下一行），他答“保留”，现在是写明的（`SessionSettings.tsx` 的 `basis-full`）。
 - **分支页的顶部只有两行**（2026-12-09，负责人的原话：“这样顶部就简化为了两行”）：顶栏一行（返回、`仓库 / 分支`、重读、“…” 菜单），标签页一行；只有冲突时两行之间多一条提示。标签页依次是原有的 diff 标签（`planTabs` 给的）、Sessions（带数量，内容和会话抽屉是同一份实现，`src/features/sessions/TargetSessions.tsx`）、Info（备注和详情，`BranchInfo.tsx`）。没有任何 diff 标签时落在 Info。详情页不再挂分支抽屉和会话抽屉，分支列表页的照旧。不要再往顶栏和标签页之间加常驻的行。
 - **分支上没有“状态”了**（负责人 2026-12-09：“我觉得这个status的建模在模型里没什么卵用”）：页面、核心、命令里都没有这个概念。`task_notes.status` 那一列和它的 CHECK 留在库里，不读、不写、不迁移，以前存的值不动：备注清空时，这一行只有在存着的状态是 NULL 时才删，否则只把备注清空（`store.rs` 的测试 `a_status_from_an_earlier_version_is_kept_through_every_change_of_the_note` 盯着）。不要“顺手清理”这一列。
 - **备注是多行的**：Enter 换行，失去焦点和 ⌘↩ 保存，Escape 撤回；别处（悬停卡片）只显示第一行有字的内容，后面还有时加省略号，不把行撑高。Enter 换行、⌘↩ 保存是做多行时定的，负责人没有逐条确认。
@@ -85,7 +85,14 @@
   - 会话来源的三个标志在 `src/components/brand-icons.tsx`，是 Anthropic 和 OpenAI 的商标，只用来标明会话出自哪个工具，不当通用图标用；Codex 的跟随正文颜色。表示“会话”这个概念的通用图标是 `ChatBotIcon`。
   - 文件类型的图标是另一个例外（负责人 2026-12-08 要的）：出自开源的 Symbols（`miguelsolorio/vscode-symbols`，MIT），固定在一个提交上，由 `scripts/file-icons/update.ts` 取回并逐字核对（`--check`），放在 `public/file-icons/`（228 个，带许可文本），对应表是 `src/features/diff/file-icons.json`，组件在 `src/components/file-type-icons.tsx`。只用来标文件是什么类型，用 `<img>` 从应用自己的文件加载（有的图标带按 id 引用的 mask，不能内联）；其中几十个画的是别家的标志，和上一条是同一类商标问题。两种配色用同一套，浅色下有些偏淡。
   - 许可上的限制见 `docs/requirements.md` 的“界面”一节：仓库公开之前要先看那一条。
-- **改了界面要截图自己看**：`node bench/shots.mjs <目录>` 在合成样本上走一遍各页，两种配色都存图。截图用 WebView 自己的快照（`selftest_snapshot`），不要用 `screencapture` 或任何要屏幕录制权限的东西，也不要用系统级的鼠标键盘注入（cliclick、AppleScript、CGEvent 之类）；新的页面状态加进 `src/bench/shots-check.ts`。
+- **改了界面要截图自己看，只拍、只读受影响的那几张**（负责人 2026-12-09：“我觉得截图检查可以有参数，指定目标，不然每次都完整截图解析一次，又慢又消耗token”）：
+  - `node bench/shots.mjs --list` 不开窗口列出每一段的状态名（名单在 `src/bench/shots-states.ts`）。`node bench/shots.mjs <目录> --shot <名字、编号或带 * 的模式>[,…] [--scheme light|dark] [--against <上一遍的目录>]` 只启动含有目标的段（和它依赖的段）、只存目标图；只想看一眼时加 `--scheme light`（拍暗色要先走完浅色那一遍）。
+  - 看图只看 `--against` 输出里 differs 的行和 `<目录>/changed/` 里“前 | 后”并排的小图，不逐张读整图。varies 那一组是时钟、当场生成的提交哈希这类每次都变的（名单里标着原因），看一眼小图确认只是那一处在变。两个现成的目录用 `node bench/shots-compare.mjs <前> <后>` 比，不开窗口。
+  - 整套（7 次启动、每种语言 274 张）只在动了全局的东西（令牌、共用组件、`cn`）或要重做对照目录时拍，拍完同样只看差异。派子会话时写明拍哪些状态，不要写“截图各拍一遍、逐张看”。
+  - 拍到了才替换旧图：没启动、作废、中途停下时，没重拍到的旧图和 `index.json` 里的记录原样留着，输出里有一行 `not taken again`。名单里已经没有的旧名字只在一次完整的整套正常跑完时清掉。
+  - 截图用 WebView 自己的快照（`selftest_snapshot`），不要用 `screencapture` 或任何要屏幕录制权限的东西，也不要用系统级的鼠标键盘注入（cliclick、AppleScript、CGEvent 之类）。
+  - 新的页面状态加进 `src/bench/shots-check.ts` 的同时，按顺序加进 `src/bench/shots-states.ts`，并改 `tests/shots-states.test.ts` 里钉住的每段张数：名单和走法对不上时，走法会停下、单测会失败。
+  - 对照的两遍要在同样的条件下拍：只有一块屏时自测窗口是被激活的（行尾的 “…”、焦点环、输入框的光晕会画出来），没接外接鼠标时 diff 右边那条常显的滚动条变成浮层的，这些都会算作差异（2026-12-09 那一遍 274 张里有 12 张只差在这上面）。
 - **页面不乱动**（Magpie 的滚动规则，`src/features/scroll`）：会滚动的页面用 `PageView`（`src/components/page.tsx`），列表的行带 `data-scroll-key`，这样点击、打字、数据刷新都不会让读者正在看的那一行移位。`[data-page-view]` 上关掉了浏览器自带的滚动锚定（`overflow-anchor: none`），位置只由 `keeper.ts` 管，不要再加第二套。不要在 `wheel`、`scroll` 这类每帧都来的事件里读布局（`scrollHeight`、`getComputedStyle` 等）：diff 滚动时每帧都在换行，读一次就强制排版一次；`holds.ts` 的做法是每个滚轮手势量一次，并等这一帧画完再量。滚轮路径和外壳里的全局监听由 `node bench/wheel-selftest.mjs <基准样本目录>` 测（在分支页里用滚轮事件滚大 diff，只报告帧时间），基准测不到这条路径；它也是上面说的滚动测试，先问再跑。 `PageView` 的滚动容器用 `overflow-y: scroll`，始终留着那条 8px 的自定义滚动条的位置（轨道透明、不溢出时不画滑块）；不要换回 `scrollbar-gutter: stable`：WebKit 在不溢出时按系统滚动条的宽度留 17px，溢出后只占 8px，内容会宽 9px。 **diff 顶部的文件名是我们自己画的一条固定的栏**（`src/features/diff/TopFileBar.tsx`），不是 `@pierre/diffs` 的吸顶标题：库的标题跟着它那一段内容一起重画，滚动比渲染快时会缺席或错位（负责人 2026-12-08 指出“顶部固定的文件名消失”“又有点闪，又有点残影”）。库的标题因此改成不吸顶（注入的样式盖掉 `position: sticky`，但 `stickyHeaders` 选项留着，库靠它在定位到某一行时给标题留出高度），栏放在 CodeView 的头部插槽里、用 CSS 吸顶且高度为 0。栏里显示哪个文件由滚动位置和库算的条目位置二分得出（`top-file.ts` 的 `fileAtTop`，挂在库自己的滚动回调上，文件变了才更新状态），不看 DOM 里画了什么；下一个文件的标题顶边到达顶边时才换名字，不做把上一个顶走的动画。第一个文件上方不留空（`options.ts` 的 `DIFF_LAYOUT`，`paddingTop: 0`），否则没滚动时标题比栏低 8px。不要把顶部文件名改回靠库的吸顶，也不要在滚动里给这条栏加每帧的工作。
 - **弹出来的东西打开之后也不乱动**：对话框一律顶边固定（`src/components/ui/dialog.tsx` 的 `DIALOG_PLACE`，距离是 `src/index.css` 的 `--mp-dialog-top`），不要垂直居中，内容变多只往下长。要等数据的对话框先画和结果同形的占位（`OperationDialog` 的 `readingShape`）。菜单里随异步答案变化的文字要定宽、定高；菜单里有哪些项在打开那一刻定下，开着的时候不增不减（菜单关上就卸载，下次打开重新读）。
   - 合成样本上答案几乎立刻回来，“等待中”的状态在自测里一闪而过，这类毛病就是这样漏掉的。要检查等待中的状态，用 `src/bench/hold-still.ts` 的 `holdPreviews()` 把答案扣住再放行，不要在产品代码里加延迟。
@@ -124,7 +131,7 @@ node bench/launch.mjs ping
 - 基准、wheel、line-marks 这三个滚动大 diff 的测试默认不跑，见上面“大 diff 的滚动测试默认不跑”。负责人同意跑的时候：跑一遍；没达标、要判断是不是变慢了，再问一次能不能用两个构建交替着比，不要拿单独的一遍下结论（同一个构建在忙的机器上 p95 会在 18 到 22 ms 之间摆动）。
 - 其他自测也会在侧屏开窗口：只跑和改动有关的，各一遍。
 - 每次运行的原始输出连同时间、负载、对应的构建留在临时目录里并在汇报中列出，主会话读日志验收，不再整套重跑。
-- 整套自测现在包括：`ping`、`operations`、`branches`、`ui`、`tools`、`sessions`、`sessions-ui`、`watch`、`commits`、`staging`、`update`（各自的 runner 在 `bench/`），加上截图。`line-marks` 不在其中：它是按行标记的测量，评估按行提交、改 diff 的行渲染或升级 `@pierre/diffs` 时才用，而且属于先问再跑的滚动测试。 截图那一个 runner 自己要启动应用 7 次（每套样本一次），算次数时要算进去；`--only` 可以只拍其中几段（main、states、git-missing 依次依赖，选后面的会带上前面的），`--language zh-Hans` 拍中文的一遍并报告被截断的元素和残留的英文。
+- 整套自测现在包括：`ping`、`operations`、`branches`、`ui`、`tools`、`sessions`、`sessions-ui`、`watch`、`commits`、`staging`、`update`（各自的 runner 在 `bench/`），加上截图。`line-marks` 不在其中：它是按行标记的测量，评估按行提交、改 diff 的行渲染或升级 `@pierre/diffs` 时才用，而且属于先问再跑的滚动测试。 截图那一个 runner 自己要启动应用 7 次（每套样本一次），算次数时要算进去；`--only` 可以只拍其中几段（main、states、git-missing 依次依赖，选后面的会带上前面的），`--shot` 只拍点名的状态（见上面“改了界面要截图自己看”），`--language zh-Hans` 拍中文的一遍并报告被截断的元素和残留的英文。
 - `watch` 自测里那 30 秒空闲期间，窗口要是从外面得到了焦点（有人点了它或切到它），TanStack 会重取查询，`idleRefreshesNothing` 就失败。这种失败先看结果里的 `idle.focusAt` 和 `watchEvents`：有焦点记录而文件事件是 0，就是这个原因，重跑那一遍。
 - 改了界面时先跑截图、自己看过、修完看得见的毛病，再跑那一遍整套自测。做会话页面时是整套跑完才看截图，看出三处毛病后整套又跑了一遍。
 - 自测的结论有四种：PASS、FAIL、VOID、INCOMPLETE。VOID 是窗口没被绘制或机器睡过，什么都没法判断（runner 退出码 3，直接启动应用时是 4）；它不算通过也不算失败，条件恢复后重跑那一遍。VOID 之前已经失败的检查仍算 FAIL。`bench/run.mjs` 在产品视图没达标时退出码是 1。
@@ -212,6 +219,13 @@ node bench/launch.mjs ping
   - 窗口里没走过的：长到要滚动的 Sessions 标签页（分支页里的虚拟列表和滚动胶囊）；会话数读到之前标签上不显示数字的那一刻；停在 Sessions 或 Info 上按“重新读取”（它重取概览、提交和 PR，不重取会话列表，会话列表跟着扫描更新）。
   - 分支列表里“不在任何分支上的检出”那几行去掉了行首的文件夹图标，名字和上面的分支名在同一条线上；负责人没有专门看过这一处。
   - 截图流程里 states 那一段的旧图编号和 main 的新编号有重号（文件名不同，不互相覆盖）；`216-staging-detached-info` 是旧版式，以 `29-detail-info-detached` 为准，下次整套重拍时会对上。
+- 截图工具、单屏和锁屏（2026-12-09）：
+  - 指定目标的拍摄在窗口里验证过一轮（只有一块屏）：`--shot` 拍的设置页三张、`git-missing` 一张和整套里的同名图逐像素相同（只被依赖的段只做交接，结果等价），同样的目标拍两次逐字节相同，不带新参数的 `--only main` 文件名和张数不变。实测：只拍一张约 5 秒，设置页那三张 27 秒，`--only main` 57 秒，整套约 195 秒；时间花在走到目标之前的步骤和每张拍前的等待上（约 0.27 秒一张），拍照本身约 50 ms 一张。
+  - 没在窗口里验证的：中途没启动、作废时的收尾（只有单测和不开窗口的注入）；`--shot` 加 `--language zh-Hans`；整套正常跑完时清掉旧名字。小毛病：输出里 “1 pictures” 单复数不对；没有差异时不生成 `changed/`。
+  - 名单里 17 个状态标着“每次都变”（会话和 fetch 的绝对时间、扫描耗时、commits 和 staging 那两段当场生成的提交哈希、状态胶囊淡出的时机、两组会话时间相同时的先后）。把样本做成确定的（commits 样本固定提交时间、sessions 样本固定 mtime、FETCH_HEAD 固定 mtime）能去掉其中 12 个，但这些样本还被 `commits`、`sessions`、`sessions-ui`、`operations`、`staging` 自测用着，改了要各重跑一遍，没做。
+  - 只有一块屏时自测窗口是被激活的，和两块屏时不一样：同一个构建拍两遍，浅色下有 2 张图只差在焦点画在哪（备注框的光晕、“…” 的焦点环）；`staging` 自测两遍里有一遍，一次按行号拖动被取消，连带 3 项失败（`aDragIsDrawnAsItWillBeAndShrinksBack`、`aDragTicksTheLinesBetweenInOneOperation`、`listFollowsTheCommit`），同样条件重跑通过。原因没查到，能让拖动取消的是窗口失焦、页面被遮挡、收到一次没按着键的真实指针事件；两块屏、窗口不激活时没见过。
+  - 屏幕锁着时窗口不被绘制，除 `ping` 以外的自测全部 VOID（`ping` 不需要画帧，照样通过，所以它通过不说明窗口能画）。这台机器 2 分钟无操作就熄屏并锁定：开窗口之前查 `ioreg -n Root -d1` 里的 `CGSSessionScreenIsLocked`，锁着就不要跑；阻止熄屏（`caffeinate -d`）每次都要负责人同意，并且只包住那一次运行。
+  - 只有 `bench/launch.mjs` 自己的入口（`ping` 这一类）读 `GITOOL_SELFTEST_APP`；截图和各个自测的 runner 启动的是所在那棵树的 `target/release/gitool`。要拿另一棵树、另一个二进制跑自测（比如工作区里别人正在改 `bench/`），把整棵树解到别处、二进制放进它的 `target/release/`，从那里起 runner。
 - FSEvents 在极大量写入时可能丢事件（rescan）。丢在工作区里时按所在目录整体判断（被忽略的目录照样不刷新）；丢在仓库之外的上级目录时，相关仓库整体刷新一次。watch 自测里 2 万个被忽略文件的写入有时会触发 rescan，原因多为 "user dropped"（应用这边消费事件跟不上，不是内核丢的），每次上报刷新一次，一次突发里最多见过 2 次；消费端为什么跟不上还没查。
 
 ## 参考资料

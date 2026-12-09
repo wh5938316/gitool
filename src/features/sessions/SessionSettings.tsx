@@ -351,7 +351,11 @@ function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
               }}
               placeholder={PLACEHOLDERS[source]}
               aria-label={t("sessions.roots.folder")}
-              className="max-w-md flex-1 basis-60 font-mono text-cap"
+              // A line of its own, Choose… and Add on the next: the three never fit on one line
+              // (the fold is as wide as they are side by side at the field's own width, which is
+              // narrower than any useful field), and Choose… beside the field was only the font
+              // size happening to leave room for it.
+              className="basis-full font-mono text-cap"
               data-root-input=""
             />
             <Button

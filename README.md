@@ -1133,8 +1133,14 @@ of the route in `GITOOL_SELFTEST_ARGS`, the home page by default) into the folde
 The runner launches the app seven times, once per phase: `main`, `states` and `git-missing`
 share one database and build on each other (in that order); `sessions`, `operations`, `commits`
 and `staging` each have their own. `--only` takes some of them (a phase of the first three brings
-the ones before it); only the pictures those launches take again are deleted, and `index.json`
-keeps the rest (`bench/shots-plan.mjs`, tested in `tests/shots-plan.test.ts`). `--language
+the ones before it). No picture is deleted before it is taken again: the app saves into
+`.taking/` in the folder, and after each launch the pictures it reported move into the folder,
+each over the earlier one of its name, and `index.json` is written again. A run that stops (NOT
+LAUNCHED, VOID, an error) leaves every picture it did not take again, with its entry, as it was,
+and prints which of the pictures it was to take are still the earlier ones. Only a complete run
+(every phase walked to its end, no `--shot` or `--scheme`) then deletes the pictures in its
+language that it did not take, so the folder ends as a full run always left it
+(`bench/shots-plan.mjs`, tested in `tests/shots-plan.test.ts`). `--language
 zh-Hans` walks the same pages with the interface in Simplified Chinese, the pictures named
 `zh-Hans-light-01-home-empty.png` and so on beside the English ones, which keep their names.
 Every picture records the elements it cuts short (`scrollWidth > clientWidth`, boxes that scroll
@@ -1145,10 +1151,41 @@ after every run, from whatever pictures the folder's index has; take both langua
 folder). Both are reports, not checks: the sample's branch names, notes and commit subjects are
 English, and so is what the core and git say.
 
+After a change to a few pages, take only their pictures. `--list` prints every state phase by
+phase, in order, without starting anything (the list is `src/bench/shots-states.ts`; the walk
+stops at a picture that is not the next one listed, a full run fails when one listed is missing,
+and `tests/shots-states.test.ts` reads every `snap` in `shots-check.ts` against it). `--shot`
+takes state names, with or without their number (`sessions-drawer`, `85-sessions-drawer`, `85`),
+whole file names, and `*` for any run of characters, separated by commas; `--scheme light|dark`
+keeps to one scheme. A name that matches nothing stops the runner before it starts anything and
+says the nearest names. Only the phases with a chosen picture are launched (with the ones they
+build on, which only set up what the next needs and take no picture); inside one, the walk goes
+through every step as in a full run, both schemes (the light pass leaves things the dark one
+starts from), saves only the chosen pictures and ends after the last of them. Only those are
+replaced in the folder and in `index.json`; the rest stay. With `--shot`, `--scheme` or
+`--against` the runner prints only what goes wrong, a line per launch and one saying where the
+time went (samples, launches, waiting before pictures, snapshots).
+
+`--against <folder>` compares the pictures just taken with the same names in an earlier folder,
+and `node bench/shots-compare.mjs <before> <after> [--out <folder>]` compares two folders (all
+pictures with the same names). A line per picture that differs, with the number of pixels and
+the box around them; pictures of states known to vary from run to run (the list says why: a
+clock, a commit hash made at the moment) are listed apart; then the counts. The places that
+changed are cut out of both, side by side at their own pixels (before on the left, a magenta
+line between), into `changed/` of the after folder (or `--out`), with `changed/index.json`
+naming each crop and its box. Changes less than 48 px apart share a crop; when a picture has
+more than six crops, the nearest are joined first (the distance doubling) until six or fewer
+are left, and one box around everything is the last resort. Differences do not change the exit
+code. Only the app's own snapshots
+are read (8-bit RGBA PNG, `bench/png.mjs`).
+
 ```sh
 node bench/shots.mjs /tmp/gitool-shots
 node bench/shots.mjs /tmp/gitool-shots --language zh-Hans
 node bench/shots.mjs /tmp/gitool-shots --only operations,commits
+node bench/shots.mjs --list --shot 'sessions-page-*'
+node bench/shots.mjs /tmp/gitool-shots-2 --shot sessions-drawer,90 --scheme light --against /tmp/gitool-shots
+node bench/shots-compare.mjs /tmp/gitool-shots /tmp/gitool-shots-2 --out /tmp/gitool-shots-diff
 mkdir -p /tmp/gitool-shot && GITOOL_SELFTEST=snapshot GITOOL_SELFTEST_SHOTS=/tmp/gitool-shot ./target/release/gitool
 ```
 
