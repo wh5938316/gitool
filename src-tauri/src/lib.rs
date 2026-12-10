@@ -1096,6 +1096,13 @@ pub fn run() {
     } else {
         builder
     };
+    // Self-test only: keeps the page's content security policy violations from its first
+    // moment, for the report (selftest.rs). A normal launch carries no such script.
+    let builder = if selftest::active() {
+        builder.plugin(selftest::policy_watch())
+    } else {
+        builder
+    };
     builder
         .invoke_handler(tauri::generate_handler![
             ping,

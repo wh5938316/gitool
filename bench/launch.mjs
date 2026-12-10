@@ -176,11 +176,63 @@ export function eachLine(stream, onLine) {
 export function findReport(lines) {
   const line = lines.find((row) => row.startsWith(RESULT_MARKER))
   if (line === undefined) return undefined
+  let report
   try {
-    return JSON.parse(line.slice(RESULT_MARKER.length))
+    report = JSON.parse(line.slice(RESULT_MARKER.length))
   } catch (error) {
     return { error: `the report line is not JSON: ${String(error)}` }
   }
+  return judgePolicy(report)
+}
+
+/**
+ * What is wrong with a report's `policy`, the page's content security policy as the launch
+ * met it (src/bench/policy.ts counts the violations, src-tauri/src/selftest.rs adds how the
+ * report itself reached the app and the policy the page was served with), or undefined when
+ * nothing is. Judged here, for every runner: any violation fails a launch, and so does a
+ * report that cannot say (the watch missing), a page served without a policy, and a page
+ * whose calls fell back from Tauri's `ipc:` protocol to postMessage.
+ */
+export function policyProblem(report) {
+  const policy = report?.policy
+  if (typeof policy !== "object" || policy === null || typeof policy.violations !== "number")
+    return "the report does not count the content security policy's violations"
+  const problems = []
+  if (policy.violations > 0) {
+    const kinds = Array.isArray(policy.details)
+      ? policy.details.map(
+          (kind) => `${kind.effective || kind.directive} blocked ${kind.blocked} ×${kind.count}`
+        )
+      : []
+    problems.push(
+      `${policy.violations} content security policy violation${policy.violations === 1 ? "" : "s"}${kinds.length > 0 ? ` (${kinds.join(", ")})` : ""}`
+    )
+  }
+  if (typeof policy.header !== "string" || policy.header === "")
+    problems.push("the page was served without a content security policy")
+  if (policy.ipc !== "custom-protocol")
+    problems.push(`the report reached the app by ${policy.ipc ?? "an unknown way"}, not ipc:`)
+  if (policy.ipcFallbacks !== 0)
+    problems.push(
+      typeof policy.ipcFallbacks === "number"
+        ? `Tauri gave up its ipc: protocol for postMessage (${policy.ipcFallbacks}×)`
+        : "the report does not count Tauri's fallbacks from its ipc: protocol"
+    )
+  return problems.length === 0 ? undefined : problems.join("; ")
+}
+
+/** One line on a report's policy, for the runner's output whatever else it prints. */
+export function policyLine(report) {
+  const policy = report?.policy
+  if (typeof policy !== "object" || policy === null) return "[policy] not reported"
+  return `[policy] violations ${policy.violations ?? "not counted"}, expected (the control's) ${policy.expected ?? 0}, ipc ${policy.ipc ?? "unknown"}, fallbacks to postMessage ${policy.ipcFallbacks ?? "not counted"}, served with a policy: ${typeof policy.header === "string" && policy.header !== "" ? "yes" : "no"}`
+}
+
+/** `report` with `policyProblem`'s finding added to its error, if there is one. */
+export function judgePolicy(report) {
+  const problem = policyProblem(report)
+  if (problem === undefined) return report
+  return { ...report, error: report.error === undefined ? problem : `${report.error}; ${problem}` }
 }
 
 /**
@@ -253,8 +305,10 @@ export function launchApp({
     child.on("close", (code, signal) => {
       clearTimeout(timer)
       clearInterval(beat)
+      const found = findReport(stdout)
+      if (found !== undefined) process.stderr.write(`${indent}${policyLine(found)}\n`)
       const report =
-        findReport(stdout) ??
+        found ??
         (timedOut
           ? { error: `no report within ${limitMs / 1000} s; last step: ${lastStep}` }
           : {

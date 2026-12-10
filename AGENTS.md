@@ -53,6 +53,13 @@
   - 失败和“换不了”由核心给原因代码，句子由页面按语言出，不要加核心产生的英文句子。发布说明是自由文本，原样显示、不翻译。
   - 自测和截图里的“检查”“下载”是走同一个状态机演一遍（`Rehearsal`），重启在安装之前就返回，永不联网、永不安装。
   - 读“自动检查”的设置在启动时不等数据库锁（`store::setting_in`）。
+- **页面有内容安全策略**（CSP；负责人 2026-12-09 答“加”，后来说“继续做 CSP”）：只写在 `src-tauri/tauri.conf.json` 的 `app.security.csp`（每一种构建都带着，自测跑的就是带策略的页面），不写进 `tauri.release.conf.json`。`tests/csp.test.ts` 按文本钉住下面这些。
+  - `default-src 'none'`，其余逐类只放需要的。`script-src` 只有 `'self' 'wasm-unsafe-eval'`（diff 的高亮和逐词 diff 要编译 WebAssembly）：不加 `'unsafe-inline'`、`'unsafe-eval'`、任何地址；新库要内联脚本或 eval 就换办法，不放宽。
+  - `style-src` 里的 `'unsafe-inline'` 是 `@pierre/diffs`（token 的颜色写在 style 属性里、shadow root 里放 `<style>`）和 Base UI 选择框弹层的 `<style>` 逼出来的。`index.html` 里不放 `<style>`、内联 `<script>` 或 CSP 的 `<meta>`：Tauri 见到 `<style>` 会给 `style-src` 加 nonce，浏览器遇到 nonce 就不认 `'unsafe-inline'` 了。
+  - 外部地址只有 `img-src` 里头像那一个域名（测试从 `avatars.rs` 读出 `AVATAR_HOST` 来比）；`img-src` 的 `data:` 是行号格对号的 CSS 遮罩和自测的合成头像要用的；`connect-src` 只有 Tauri 的 `ipc://localhost`。要加外部来源得同时改配置、`tests/csp.test.ts` 的名单（图片还要改核心的 `allowed_picture`），并在 `docs/requirements.md` 写明理由。
+  - **IPC 被策略拦住时 Tauri 会悄悄退回 postMessage 加 JSON 的慢路**，功能照常、补丁流变慢。所以每份自测报告带着“这次走的是哪条路”和退回的次数，退回就算失败。
+  - 违反策略的事在自测里现形：自测模式注入 `src-tauri/src/selftest-csp.js`（只记被拦的东西的协议加主机和指令，不记完整地址和内容），每份报告带 `policy`，`bench/launch.mjs` 的 `findReport` 对所有 runner 统一判：有违反、没有计数、页面没带策略、IPC 不是 custom-protocol、有退回，都算 FAIL。新的自测报告一律经 `src/selftest.ts` 的 `report`（`src/bench/policy.ts` 的 `withPolicy`）交出。`ping` 里有证明监听抓得到的对照，`branches` 里有“小 diff 由 worker 上了色、主线程能编译 WebAssembly”的检查。
+  - `pnpm tauri dev` 下页面直接从 Vite 的开发服务器加载，Tauri 不给它任何策略（这个版本在桌面上 `devCsp` 也不生效），所以违反策略的改动只在构建出的应用里出现，要靠自测看。
 - **大数据不走 JSON**：补丁这类内容用 `tauri::ipc::Response`（原始字节）或 `Channel` 流式传。
 - **依赖版本现查**：`npm view <包> version`、`cargo info <crate>`。Tauri 相关包锁精确版本，其余用最新稳定版。
 - **大 diff 的滚动测试默认不跑**：基准（`bench/run.mjs`）、`bench/wheel-selftest.mjs`、`bench/line-marks-selftest.mjs` 都会在侧屏开窗口滚动大 diff。负责人 2026-12-07 的原话：“后面不需要再进行大规模diff滚动测试了，不是已经过了嘛，再反复测试也没有意义，还在侧屏晃的我不舒服”。下面的具体做法是主会话据这句话定的，负责人没有逐条确认。改了 diff 的加载、渲染或滚动、认为确实可能变慢时，不要自己跑：在汇报里写明为什么想跑，由主会话去问负责人，同意了才跑一遍；没跑就在汇报里写“没有测滚动性能”。命令在 `README.md`。基准同时检查代码是否真的上了色：只看帧率会被"什么都没画"的配置骗。
@@ -78,7 +85,7 @@
   - **头像**（负责人：“github头像，agent应该也可以用这条路”）：每张脸先画本地的样子（`person.ts`、`People.tsx`：确知是 agent 的地址用它的标志，名单 `AGENTS` 现在只有 `noreply@anthropic.com`，不猜别家的；其余是名字首字母加按邮箱定的颜色），GitHub 认得的人的头像加载完再盖上去，加载失败就留着本地的，盒子大小不变。
     - 问 GitHub 只经 `crates/gitool-core/src/avatars.rs`：用户自己的 gh 跑 `gh api graphql`（经 `github::gh_command`），**按提交问、不按邮箱问**，请求里只有仓库和提交 id；邮箱不发给任何人，不用 Gravatar，不加别的头像来源。只问 github.com 远端的跟踪引用上有的提交；只出现在未推送提交里的人，去那个远端最新 2000 个提交里找一个署了他名字的。agent 走同一条路，GitHub 认不出才是本地的标志。只支持 github.com（和读 PR 一样）。
     - 只有 GitHub 认出账号的才有头像，用的是 `User.avatarUrl`，不用 `GitActor.avatarUrl`（后者没有账号时也有值，地址里可能带邮箱）。图片地址由核心的 `allowed_picture` 放行：https、主机正好是 `AVATAR_HOST`（`avatars.githubusercontent.com`，只写在这一处）、里面没有邮箱的痕迹；页面只画核心给的地址，不自己拼。
-    - **图片由页面的 `<img>` 直接从这个域名加载**（负责人 2026-12-09 同意的，原话“都按推荐来”；另一种是核心下载后存本机，没做），带 `referrerPolicy="no-referrer"`。这是页面唯一向外部地址发的请求：GitHub 看得到 IP 和什么时候看了哪些头像，看不到邮箱和来源页。给页面加 CSP 时 `img-src` 只放行这一个域名，外加自测用的 `data:`。
+    - **图片由页面的 `<img>` 直接从这个域名加载**（负责人 2026-12-09 同意的，原话“都按推荐来”；另一种是核心下载后存本机，没做），带 `referrerPolicy="no-referrer"`。这是页面唯一向外部地址发的请求：GitHub 看得到 IP 和什么时候看了哪些头像，看不到邮箱和来源页。页面的 CSP 里 `img-src` 的外部来源只有这一个域名（见上面“页面有内容安全策略”）。
     - 问到的结果按小写的邮箱记在数据目录的 `avatars.json`（有账号 7 天，过期后再问失败时旧的顶用到 30 天；没有账号 1 天；最多 2000 条；坏了当空的重来），**不进数据库**。gh 没装、没登录、仓库不在 GitHub 上、请求失败，一律安静地留着本地画法，2 分钟内这个仓库不再起 gh；“没能问”不入缓存。
     - 页面按邮箱各开一个查询（`queryKeys.commitAvatar`），同一时刻出现的脸合成一次 `commit_avatars`（`src/features/commits/avatars.ts`）；不轮询，不动提交列表的分页数据。
     - 测试和自测里核心交回的是自己画的 `data:` 图（`synthetic_picture`），页面不加载任何外部图片，`commits` 自测查这一点；假 gh 按提交回答（`bench/fake-gh.mjs` 的 `writeGitHubCommits`），账号是合成的。
@@ -247,6 +254,15 @@ node bench/launch.mjs ping
   - 缓存文件由两个进程同时写（开发构建和装着的发布版）只测过同一进程里的两个实例；断电没有实测。
   - 页面每个邮箱只带最先挂载的那张脸的提交给核心（查询按邮箱去重），那个提交没推送时靠“去远端最新 2000 个提交里找”兜底。
   - 头像的查询挂在仓库的键下面，改工具路径、环境变化时会整片重取一次；核心从缓存回答，新鲜的不起 gh。
+- 内容安全策略（2026-12-09）：
+  - 整套自测带着策略各跑了一遍（两块屏，窗口不激活），11 项都通过，每一项违反 0 次、IPC 没有退回；浅色的截图流程走了一遍（140 张），违反 0 次。没有测滚动性能。
+  - **worker 不受这份策略约束**：Tauri 只给 HTML 的响应加这个 header，而从地址加载的 worker 用的是它自己那个响应的策略，所以高亮和读 Markdown 的两个 worker 里没有任何限制；worker 里的违反页面上的监听也看不到。这两个 worker 只把不可信的文字当数据读，不执行它。要补上得给 worker 脚本的响应加 header（窗口的构造器有 `on_web_resource_request`，但窗口现在是从配置建的，得改成在代码里建），没做。
+  - 开发模式没有策略（见上面的规矩）。给 Vite 的开发服务器加 header 的做法有一份草稿，从没运行过，没有采用。
+  - 只有源码依据、没有用一次故意失败的运行证实的：`style-src` 的 `'unsafe-inline'` 确实去不掉；IPC 走哪条路的判别法（看请求头里有没有 `Tauri-Invoke-Key`）。
+  - `ping` 里的对照证明了违反被记录、是强制执行的、那张图立刻失败，但“请求没有发出去”没有被直接证明：这个 WebKit 不给 `tauri://` 的资源记 resource timing，所以“没有条目”这一项在这里不可能失败。
+  - 头像域名在策略下没有真的加载过（自测里是 `data:` 的合成图）；头像地址要是重定向到别的主机会被拦，那时留着本地画法。
+  - 判定在 runner 一侧：不经 runner 直接运行二进制时，有违反也照样以 0 退出。
+  - Tauri 给每个脚本文件算一个哈希加进 `script-src`，实际发出的 header 约 27 KB（五百多个哈希），只有 HTML 的响应带。可以用 Tauri 标着 dangerous 的选项关掉，没关。
 - 截图工具、单屏和锁屏（2026-12-09）：
   - 指定目标的拍摄在窗口里验证过一轮（只有一块屏）：`--shot` 拍的设置页三张、`git-missing` 一张和整套里的同名图逐像素相同（只被依赖的段只做交接，结果等价），同样的目标拍两次逐字节相同，不带新参数的 `--only main` 文件名和张数不变。实测：只拍一张约 5 秒，设置页那三张 27 秒，`--only main` 57 秒，整套约 195 秒；时间花在走到目标之前的步骤和每张拍前的等待上（约 0.27 秒一张），拍照本身约 50 ms 一张。
   - 没在窗口里验证的：中途没启动、作废时的收尾（只有单测和不开窗口的注入）；`--shot` 加 `--language zh-Hans`；整套正常跑完时清掉旧名字。小毛病：输出里 “1 pictures” 单复数不对；没有差异时不生成 `changed/`。

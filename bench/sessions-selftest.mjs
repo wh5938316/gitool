@@ -22,7 +22,7 @@ import { appendFileSync, readFileSync, renameSync, rmSync, statSync, writeFileSy
 import { join, resolve } from "node:path"
 import { zstdCompressSync } from "node:zlib"
 
-import { eachLine, findReport, gateLaunch } from "./launch.mjs"
+import { eachLine, findReport, gateLaunch, policyLine } from "./launch.mjs"
 
 /** One launch; the page gives up on its own after 120 s and reports what it has. */
 const LAUNCH_MS = 180_000
@@ -77,6 +77,7 @@ function launch(phase, extra = {}) {
       clearTimeout(timer)
       running = undefined
       const report = findReport(stdout)
+      if (report !== undefined) process.stderr.write(`    ${policyLine(report)}\n`)
       if (report !== undefined) done(report)
       else if (timedOut)
         done({ phase, error: `no report within ${LAUNCH_MS / 1000} s; last step: ${lastStep}` })

@@ -9,6 +9,7 @@ import { judgeRun, trackedChecks } from "@/bench/frames"
 import { parseLineMarksArgs, runLineMarksCheck } from "@/bench/line-marks-check"
 import { type OperationsArgs, runOperationsCheck } from "@/bench/operations-check"
 import { PageEvents, earlyEvents } from "@/bench/page-events"
+import { forwardPolicyViolations, policyControl, withPolicy } from "@/bench/policy"
 import { type SessionsArgs, runSessionsCheck } from "@/bench/sessions-check"
 import { type SessionsUiArgs, runSessionsUiCheck } from "@/bench/sessions-ui-check"
 import { type ShotsArgs, runShotsCheck } from "@/bench/shots-check"
@@ -27,6 +28,13 @@ const PING_ROUNDS = 6
 /** How long the `/diff` route may take to show a diff before the diff-view check starts. */
 const DIFF_ROUTE_MS = 120_000
 
+/**
+ * Hands a self-test's result to the Rust side with the page's content security policy
+ * violations in it (src/bench/policy.ts); every report goes this way, as the runner fails one
+ * without them.
+ */
+const report = (result: Record<string, unknown>) => backend.selftestReport(withPolicy(result))
+
 async function pingCheck(): Promise<Record<string, unknown>> {
   const pingMs: Array<number> = []
   for (let round = 0; round < PING_ROUNDS; round += 1) {
@@ -34,7 +42,19 @@ async function pingCheck(): Promise<Record<string, unknown>> {
     await backend.ping(`round ${round}`)
     pingMs.push(Number((performance.now() - started).toFixed(2)))
   }
-  return { check: "ping", pingMs, visibility: document.visibilityState }
+  // The proof that the policy's violations are seen at all (otherwise "none" says nothing).
+  const control = await policyControl()
+  const failed = Object.entries(control.checks)
+    .filter(([, ok]) => !ok)
+    .map(([name]) => name)
+  return {
+    check: "ping",
+    pingMs,
+    visibility: document.visibilityState,
+    checks: control.checks,
+    policyControl: control.facts,
+    ...(failed.length > 0 ? { error: `the policy control failed: ${failed.join(", ")}` } : {}),
+  }
 }
 
 /** Counts animation frames over two seconds: shows whether the window is being drawn. */
@@ -92,6 +112,7 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
   // their listeners.
   if (config?.mode !== "watch") events.stop()
   if (config === null) return
+  forwardPolicyViolations()
   if (config.mode === "watch") earlyEvents.current = events
   // The appearance the person chose stays theirs: nothing a test picks is kept, and a test
   // sees the defaults (the system's scheme and motion) whatever was chosen.
@@ -112,11 +133,11 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
   }
   try {
     if (config.mode === "ping") {
-      await backend.selftestReport(await pingCheck())
+      await report(await pingCheck())
     } else if (config.mode === "frames") {
-      await backend.selftestReport(await framesCheck())
+      await report(await framesCheck())
     } else if (config.mode === "snapshot") {
-      await backend.selftestReport(await snapshotCheck(asRecord(config.args), router))
+      await report(await snapshotCheck(asRecord(config.args), router))
     } else if (config.mode === "diff-bench" || config.mode === "diff-view") {
       // The benchmark page reports for itself once it has finished. `diff-view` is the
       // production view's functional check (src/bench/diff-view-check.ts).
@@ -144,7 +165,7 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       }
       if (stopped === undefined)
         await router.navigate({ to: "/bench/diff", search: { ...parsed, task, exit: true } })
-      else await backend.selftestReport(stopped)
+      else await report(stopped)
     } else if (config.mode === "branches") {
       // Repositories, branches and locations against a throwaway database; the arguments
       // are bench/make-branches-sample.mjs's manifest (src/bench/branches-check.ts).
@@ -152,22 +173,22 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       const phase = args["phase"] === "archive" ? "archive" : "main"
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the manifest is the generator's own output
       const manifest = { ...args, phase } as BranchesArgs
-      await backend.selftestReport(await runBranchesCheck(router, queryClient, manifest))
+      await report(await runBranchesCheck(router, queryClient, manifest))
     } else if (config.mode === "tools") {
       // PATH and the tools, launched with a bare environment by bench/tools-selftest.mjs.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the runner's own arguments
       const args = asRecord(config.args) as ToolsArgs
-      await backend.selftestReport(await runToolsCheck(router, queryClient, args))
+      await report(await runToolsCheck(router, queryClient, args))
     } else if (config.mode === "watch") {
       // Automatic refresh, with bench/watch-selftest.mjs changing the sample from outside.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const args = asRecord(config.args) as WatchArgs
-      await backend.selftestReport(await runWatchCheck(router, queryClient, args))
+      await report(await runWatchCheck(router, queryClient, args))
     } else if (config.mode === "shots") {
       // Pictures of every page and state, both schemes (bench/shots.mjs).
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the runner's own arguments
       const args = asRecord(config.args) as ShotsArgs
-      await backend.selftestReport(
+      await report(
         await runShotsInLanguage(asRecord(config.args), () =>
           runShotsCheck(router, queryClient, args)
         )
@@ -176,7 +197,7 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // The interface holding still, its motion and its keys (bench/ui-selftest.mjs).
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const args = asRecord(config.args) as UiArgs
-      await backend.selftestReport(await runUiCheck(router, queryClient, args))
+      await report(await runUiCheck(router, queryClient, args))
     } else if (config.mode === "wheel") {
       // A real diff scrolled by wheel events on the branch page (bench/wheel-selftest.mjs).
       const args = asRecord(config.args)
@@ -186,7 +207,7 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
               name === "holds" || name === "reader" || name === "modal"
           )
         : []
-      await backend.selftestReport(
+      await report(
         await runWheelCheck(router, queryClient, {
           repo: String(args["repo"]),
           off,
@@ -200,54 +221,52 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       const phase = args["phase"] === "second" ? "second" : "first"
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const manifest = { ...args, phase } as SessionsArgs
-      await backend.selftestReport(await runSessionsCheck(manifest))
+      await report(await runSessionsCheck(manifest))
     } else if (config.mode === "operations") {
       // Fetch, pull, push, merge and pull requests on screen (bench/operations-selftest.mjs),
       // offline, against synthetic repositories and a fake gh.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const args = asRecord(config.args) as OperationsArgs
-      await backend.selftestReport(await runOperationsCheck(router, queryClient, args))
+      await report(await runOperationsCheck(router, queryClient, args))
     } else if (config.mode === "sessions-ui") {
       // The session pages on screen (bench/sessions-ui-selftest.mjs), against synthetic agent
       // folders and a repository with thousands of sessions.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the runner's own arguments
       const args = asRecord(config.args) as SessionsUiArgs
-      await backend.selftestReport(await runSessionsUiCheck(router, queryClient, args))
+      await report(await runSessionsUiCheck(router, queryClient, args))
     } else if (config.mode === "line-marks") {
       // Every other changed line of the benchmark sample marked on the diff, toggled and
       // scrolled (bench/line-marks-selftest.mjs).
-      await backend.selftestReport(
-        await runLineMarksCheck(parseLineMarksArgs(asRecord(config.args)))
-      )
+      await report(await runLineMarksCheck(parseLineMarksArgs(asRecord(config.args))))
     } else if (config.mode === "commits") {
       // The Commits tab on screen (bench/commits-selftest.mjs), against
       // bench/make-commits-sample.mjs's repository.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const args = asRecord(config.args) as CommitsArgs
-      await backend.selftestReport(await runCommitsCheck(router, queryClient, args))
+      await report(await runCommitsCheck(router, queryClient, args))
     } else if (config.mode === "staging") {
       // Ticking lines, runs and files and committing on screen (bench/staging-selftest.mjs),
       // against bench/make-staging-sample.mjs's repository; the runner checks the index.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const args = asRecord(config.args) as StagingArgs
-      await backend.selftestReport(await runStagingCheck(router, queryClient, args))
+      await report(await runStagingCheck(router, queryClient, args))
     } else if (config.mode === "update") {
       // In-app updates on screen, offline: rehearsed checks, downloads and a restart
       // (bench/update-selftest.mjs).
-      await backend.selftestReport(await runUpdateCheck(router))
+      await report(await runUpdateCheck(router))
     } else if (config.mode === "ticks") {
       // What a tick costs with many uncommitted files (bench/tick-selftest.mjs, a measurement
       // that is asked for before it is run), against bench/make-tick-sample.mjs's repository.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
       const args = asRecord(config.args) as TickArgs
-      await backend.selftestReport(await runTickCheck(router, queryClient, args))
+      await report(await runTickCheck(router, queryClient, args))
     } else {
-      await backend.selftestReport({
+      await report({
         check: config.mode,
         error: `unknown self-test: ${config.mode}`,
       })
     }
   } catch (error) {
-    await backend.selftestReport({ check: config.mode, error: String(error) })
+    await report({ check: config.mode, error: String(error) })
   }
 }

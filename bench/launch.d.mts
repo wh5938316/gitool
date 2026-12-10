@@ -34,6 +34,9 @@ export function gateLaunch(options: GateOptions & { name: string }): DisplayVerd
 
 export function eachLine(stream: Readable, onLine: (line: string) => void): void
 export function findReport(lines: ReadonlyArray<string>): Record<string, unknown> | undefined
+export function policyProblem(report: Record<string, unknown> | undefined): string | undefined
+export function policyLine(report: Record<string, unknown> | undefined): string
+export function judgePolicy<R extends Record<string, unknown>>(report: R): R & { error?: string }
 export function launchApp(options: {
   app: string
   env: Record<string, string | undefined>

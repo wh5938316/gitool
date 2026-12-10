@@ -615,7 +615,7 @@ writeFileSync(
 )
 for (const report of reports)
   console.log(
-    `${report.phase}: ${report.shots?.length ?? 0} pictures${report.error ? `; ERROR ${report.error}` : ""}${isVoid(report) ? `; VOID ${voidReason(report)}` : ""}`
+    `${report.phase}: ${report.shots?.length ?? 0} pictures; policy violations ${report.policy?.violations ?? "not counted"}${report.error ? `; ERROR ${report.error}` : ""}${isVoid(report) ? `; VOID ${voidReason(report)}` : ""}`
   )
 console.log(`${taken.length} pictures in ${out}`)
 // What this run was to take and did not: still the earlier picture, or none.

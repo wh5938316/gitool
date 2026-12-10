@@ -1,7 +1,10 @@
+import { canUseWASM } from "@pierre/diffs"
+import { getOrCreateWorkerPoolSingleton } from "@pierre/diffs/worker"
 import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
 import { judgeRun, trackedChecks } from "@/bench/frames"
+import { waitUntilHighlighted } from "@/bench/measure"
 import { checkPathLabel, hoveredPath, pathsShownWhole } from "@/bench/paths-check"
 import { hover, key as pressKey, leave, press, rightClick } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
@@ -9,6 +12,7 @@ import { setPreference } from "@/features/appearance/preferences"
 import { detailDiffView } from "@/features/branches/detail-probe"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { type FileEntry, entryFor } from "@/features/diff/state"
+import { HIGHLIGHTER_OPTIONS, POOL_OPTIONS, workerErrorsSoFar } from "@/features/diff/worker-pool"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { answerFolderPicker } from "@/features/repos/folder-picker"
 import { queryKeys } from "@/features/repos/query"
@@ -625,6 +629,30 @@ async function mainPhase(
   checks["untrackedBinaryShownAsBinary"] = uncommitted.binary.every(
     (path) => entryFor(view.probe.state(), path)?.kind === "binary"
   )
+  // Highlighting under the page's content security policy, on this small diff (no scrolling):
+  // the colours come from the workers' WebAssembly highlighter, not the pool's main-thread
+  // fallback, and the main thread may compile WebAssembly too (the word diff's), which the
+  // policy's 'wasm-unsafe-eval' allows. A blocked one would only show as plainer text.
+  const scroller = view.probe.scroller()
+  const highlight =
+    scroller === null
+      ? { highlighted: false, colors: 0, ms: 0 }
+      : await waitUntilHighlighted(scroller, 600)
+  const pool = getOrCreateWorkerPoolSingleton({
+    poolOptions: POOL_OPTIONS,
+    highlighterOptions: HIGHLIGHTER_OPTIONS,
+  }).getStats()
+  report["highlightUnderPolicy"] = {
+    ...highlight,
+    workersFailed: pool.workersFailed,
+    readyWorkers: pool.readyWorkers,
+    workerErrors: workerErrorsSoFar().length,
+    webAssemblyOnMainThread: canUseWASM(),
+  }
+  checks["diffHighlightedUnderThePolicy"] = highlight.highlighted
+  checks["highlightedInWorkers"] =
+    !pool.workersFailed && pool.readyWorkers > 0 && workerErrorsSoFar().length === 0
+  checks["webAssemblyOnTheMainThread"] = canUseWASM()
   // Two rows on top: the bar, then the tabs (the line of conflicts between them only when there
   // are some: this checkout has none). No status anywhere on the page.
   const between = betweenTopBarAndTabs()

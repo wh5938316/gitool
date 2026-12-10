@@ -13,9 +13,12 @@ import {
   findReport,
   frozenVoid,
   gateLaunch,
+  judgePolicy,
   launchApp,
   parseClamshell,
   parseDisplays,
+  policyLine,
+  policyProblem,
   voidReason,
 } from "../bench/launch.mjs"
 
@@ -64,17 +67,71 @@ describe("eachLine", () => {
   })
 })
 
+/** A report's `policy` as a launch that met its policy cleanly gives it. */
+const CLEAN_POLICY = {
+  violations: 0,
+  details: [],
+  expected: 0,
+  ipcFallbacks: 0,
+  ipc: "custom-protocol",
+  header: "default-src 'none'; script-src 'self' +2 script hashes",
+}
+
 describe("findReport", () => {
   it("finds the report among other lines", () => {
-    expect(findReport(["log", `${RESULT_MARKER}{"check":"x","checks":{}}`])).toEqual({
-      check: "x",
-      checks: {},
-    })
+    const report = { check: "x", checks: {}, policy: CLEAN_POLICY }
+    expect(findReport(["log", `${RESULT_MARKER}${JSON.stringify(report)}`])).toEqual(report)
+  })
+
+  it("fails a report that does not count the policy's violations", () => {
+    expect(findReport([`${RESULT_MARKER}{"check":"x","checks":{}}`])?.["error"]).toMatch(
+      /does not count the content security policy's violations/
+    )
   })
 
   it("says so when the report line is cut off", () => {
     expect(findReport([`${RESULT_MARKER}{"check":`])?.["error"]).toMatch(/not JSON/)
     expect(findReport(["nothing here"])).toBeUndefined()
+  })
+})
+
+describe("the content security policy, judged for every runner", () => {
+  it("passes a clean launch", () => {
+    expect(policyProblem({ policy: CLEAN_POLICY })).toBeUndefined()
+    expect(policyLine({ policy: CLEAN_POLICY })).toMatch(/violations 0, .* ipc custom-protocol/)
+  })
+
+  it("fails any violation, naming the directive and where the blocked thing came from", () => {
+    const policy = {
+      ...CLEAN_POLICY,
+      violations: 2,
+      details: [
+        { directive: "img-src", effective: "img-src", blocked: "https://a.test", count: 2 },
+      ],
+    }
+    expect(policyProblem({ policy })).toBe(
+      "2 content security policy violations (img-src blocked https://a.test ×2)"
+    )
+  })
+
+  it("fails a page served without a policy, and calls that fell back to postMessage", () => {
+    expect(policyProblem({ policy: { ...CLEAN_POLICY, header: null } })).toMatch(
+      /served without a content security policy/
+    )
+    expect(policyProblem({ policy: { ...CLEAN_POLICY, ipc: "post-message" } })).toMatch(
+      /by post-message, not ipc:/
+    )
+    expect(policyProblem({ policy: { ...CLEAN_POLICY, ipcFallbacks: 1 } })).toMatch(
+      /gave up its ipc: protocol for postMessage \(1×\)/
+    )
+  })
+
+  it("keeps the page's own error and adds the policy's", () => {
+    expect(judgePolicy({ error: "a check failed", policy: { watching: false } }).error).toBe(
+      "a check failed; the report does not count the content security policy's violations"
+    )
+    const clean = { check: "x", policy: CLEAN_POLICY }
+    expect(judgePolicy(clean)).toBe(clean)
   })
 })
 

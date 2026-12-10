@@ -66,12 +66,36 @@ pub fn selftest_config() -> Result<Option<SelftestConfig>, String> {
     Ok(Some(SelftestConfig { mode, args }))
 }
 
+/// Self-test only: keeps every content security policy violation the page sees, from before
+/// its document is parsed (selftest-csp.js). A plugin's initialization script is a WebKit
+/// user script, which the page's own policy does not apply to.
+pub fn policy_watch<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("selftest-policy-watch")
+        .initialization_script(include_str!("selftest-csp.js"))
+        .build()
+}
+
 /// Receives the page's result, records it and quits the app.
+///
+/// The report's `policy` (the page's count of policy violations, src/bench/policy.ts) gets
+/// how this very call reached the app and the policy the page was served with; the runner
+/// judges all of it (`findReport` in bench/launch.mjs).
 #[tauri::command]
-pub fn selftest_report(app: tauri::AppHandle, report: serde_json::Value) {
+pub fn selftest_report(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+    report: serde_json::Value,
+) {
     let mut report = report;
     if let Some(fields) = report.as_object_mut() {
         fields.insert("display".into(), display_report(&app));
+        let policy = fields
+            .entry("policy")
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(policy) = policy.as_object_mut() {
+            policy.insert("ipc".into(), transport(&request).into());
+            policy.insert("header".into(), served_policy(&app).into());
+        }
     }
     println!("{RESULT_MARKER} {report}");
     // 1: a check failed; 4: void (the window was not drawn, nothing judged; 3 is the timeout).
@@ -94,6 +118,48 @@ pub fn selftest_report(app: tauri::AppHandle, report: serde_json::Value) {
         eprintln!("could not write the self-test result to {path}: {error}");
     }
     app.exit(code);
+}
+
+/// Which way a call from the page came: `custom-protocol` when it was Tauri's fetch to the
+/// `ipc:` protocol, which sends the invoke key as a header, or `post-message`, Tauri's
+/// fallback when that fetch fails (blocked by the page's `connect-src`, say), which sends the
+/// key in the message body and only the headers the page itself gave. The fallback, once
+/// taken, is kept for the rest of the page's life, so the last call shows how all went.
+fn transport(request: &tauri::ipc::Request<'_>) -> &'static str {
+    if request.headers().contains_key("Tauri-Invoke-Key") {
+        "custom-protocol"
+    } else {
+        "post-message"
+    }
+}
+
+/// The content security policy the app serves the page with (Tauri sets it as a header on
+/// HTML only), with the script hashes Tauri adds counted rather than listed; `None` when
+/// the page gets none.
+fn served_policy(app: &tauri::AppHandle) -> Option<String> {
+    let asset = app.asset_resolver().get("index.html".into())?;
+    asset.csp_header().map(summarize_policy)
+}
+
+/// `header` with each directive's `'sha256-…'` sources (one per script file of the build)
+/// replaced by their count.
+fn summarize_policy(header: &str) -> String {
+    header
+        .split(';')
+        .map(str::trim)
+        .filter(|directive| !directive.is_empty())
+        .map(|directive| {
+            let (hashes, rest): (Vec<&str>, Vec<&str>) = directive
+                .split_whitespace()
+                .partition(|source| source.starts_with("'sha256-"));
+            let mut said = rest.join(" ");
+            if !hashes.is_empty() {
+                said.push_str(&format!(" +{} script hashes", hashes.len()));
+            }
+            said
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// Prints a line from the page on stderr. A self-test has no console anyone can see, so
@@ -503,5 +569,21 @@ mod screens {
 
     pub fn list() -> Vec<Screen> {
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::summarize_policy;
+
+    #[test]
+    fn a_served_policy_counts_its_script_hashes_and_keeps_everything_else() {
+        let header = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-AAA=' \
+                      'sha256-BBB='; img-src 'self' data:;";
+        assert_eq!(
+            summarize_policy(header),
+            "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' +2 script hashes; \
+             img-src 'self' data:"
+        );
     }
 }

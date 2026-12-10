@@ -104,6 +104,49 @@ node scripts/file-icons/update.ts            # download the commit, copy the ico
 node scripts/file-icons/update.ts --check    # compare with what is in the repository
 ```
 
+## Content security policy
+
+The page runs under a content security policy, written in one place: `app.security.csp` in
+`src-tauri/tauri.conf.json` (the release configuration leaves it alone; `tests/csp.test.ts`
+checks both). Tauri sends it as a header with every HTML file it serves and adds to `script-src`
+a hash of each script file of the build. What it allows:
+
+- `default-src 'none'`: whatever is not named below (fonts, media, manifests) is refused.
+- `script-src 'self' 'wasm-unsafe-eval'`: the app's own files, and compiling WebAssembly, which
+  the diff highlighter and the word diff do (`@pierre/highlights`, `@pierre/patches`). No inline
+  script, no `eval`.
+- `style-src 'self' 'unsafe-inline'`: the stylesheet, and the styles libraries write inline:
+  `@pierre/diffs` puts the token colours in `style` attributes and its theme and the line marks
+  in `<style>` elements of each diff's shadow root, Base UI a `<style>` in a select's popup.
+- `img-src 'self' data: https://avatars.githubusercontent.com`: the file type icons, the masks
+  drawn from `data:` (the ticks in a diff's line numbers; the self-tests' synthetic avatars) and
+  GitHub's avatars (`AVATAR_HOST` in `crates/gitool-core/src/avatars.rs`), the only address
+  outside the app the page loads anything from.
+- `connect-src ipc://localhost`: Tauri's calls to the backend; the page fetches nothing else.
+- `worker-src 'self'`: the highlighting and Markdown workers.
+- `object-src`, `base-uri`, `form-action`, `frame-src`, `frame-ancestors`: `'none'`.
+
+`pnpm tauri dev` loads the page from Vite's server, not through Tauri, and Tauri applies the
+policy (and a `devCsp`, had it one) only to pages it serves itself: in development the page has
+no policy, and a violation shows only in a built app.
+
+Self-tests see every violation. In self-test mode only, the app puts a script into the page
+before it is parsed (`src-tauri/src/selftest-csp.js`); of each violation it keeps the directive
+and where the blocked thing came from (scheme and host, never the whole address). Each is
+logged as `[page] policy violation: …`, every report carries `policy` (the count and kinds, how
+the report reached the backend, the policy as served), and `findReport` in `bench/launch.mjs`
+fails, for every runner, a launch with a violation, one that does not count them, one served
+without a policy and one whose calls fell back from Tauri's `ipc:` protocol to postMessage.
+Each launch prints a `[policy]` line. `ping` proves the watch works: an image the policy refuses
+(`https://csp-control.example.invalid`, never put in the page) is recorded and not counted, one
+of the app's own loads. `branches` checks that a small diff is highlighted by the workers and
+that the page can compile WebAssembly.
+
+To let the page load something from another address: add it to the directive in
+`tauri.conf.json` and to the allowed addresses in `tests/csp.test.ts`, for a picture also to
+`allowed_picture` in `avatars.rs`, and say why in `docs/requirements.md`. A library that needs
+inline scripts or `eval` does not run here; look for another way rather than loosen `script-src`.
+
 ## Languages
 
 The interface is in English or Simplified Chinese, chosen in Settings → Appearance → Language
@@ -948,7 +991,7 @@ the keyboard). A check without a runner of its own goes through the same gate wi
 `node bench/launch.mjs <check>`; starting the binary directly, as below, is not gated.
 
 ```sh
-node bench/launch.mjs ping                       # page-to-Rust round trip, gated
+node bench/launch.mjs ping                       # page-to-Rust round trip and the policy control, gated
 node bench/launch.mjs frames                     # is the window getting animation frames
 GITOOL_SELFTEST=ping ./target/release/gitool     # the same, not gated
 # another binary, gated: the one inside a bundled app (see "Releases")

@@ -18,7 +18,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
-import { eachLine, findReport, gateLaunch } from "./launch.mjs"
+import { eachLine, findReport, gateLaunch, policyLine } from "./launch.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const app = join(root, "target/release/gitool")
@@ -79,7 +79,9 @@ function runOne(config) {
     const timer = setTimeout(() => child.kill(), PER_RUN_TIMEOUT_MS)
     child.on("close", () => {
       clearTimeout(timer)
-      done(findReport(stdout) ?? { error: "the app exited without reporting" })
+      const report = findReport(stdout)
+      if (report !== undefined) process.stderr.write(`    ${policyLine(report)}\n`)
+      done(report ?? { error: "the app exited without reporting" })
     })
   })
 }

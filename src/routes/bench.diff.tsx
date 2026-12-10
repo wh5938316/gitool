@@ -9,6 +9,7 @@ import {
 } from "@/bench/diff-bench"
 import { CodeViewSurface, type DiffSurface } from "@/bench/diff-surfaces"
 import { runDiffViewCheck } from "@/bench/diff-view-check"
+import { withPolicy } from "@/bench/policy"
 import { useDocumentColorScheme } from "@/features/diff/color-scheme"
 import { DiffView } from "@/features/diff/DiffView"
 import { DiffHighlightProvider } from "@/features/diff/highlight"
@@ -49,7 +50,7 @@ function start(args: DiffBenchArgs, controls: BenchControls) {
     .then(async (report) => {
       // oxlint-disable-next-line no-console -- the result of a manual run is read here
       console.log(JSON.stringify(report, null, 2))
-      if (args.exit) await backend.selftestReport(report)
+      if (args.exit) await backend.selftestReport(withPolicy(report))
     })
 }
 
