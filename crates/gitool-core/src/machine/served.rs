@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use crate::avatars::{CommitAvatarAnswer, CommitAvatarAsk};
 use crate::commits::{self, CommitDetails, CommitPage, CommitRange};
 use crate::diff::{self, ChangedFile, DiffTarget, PatchStreamOptions, PatchStreamSummary};
+use crate::folders::{self, FolderLook};
 use crate::github::{RefreshReason, RepositoryPullRequests};
+use crate::remote::limits;
 use crate::repository::{Added, Repository, RepositoryOverview};
 use crate::sessions::{RepositorySessions, ScanStatus, SessionRoot, SessionRoots};
 use crate::staging::{self, Uncommitted};
@@ -210,6 +212,17 @@ impl Served {
         Ok(RepositoryFolder {
             folder: PathBuf::from(path),
         })
+    }
+
+    /// The folders in a folder of this computer (`path` absolute; none: the home folder), for
+    /// choosing a repository's folder from another computer: see [`folders::look`], within
+    /// the protocol's bounds. Read-only, and not limited to the registered repositories.
+    ///
+    /// # Errors
+    /// As there: only a path that is not absolute.
+    pub fn folders(&self, path: Option<&str>) -> Result<FolderLook, String> {
+        let path = path.map_or_else(|| self.machine.inner.home.clone(), PathBuf::from);
+        folders::look(&path, limits::FOLDER_LOOK)
     }
 
     /// See [`super::Bookkeeping::add_repository`].

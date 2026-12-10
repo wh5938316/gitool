@@ -176,7 +176,7 @@ describe("choosing pictures", () => {
   const drawer = picture("light-85-sessions-drawer.png")
 
   it("lists every picture of a full run, light before dark", () => {
-    expect(all).toHaveLength(280)
+    expect(all).toHaveLength(308)
     expect(all.slice(0, 2).map((each) => each.file)).toEqual([
       "light-01-home-empty.png",
       "dark-01-home-empty.png",

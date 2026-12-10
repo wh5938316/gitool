@@ -152,7 +152,11 @@ describe("this machine's keys", () => {
 
   it("covers every key but another machine's own", () => {
     const named = new Set(table.map(([name]) => name.split(",")[0]))
-    expect(Object.keys(queryKeys).filter((name) => !named.has(name))).toEqual(["machine"])
+    // Another machine's only: this Mac's folders are chosen in the system's picker.
+    expect(Object.keys(queryKeys).filter((name) => !named.has(name))).toEqual([
+      "folders",
+      "machine",
+    ])
   })
 
   it("puts every key of another machine behind it, and none of this Mac's", () => {
@@ -182,6 +186,8 @@ describe("this machine's keys", () => {
       queryKeys.sessionRoots(there),
       queryKeys.tools(there),
       queryKeys.watchStatus(there),
+      queryKeys.folders(there, null),
+      queryKeys.folders(there, "/home"),
     ]
     for (const key of remote) expect(key.slice(0, 3)).toEqual(["machine", "m1", "h1"])
     for (const key of remote) expect(key.slice(0, 3)).toEqual(queryKeys.machine(there))

@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router"
 
+import { localRepo } from "@/features/machines/where"
 import { SESSION_VIEWS, type SessionView } from "@/features/sessions/model"
 import { RepositorySessionsPage } from "@/features/sessions/RepositorySessionsPage"
 
@@ -23,7 +24,7 @@ function SessionsPage() {
   return (
     <RepositorySessionsPage
       key={repoId}
-      repositoryId={Number(repoId)}
+      repo={localRepo(Number(repoId))}
       view={view ?? "branches"}
       onView={(next) => {
         void navigate({ search: { view: next }, replace: true })

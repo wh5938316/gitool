@@ -131,7 +131,7 @@ const sorted = (labels: ReadonlyArray<string>) => labels.toSorted(byText)
 async function closePopups() {
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const open = one(
-      "[role=menu], [data-slot=tooltip-content], [data-slot=hover-card-content], [role=dialog], [data-drawer]"
+      "[role=menu][data-open], [data-slot=tooltip-content], [data-slot=hover-card-content], [role=dialog], [data-drawer]"
     )
     if (open === null) return
     key("Escape", open)

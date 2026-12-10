@@ -422,11 +422,12 @@ export const backend = {
 
   /**
    * Adds a machine: `target` as one would type it after `ssh`, the helper's folder as
-   * `~/…` or `/…` (the default when empty). It connects at once. Rejects with a
-   * `MachineChangeError`.
+   * `~/…` or `/…` (the default when empty). The backend first has the person confirm, in
+   * the system's own dialog, what will be connected to and run there: `null` when they
+   * declined, and nothing changed. It connects at once. Rejects with a `MachineChangeError`.
    */
   machineAdd: (target: string, name?: string | null, helperDir?: string | null) =>
-    invoke<MachineEntry>("machine_add", {
+    invoke<MachineEntry | null>("machine_add", {
       target,
       name: name ?? null,
       helperDir: helperDir ?? null,
@@ -434,10 +435,10 @@ export const backend = {
 
   /**
    * Changes a machine; a new target or folder connects it anew, a new name alone does not.
-   * Rejects with a `MachineChangeError`.
+   * Confirmed as adding one is (`null`: declined). Rejects with a `MachineChangeError`.
    */
   machineEdit: (id: string, target: string, name?: string | null, helperDir?: string | null) =>
-    invoke<MachineEntry>("machine_edit", {
+    invoke<MachineEntry | null>("machine_edit", {
       id,
       target,
       name: name ?? null,

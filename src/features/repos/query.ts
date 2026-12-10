@@ -1,5 +1,6 @@
 import { QueryClient, focusManager } from "@tanstack/react-query"
 
+import { reachable } from "@/features/machines/list"
 import type { CheckoutRef, LocalRepo, RepoRef, There, Where } from "@/features/machines/where"
 
 /** A key of this Mac as it is; of another machine, the same behind the machine and helper. */
@@ -79,6 +80,11 @@ export const queryKeys = {
   /** Where PATH came from, and which git and gh are used. */
   tools: (where: Where) => on(where, ["tools"]),
   watchStatus: (where: Where) => on(where, ["watch-status"]),
+  /**
+   * The folders in a folder of another machine (null: its helper's home folder), while a
+   * repository's folder is chosen there (features/machines/AddOnMachineDialog.tsx).
+   */
+  folders: (there: There, path: string | null) => on(there, ["folders", path ?? ""]),
   /** Everything read from one helper of another machine: a prefix. */
   machine: (there: There) => ["machine", there.machine, there.helper] as const,
 }
@@ -125,6 +131,10 @@ export function createQueryClient(): QueryClient {
       // with it. With the default mode an `offline` event (Wi-Fi gone) would pause every
       // query, and the `online` that follows would refetch everything on screen.
       queries: {
+        // Another machine's queries wait while it is not connected: what was read from it
+        // stays on screen, and nothing is asked of a machine that cannot answer. A query that
+        // sets its own `enabled` adds this to it (`enabledWhen`).
+        enabled: (query) => reachable(query.queryKey),
         staleTime: 0,
         retry: false,
         refetchOnWindowFocus: true,

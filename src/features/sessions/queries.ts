@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import * as dispatch from "@/features/machines/dispatch"
+import { enabledWhen } from "@/features/machines/list"
 import type { RepoRef, Where } from "@/features/machines/where"
 import { queryKeys } from "@/features/repos/query"
 import { isSessionQuery, noteScanStatus } from "@/features/sessions/scan-status"
@@ -32,7 +33,7 @@ export function useSessionCounts(repo: RepoRef, shape: string | undefined) {
   return useQuery({
     queryKey: queryKeys.sessionCounts(repo, shape ?? ""),
     queryFn: () => dispatch.sessionCounts(repo),
-    enabled: shape !== undefined,
+    enabled: enabledWhen(shape !== undefined),
     placeholderData: keepPrevious(repo),
     refetchOnWindowFocus: false,
   })
@@ -43,7 +44,7 @@ export function useSessionList(repo: RepoRef, shape: string | undefined, enabled
   return useQuery({
     queryKey: queryKeys.sessionList(repo, shape ?? ""),
     queryFn: () => dispatch.sessionList(repo),
-    enabled: enabled && shape !== undefined,
+    enabled: enabledWhen(enabled && shape !== undefined),
     placeholderData: keepPrevious(repo),
     refetchOnWindowFocus: false,
   })

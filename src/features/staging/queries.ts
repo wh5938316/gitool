@@ -1,6 +1,7 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query"
 
 import * as dispatch from "@/features/machines/dispatch"
+import { enabledWhen } from "@/features/machines/list"
 import { type CheckoutRef, type RepoRef, checkoutOf } from "@/features/machines/where"
 import { queryKeys } from "@/features/repos/query"
 
@@ -15,7 +16,7 @@ export function useUncommitted(repo: RepoRef, folder: string | undefined) {
   return useQuery({
     queryKey: queryKeys.uncommitted(checkout),
     queryFn: () => dispatch.uncommitted(checkout),
-    enabled: folder !== undefined,
+    enabled: enabledWhen(folder !== undefined),
   })
 }
 

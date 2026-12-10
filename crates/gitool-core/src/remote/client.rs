@@ -25,6 +25,7 @@ use super::message::{Failure, Hello, Refusal, ToClient, ToHelper, Versions, Welc
 use super::requests::{BytesRequest, Request, StreamRequest, Topic};
 use super::{CLIENT_MAGIC, HELPER_MAGIC, MIN_SPOKEN, PROTOCOL};
 use crate::avatars::{self, CommitAvatar, CommitAvatarAnswer};
+use crate::folders::FolderLook;
 use crate::guard;
 use crate::machine::RecordsChanged;
 use crate::sessions::ScanStatus;
@@ -540,7 +541,7 @@ impl Client {
             Incoming::Message(ToClient::Answer { value }) => {
                 let mut answer: R::Answer = serde_json::from_value(value)
                     .map_err(|_| ClientError::Protocol(codes::BAD_MESSAGE.into()))?;
-                vet(&mut answer);
+                vet(&mut answer)?;
                 Ok(answer)
             }
             other => Err(unexpected(other)),
@@ -787,10 +788,18 @@ fn unexpected(incoming: Incoming) -> ClientError {
 
 /// Checks what came from the other machine as the app checks its own: a picture's address
 /// must be one the core lets through, or, in offline mode, exactly the synthetic picture this
-/// side would draw for that login. Anything else is drawn the local way.
-fn vet(answer: &mut dyn Any) {
+/// side would draw for that login (anything else is drawn the local way); a look into a folder
+/// must keep to the bounds the helper keeps to (anything else breaks the protocol).
+fn vet(answer: &mut dyn Any) -> Result<(), ClientError> {
+    if let Some(look) = answer.downcast_ref::<FolderLook>() {
+        return if look.within(limits::FOLDER_LOOK) {
+            Ok(())
+        } else {
+            Err(ClientError::Protocol(codes::BAD_MESSAGE.into()))
+        };
+    }
     let Some(answers) = answer.downcast_mut::<Vec<CommitAvatarAnswer>>() else {
-        return;
+        return Ok(());
     };
     for answer in answers {
         if let CommitAvatar::Picture { login, url } = &answer.avatar {
@@ -801,6 +810,7 @@ fn vet(answer: &mut dyn Any) {
             }
         }
     }
+    Ok(())
 }
 
 /// The reader thread: routes frames by request id until the helper's output ends.

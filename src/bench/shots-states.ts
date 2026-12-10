@@ -25,6 +25,7 @@ export type ShotsPhase =
   | "operations"
   | "commits"
   | "staging"
+  | "machines"
 
 export type ShotScheme = "light" | "dark"
 
@@ -240,6 +241,33 @@ export const SHOT_LIST: ReadonlyArray<ListedPhase> = [
         "detached-info",
         "the detached checkout's commit (hash and time, the sample's commits are dated from the moment it is made), and the pill of the commit before"
       ),
+    ],
+  },
+  {
+    // Other machines (bench/machines-place.mjs, bench/make-machines-sample.mjs): alpha and beta
+    // with a helper each, gamma with none.
+    phase: "machines",
+    first: 220,
+    shots: [
+      shot("machines", "sidebar"),
+      shot("machines", "switcher-open"),
+      shot("machines", "home"),
+      shot("machines", "machine-menu"),
+      shot("machines", "add-repository"),
+      shot("machines", "branches"),
+      shot("machines", "uncommitted"),
+      shot("machines", "sessions-menu"),
+      shot("machines", "not-reached"),
+      shot(
+        "machines",
+        "details",
+        'alpha\'s session scan in the drawer: how long it took ("took N ms") and when'
+      ),
+      shot("machines", "settings"),
+      shot("machines", "settings-form-error"),
+      shot("machines", "settings-remove"),
+      // Last, so that the numbers of the others stay as they were.
+      shot("machines", "add-repository-reading"),
     ],
   },
 ]

@@ -209,6 +209,45 @@ function openAndAnnounce(here: Here, session: number, target: OpenWith) {
  * click does; copying the command is in the menu.
  */
 function SessionTitle({ where, info, now }: { where: Where; info: SessionInfo; now: number }) {
+  if (where.kind !== "here") return <SessionTitleSeen info={info} now={now} />
+  return <LocalSessionTitle where={where} info={info} now={now} />
+}
+
+/**
+ * Another machine's session's name: plain words. The tooltip shows the name and the resume
+ * command whole, to read only: what another machine says is never run or copied as a command.
+ */
+function SessionTitleSeen({ info, now }: { info: SessionInfo; now: number }) {
+  const untitled = info.title === null || info.title.trim() === ""
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            data-session-title
+            data-click="none"
+            className={cn(
+              "block max-w-full min-w-0 truncate font-medium tracking-[-0.005em]",
+              untitled ? "text-fg-2" : "text-fg"
+            )}
+          />
+        }
+      >
+        {sessionName(info, now)}
+      </TooltipTrigger>
+      <TooltipContent className="max-w-[min(36rem,calc(100vw-2rem))] flex-col items-start gap-1 py-1.5">
+        <span className="font-medium whitespace-normal" data-title-tip>
+          {sessionName(info, now)}
+        </span>
+        <span className="font-mono text-cap font-normal break-all whitespace-normal">
+          {info.resumeCommand}
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+function LocalSessionTitle({ where, info, now }: { where: Here; info: SessionInfo; now: number }) {
   const { t } = useTranslation()
   const [copy, setCopy] = useState<"copied" | "failed">()
   const [open, setOpen] = useState(false)
@@ -222,9 +261,8 @@ function SessionTitle({ where, info, now }: { where: Where; info: SessionInfo; n
       setCopy(undefined)
     }, COPIED_FOR_MS)
   }
-  // Only this Mac's sessions open here.
-  const here = where.kind === "here" ? where : null
-  const opensWith = here !== null && canOpenNow(info) ? info.opensWith : null
+  const here = where
+  const opensWith = canOpenNow(info) ? info.opensWith : null
   const untitled = info.title === null || info.title.trim() === ""
   // Every line the hint can say, in one cell: the tooltip is as wide as the longest of them
   // and does not change size when "Copied" replaces the hint.
@@ -265,7 +303,7 @@ function SessionTitle({ where, info, now }: { where: Where; info: SessionInfo; n
             untitled ? "text-fg-2" : "text-fg"
           )}
           onClick={() => {
-            if (here !== null && opensWith !== null) {
+            if (opensWith !== null) {
               openAndAnnounce(here, info.key, opensWith)
               return
             }
@@ -412,19 +450,22 @@ export function SessionMenuItems({
           {t("sessions.menu.openSession")}
         </DropdownMenuItem>
       )}
-      <DropdownMenuItem
-        data-action="copy-resume"
-        onClick={() => {
-          void copyAndSay(
-            info.resumeCommand,
-            t("sessions.menu.resumeCopied"),
-            t("sessions.menu.resumeNotCopied")
-          )
-        }}
-      >
-        <TerminalIcon />
-        {t("sessions.menu.copyResume")}
-      </DropdownMenuItem>
+      {/* Another machine's resume command is shown, never copied as a command. */}
+      {here !== null && (
+        <DropdownMenuItem
+          data-action="copy-resume"
+          onClick={() => {
+            void copyAndSay(
+              info.resumeCommand,
+              t("sessions.menu.resumeCopied"),
+              t("sessions.menu.resumeNotCopied")
+            )
+          }}
+        >
+          <TerminalIcon />
+          {t("sessions.menu.copyResume")}
+        </DropdownMenuItem>
+      )}
       {here === null ? null : info.directoryExists ? (
         <DropdownMenuItem
           data-action="open-folder"

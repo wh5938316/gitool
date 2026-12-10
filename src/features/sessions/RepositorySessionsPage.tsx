@@ -21,8 +21,9 @@ import {
 import { locationLabel } from "@/features/branches/model"
 import { useNow } from "@/features/branches/use-now"
 import { messageOf } from "@/features/diff/load"
+import { MachineCrumb } from "@/features/machines/MachineCrumb"
 import { branchLink, branchesLink } from "@/features/machines/routes"
-import { type RepoRef, localRepo } from "@/features/machines/where"
+import type { RepoRef } from "@/features/machines/where"
 import { PathLabel } from "@/features/paths/PathLabel"
 import { useOverview } from "@/features/repos/queries"
 import {
@@ -164,17 +165,15 @@ function Branches({ names }: { names: ReadonlyArray<string> | undefined }) {
  * to a branch from here. Only the rows in view are in the page.
  */
 export function RepositorySessionsPage({
-  repositoryId,
+  repo,
   view,
   onView,
 }: {
-  repositoryId: number
+  repo: RepoRef
   view: SessionView
   onView: (view: SessionView) => void
 }) {
   const { t } = useTranslation()
-  // The route's: a repository of this Mac (another machine's have no pages yet).
-  const repo = localRepo(repositoryId)
   const overview = useOverview(repo)
   const now = useNow()
   const shape = overview.data === undefined ? undefined : shapeKey(overview.data)
@@ -208,8 +207,9 @@ export function RepositorySessionsPage({
     )
   if (overview.isError) return <RepositoryError repo={repo} error={overview.error} />
   const { repository } = overview.data
-  if (repository.archivedAt !== null) return <ArchivedRepository repository={repository} />
-  if (repository.missing) return <MissingRepository repository={repository} />
+  if (repository.archivedAt !== null)
+    return <ArchivedRepository repository={repository} where={repo.where} />
+  if (repository.missing) return <MissingRepository repository={repository} where={repo.where} />
 
   const data = list.data
   const views = [
@@ -303,6 +303,7 @@ export function RepositorySessionsPage({
           aria-label={t("sessions.page.breadcrumb")}
           className="flex min-w-0 items-center gap-1.5 text-sm"
         >
+          <MachineCrumb where={repo.where} />
           <Link
             {...branchesLink(repo)}
             className="max-w-48 shrink-0 truncate rounded-xs text-muted-foreground hover:text-fg"

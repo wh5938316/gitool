@@ -4,6 +4,7 @@ import type { ChangedFile } from "@/lib/bindings/ChangedFile"
 import type { CommitAvatarAnswer } from "@/lib/bindings/CommitAvatarAnswer"
 import type { CommitDetails } from "@/lib/bindings/CommitDetails"
 import type { CommitPage } from "@/lib/bindings/CommitPage"
+import type { FolderLook } from "@/lib/bindings/FolderLook"
 import type { LocationStatus } from "@/lib/bindings/LocationStatus"
 import type { MachineAsk } from "@/lib/bindings/MachineAsk"
 import type { PatchStreamSummary } from "@/lib/bindings/PatchStreamSummary"
@@ -45,6 +46,7 @@ export type Answers = {
   uncommitted: Uncommitted
   changedFiles: Array<ChangedFile>
   diffFingerprint: string
+  folders: FolderLook
   addRepository: Added
   archiveRepository: Repository
   restoreRepository: Repository

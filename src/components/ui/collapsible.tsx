@@ -17,12 +17,16 @@ const SIZES = {
   md: "h-7 gap-1.5 text-xs",
 }
 
+/**
+ * Where a toggle stands. Its box (the hover ground) is on the line its row starts on, with the
+ * text above it and the edge of the card or page, and the chevron falls where it falls inside:
+ * the owner, 2026-12-10, "button 左对齐", then the same for every fold.
+ */
 const PLACEMENTS = {
-  /** At the start of a line of its own, as wide as its label, set off so the chevron lines up
-      with the text above. */
-  start: "-ml-1.5 w-fit max-w-full",
-  /** Across its whole line (the hover ground too), with room for a summary after the label. */
-  line: "-mx-1.5",
+  /** At the start of a line of its own, as wide as its label. */
+  start: "w-fit max-w-full",
+  /** Across its whole line, as wide as what it holds, with room for a summary after the label. */
+  line: "",
   /** At the end of another line, the chevron after the label ("Details ›"). */
   end: "shrink-0",
 }

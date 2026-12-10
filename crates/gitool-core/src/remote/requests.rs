@@ -250,6 +250,11 @@ asks! {
 
     Subscribe = "subscribe", since 1, subscribe { topic: Topic } -> ();
 
+    /// The folders in a folder of the helper's computer (`path` absolute; none: its user's
+    /// home folder), to choose a repository's folder from: read-only, nothing run, and not
+    /// limited to the registered repositories. What stops the folder from being read is an
+    /// answer with a reason, not a failure.
+    Folders = "folders", since 1, json { path: Option<String> } -> crate::folders::FolderLook;
     /// `path` is absolute. Git's own refusal of a repository another user owns
     /// (`safe.directory`) stands: nothing sets that setting, in a file or with
     /// `-c safe.directory=…`, and nothing may.
@@ -455,6 +460,7 @@ impl Ask {
             }
             Self::PatchStream(ask) => where_read(&ask.target, ask.checkout.as_deref()),
             Self::DiffFingerprint(ask) => where_read(&ask.target, ask.checkout.as_deref()),
+            Self::Folders(ask) => optional("path", ask.path.as_deref(), absolute),
             Self::AddRepository(ask) => absolute("path", &ask.path),
             Self::SetBranchNote(ask) => {
                 text("branch", &ask.branch)?;

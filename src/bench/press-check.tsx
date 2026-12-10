@@ -358,7 +358,7 @@ async function stretchedFoldPress(rules: ReadonlyArray<PressRule>, { frames }: H
       <button
         type="button"
         data-test-wide
-        className="mp-press -mx-1.5 flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs"
+        className="mp-press flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs"
       >
         <ChevronRightIcon className="size-3 shrink-0" />
         <span className="shrink-0 font-medium">Commands</span>

@@ -186,7 +186,7 @@ async function leaveBranch(router: AnyRouter, queryClient: QueryClient, id: numb
 
 async function closePopups() {
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const open = one("[role=menu], [data-slot=hover-card-content]")
+    const open = one("[role=menu][data-open], [data-slot=hover-card-content]")
     if (open === null) return
     key("Escape", open)
     await sleep(150)
@@ -325,6 +325,33 @@ async function ledgerList(
   await closePopups()
 }
 
+/**
+ * "Show older commits": its box (its hover ground, not its label) starts where a row's content
+ * does, as every fold and button set on a line has since 2026-12-10. The control sets it off
+ * 6px, as it was before: the same reading must see it off the line.
+ */
+function moreOnTheRowsLine(checks: Checks, report: Report) {
+  const button = one('[data-action="commits-more-shared"]')
+  const moreRow = button?.closest<HTMLElement>("[data-more-row]") ?? null
+  if (button === null || moreRow === null) {
+    checks["theMoreButtonsBoxStandsOnTheRowsLine"] = false
+    return
+  }
+  const line = () => leftOf(moreRow) + Number.parseFloat(getComputedStyle(moreRow).paddingLeft)
+  const box = leftOf(button)
+  let setOff = Number.NaN
+  const before = button.style.marginLeft
+  try {
+    button.style.marginLeft = "-6px"
+    setOff = leftOf(button)
+  } finally {
+    button.style.marginLeft = before
+  }
+  report["moreOnTheRowsLine"] = { line: line(), box, control: setOff }
+  checks["theMoreButtonsBoxStandsOnTheRowsLine"] = Math.abs(box - line()) <= 0.5
+  checks["moreLineControlSeesTheOldSetOff"] = Math.abs(setOff - line()) >= 3.5
+}
+
 async function sharedHistory(router: AnyRouter, args: CommitsArgs, checks: Checks, report: Report) {
   log("the history shared with the base")
   const ledger = args.ledger
@@ -337,6 +364,7 @@ async function sharedHistory(router: AnyRouter, args: CommitsArgs, checks: Check
   checks["earlierHistoryMovesNoRowAboveIt"] = near(topOf(row(ledger.own.at(-1) ?? "")), lastOwnTop)
 
   log("more of it, a page at a time")
+  moreOnTheRowsLine(checks, report)
   const moves: Array<number> = []
   for (const expected of [100, args.mainCount]) {
     const last = row(shared.at(-1) ?? "")
@@ -397,11 +425,24 @@ async function oneCommit(router: AnyRouter, args: CommitsArgs, checks: Checks, r
     pulledOut = leftInContent(button)
     button.style.marginLeft = kept
   }
+  // The message's fold too: its box on the line, the chevron inside (the owner, 2026-12-10).
+  // The control sets it off by the 6px every fold had before, and must be seen off the line.
+  const messageFold = one('[data-fold-toggle="commit-message"]')
+  const messageToggle = leftInContent(messageFold)
+  let messageSetOff: number | null = null
+  if (messageFold !== null) {
+    const kept = messageFold.style.marginLeft
+    messageFold.style.marginLeft = "-6px"
+    messageSetOff = leftInContent(messageFold)
+    messageFold.style.marginLeft = kept
+  }
   report["commitTopLefts"] = {
     ...lefts,
     authorInContent: author,
     backButton,
     backButtonControl: pulledOut,
+    messageToggle,
+    messageToggleControl: messageSetOff,
     arrowBox: leftInContent(one(`${wayBack} svg`)),
     arrowInk: inkLeftInContent(document.querySelector<SVGSVGElement>(`${wayBack} svg`)),
   }
@@ -410,6 +451,10 @@ async function oneCommit(router: AnyRouter, args: CommitsArgs, checks: Checks, r
     backButton !== null && author !== null && Math.abs(backButton - author) <= 0.5
   checks["wayBackControlSeesTheOldPullOffTheLine"] =
     pulledOut !== null && author !== null && Math.abs(pulledOut - author) > 0.5
+  checks["theMessageFoldsBoxStandsOnTheLine"] =
+    messageToggle !== null && author !== null && Math.abs(messageToggle - author) <= 0.5
+  checks["messageFoldControlSeesTheOldSetOffOffTheLine"] =
+    messageSetOff !== null && author !== null && Math.abs(messageSetOff - author) > 0.5
   checks["aMergeShowsWhatItBroughtAgainstItsFirstParent"] =
     same(files, ["rates.txt"]) &&
     one('[data-commit-header] [data-commit-mark="merge"]') !== null &&

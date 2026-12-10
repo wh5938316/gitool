@@ -37,8 +37,9 @@ import { BranchDrawer } from "@/features/branches/BranchDrawer"
 import { type BranchRow, buildBranchList, locationLabel, shortId } from "@/features/branches/model"
 import { useNow } from "@/features/branches/use-now"
 import { messageOf } from "@/features/diff/load"
-import { branchLink, sessionsLink } from "@/features/machines/routes"
-import { type RepoRef, isLocal, localRepo } from "@/features/machines/where"
+import { MachineCrumb } from "@/features/machines/MachineCrumb"
+import { archiveLink, branchLink, sessionsLink } from "@/features/machines/routes"
+import { type RepoRef, type Where as Machine, isLocal } from "@/features/machines/where"
 import { pushPull } from "@/features/operations/model"
 import { OperationItems } from "@/features/operations/OperationItems"
 import { PullRequestMark } from "@/features/operations/PullRequestMark"
@@ -192,9 +193,7 @@ function BranchListRow({
             {t("branches.row.merged")}
           </Badge>
         )}
-        {branch.pullRequest !== null && isLocal(repo) && (
-          <PullRequestMark repo={repo} pull={branch.pullRequest} />
-        )}
+        {branch.pullRequest !== null && <PullRequestMark repo={repo} pull={branch.pullRequest} />}
         {apart !== null && (
           <Tooltip>
             <TooltipTrigger
@@ -344,20 +343,27 @@ function LoadingList() {
 }
 
 /** The top bar of a repository's pages: its name, the whole path on hover, copied on click. */
-export function RepositoryTitle({ repository }: { repository: Repository }) {
+export function RepositoryTitle({ repository, where }: { repository: Repository; where: Machine }) {
   return (
     <PageTitle className="flex min-w-0 items-center">
+      <MachineCrumb where={where} className="mr-1.5" />
       <PathLabel path={repository.path} label={repository.name} />
     </PageTitle>
   )
 }
 
-export function MissingRepository({ repository }: { repository: Repository }) {
+export function MissingRepository({
+  repository,
+  where,
+}: {
+  repository: Repository
+  where: Machine
+}) {
   const { t } = useTranslation()
   return (
     <>
       <TopBar>
-        <RepositoryTitle repository={repository} />
+        <RepositoryTitle repository={repository} where={where} />
       </TopBar>
       <PageView>
         <EmptyState
@@ -379,12 +385,18 @@ export function MissingRepository({ repository }: { repository: Repository }) {
 }
 
 /** An archived repository is not read from git; its page only points to the archive. */
-export function ArchivedRepository({ repository }: { repository: Repository }) {
+export function ArchivedRepository({
+  repository,
+  where,
+}: {
+  repository: Repository
+  where: Machine
+}) {
   const { t } = useTranslation()
   return (
     <>
       <TopBar>
-        <RepositoryTitle repository={repository} />
+        <RepositoryTitle repository={repository} where={where} />
       </TopBar>
       <PageView>
         <EmptyState
@@ -398,7 +410,10 @@ export function ArchivedRepository({ repository }: { repository: Repository }) {
               i18nKey="branches.repository.archivedHelp"
               components={{
                 archive: (
-                  <Link to="/archive" className="text-tint underline-offset-2 hover:underline" />
+                  <Link
+                    {...archiveLink(where.kind === "here" ? null : where.machine)}
+                    className="text-tint underline-offset-2 hover:underline"
+                  />
                 ),
               }}
             />
@@ -418,9 +433,12 @@ export function RepositoryError({ repo, error }: { repo: RepoRef; error: unknown
     <>
       <TopBar>
         {repository === undefined ? (
-          <PageTitle>{t("branches.repository.title")}</PageTitle>
+          <PageTitle className={isLocal(repo) ? undefined : "flex min-w-0 items-center"}>
+            <MachineCrumb where={repo.where} className="mr-1.5" />
+            {t("branches.repository.title")}
+          </PageTitle>
         ) : (
-          <RepositoryTitle repository={repository} />
+          <RepositoryTitle repository={repository} where={repo.where} />
         )}
       </TopBar>
       <PageView data-state="error">
@@ -469,10 +487,8 @@ function SessionLeftovers({ repo, counts }: { repo: RepoRef; counts: RepositoryS
 }
 
 /** The branches of one repository: one row per branch, and the checkouts no row owns. */
-export function BranchList({ repositoryId }: { repositoryId: number }) {
+export function BranchList({ repo }: { repo: RepoRef }) {
   const { t } = useTranslation()
-  // The route's: a repository of this Mac (another machine's have no pages yet).
-  const repo = localRepo(repositoryId)
   const overview = useOverview(repo)
   // Only for a repository in the list whose folder is there (see `usePullRequests`).
   const pulls = usePullRequests(
@@ -514,8 +530,9 @@ export function BranchList({ repositoryId }: { repositoryId: number }) {
   if (overview.isError || list === undefined)
     return <RepositoryError repo={repo} error={overview.error} />
   const { repository, base } = overview.data
-  if (repository.archivedAt !== null) return <ArchivedRepository repository={repository} />
-  if (repository.missing) return <MissingRepository repository={repository} />
+  if (repository.archivedAt !== null)
+    return <ArchivedRepository repository={repository} where={repo.where} />
+  if (repository.missing) return <MissingRepository repository={repository} where={repo.where} />
   const knownPaths = [
     repository.path,
     ...overview.data.locations.map((entry) => entry.location.path),
@@ -526,7 +543,8 @@ export function BranchList({ repositoryId }: { repositoryId: number }) {
       <TopBar
         actions={
           <>
-            <FetchButton repo={repo} />
+            {/* Another machine's repositories are only looked at: nothing there is fetched. */}
+            {isLocal(repo) && <FetchButton repo={repo} />}
             {counts.data !== undefined && counts.data.total > 0 && (
               <Tooltip>
                 <TooltipTrigger
@@ -572,7 +590,7 @@ export function BranchList({ repositoryId }: { repositoryId: number }) {
           </>
         }
       >
-        <RepositoryTitle repository={repository} />
+        <RepositoryTitle repository={repository} where={repo.where} />
         <span className="flex min-w-0 shrink items-center gap-1 truncate text-xs text-muted-foreground">
           <CodeBranchIcon className="size-3 shrink-0" />
           <span className="truncate">

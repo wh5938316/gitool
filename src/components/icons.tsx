@@ -1290,6 +1290,38 @@ export function IdBadgeIcon(props: IconProps) {
   )
 }
 
+export function LaptopIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect
+        x="4"
+        y="4"
+        width="12"
+        height="11"
+        rx="2"
+        ry="2"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+      <line
+        x1="18"
+        y1="15"
+        x2="2"
+        y2="15"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+        data-color="color-2"
+      />
+    </Icon>
+  )
+}
+
 export function LinkIcon(props: IconProps) {
   return (
     <Icon {...props}>
@@ -1314,6 +1346,53 @@ export function LinkIcon(props: IconProps) {
         y1="12"
         x2="8"
         y2="8"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+        data-color="color-2"
+      />
+    </Icon>
+  )
+}
+
+export function LinkSlashIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path
+        d="m10,5l-.9645-.9645c-1.3807-1.3807-3.6193-1.3807-5,0h0c-1.3807,1.3807-1.3807,3.6193,0,5l.9645.9645"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+      <path
+        d="m10,15l.9645.9645c1.3807,1.3807,3.6193,1.3807,5,0h0c1.3807-1.3807,1.3807-3.6193,0-5l-.9645-.9645"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+      <line
+        x1="10"
+        y1="10"
+        x2="8"
+        y2="8"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+        data-color="color-2"
+      />
+      <line
+        x1="3"
+        y1="17"
+        x2="17"
+        y2="3"
         fill="none"
         stroke="currentColor"
         strokeLinecap="round"
@@ -1627,6 +1706,32 @@ export function RefreshClockwiseIcon(props: IconProps) {
       <polygon
         points="4.367 16.956 3.771 13.202 7.516 13.855 4.367 16.956"
         fill="currentColor"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+        data-color="color-2"
+      />
+    </Icon>
+  )
+}
+
+export function ServerIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path
+        d="m16,3H4c-1.1025,0-2,.897-2,2v2c0,1.103.8975,2,2,2h12c1.1025,0,2-.897,2-2v-2c0-1.103-.8975-2-2-2ZM5.25,7.25c-.6904,0-1.25-.5596-1.25-1.25s.5596-1.25,1.25-1.25,1.25.5596,1.25,1.25-.5596,1.25-1.25,1.25Zm4,0c-.6904,0-1.25-.5596-1.25-1.25s.5596-1.25,1.25-1.25,1.25.5596,1.25,1.25-.5596,1.25-1.25,1.25Z"
+        strokeWidth="0"
+        fill="currentColor"
+      />
+      <rect
+        x="3"
+        y="12"
+        width="14"
+        height="4"
+        rx="1"
+        ry="1"
+        fill="none"
         stroke="currentColor"
         strokeLinecap="round"
         strokeLinejoin="round"

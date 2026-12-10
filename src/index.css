@@ -333,6 +333,14 @@
   animation: mp-fade-in 0.24s var(--mp-ease);
 }
 
+/* Another machine's page while it is not connected: what was read last, faded under the top
+   bar (whose machine step says why) and the card that says what to do. A page is its top bar
+   and what follows it, or one view holding both. */
+[data-machine-down] > :not([data-top-bar], [data-machine-state-card], .mp-view-fade),
+[data-machine-down] > .mp-view-fade > :not([data-top-bar]) {
+  opacity: 0.55;
+}
+
 /*
  * A popover grows out of what opened it: shown at once (.14s fade), with a long soft
  * settle (.24s) from a little above and smaller; it fades out ahead of its motion (.15s).

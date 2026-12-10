@@ -44,6 +44,8 @@ const UI_MS = 15_000
 
 let step = "starting"
 let timeouts: Array<string> = []
+/** The page's query client, for what the menus left in its cache. */
+let queries: QueryClient | undefined
 
 function log(next: string) {
   step = next
@@ -158,20 +160,48 @@ async function menuSettled() {
  * it again: the two boxes, for the menu to keep its edges.
  */
 async function menuWhileAsked(what: string, open: () => Promise<void>) {
+  // A menu that opens before the last menu's previews have left the cache (a moment after it
+  // is gone from the page) shows those at once, asking again behind them, and is never seen
+  // "Checking…": the right-click menu was, twice in a few dozen runs. Wait for them to go,
+  // as for anything the measurement assumes, before opening.
+  await noMenuOpen()
+  const cachedBefore = cachedPreviews()
+  // Not required: if they stay, the measurement below says so (as `timeouts` and `cleared`).
+  const cleared = await eventually(
+    "the last menu's previews to leave the cache",
+    () => cachedPreviews() === 0,
+    5000
+  )
   const held = holdPreviews()
   try {
     await open()
     await menuSettled()
+    // Measured once every action says "Checking…" (as the answers are held, they all do
+    // unless an earlier answer was shown), or after 2 s with what there is.
+    await eventually(
+      `every action of ${what} to say Checking…`,
+      () => {
+        const box = menuBox()
+        return box.items > 0 && box.checking === box.items
+      },
+      2000
+    )
     const asking = menuBox()
     held.release()
     await eventually(`the actions of ${what} to be asked`, actionsReady)
     await sleep(300)
     await menuSettled()
-    return { asking, answered: menuBox(), asked: held.asked() }
+    return { asking, answered: menuBox(), asked: held.asked(), cachedBefore, cleared }
   } finally {
     held.release()
   }
 }
+
+/** The previews of branches' menus in the page's cache. */
+const cachedPreviews = () =>
+  (queries?.getQueryCache().findAll() ?? []).filter((query) =>
+    query.queryKey.includes("menu-previews")
+  ).length
 
 /** Both boxes the same to a pixel, the first taken while every action was "Checking…". */
 function keptItsEdges({
@@ -792,6 +822,7 @@ export async function runOperationsCheck(
   const report: Report = { check: "operations", visibility: document.visibilityState, checks }
   step = "starting"
   timeouts = []
+  queries = queryClient
   const copied: Array<string> = []
   replaceClipboard(async (text) => {
     copied.push(text)

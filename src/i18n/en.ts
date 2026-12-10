@@ -1298,4 +1298,283 @@ export const en = {
   "update.dialog.notes": "Release notes",
   "update.dialog.noNotes": "This release has no notes.",
   "update.dialog.later": "Later",
+
+  // @where Machines: the switcher at the top of the sidebar (only when other machines are in the list), its "…" menu, and the line under it while the chosen machine is not connected
+  /** The switcher's name for screen readers. */
+  "machines.switcher.label": "Machine",
+  /** Narrow: this computer, as an item of the switcher (beside other machines' names). */
+  "machines.switcher.thisMac": "This Mac",
+  /** Menu item: try to connect now. */
+  "machines.menu.retry": "Retry",
+  /** Menu item: opens the machine's drawer (helper, tools, watching, session folders). */
+  "machines.menu.details": "Details…",
+  /** Menu item: copies how the machine is reached with ssh (like user@host). */
+  "machines.menu.copyTarget": "Copy SSH target",
+  /** Menu item of a machine in Settings: opens its form to change it. */
+  "machines.menu.edit": "Edit…",
+  /** Menu item of a machine in Settings: asks before taking it out of the list. */
+  "machines.menu.remove": "Remove…",
+  /** Status pill. {{machine}}: the machine's name as the person gave it. */
+  "machines.announce.targetCopied": "Copied the SSH target of {{machine}}",
+  /** Status pill when copying failed. {{machine}}: the machine's name. */
+  "machines.announce.targetNotCopied": "Could not copy the SSH target of {{machine}}",
+  /** Tooltip of the sidebar's add button while another machine is chosen. {{machine}}: its name. */
+  "machines.sidebar.addOn": "Add a repository on {{machine}}",
+
+  // @where Machines: a machine's state, beside its dot (the switcher's list, Settings › Machines, the breadcrumb's tooltip)
+  /** Narrow: connected to the machine's helper. */
+  "machines.state.connected": "Connected",
+  /** Narrow: connecting now. */
+  "machines.state.connecting": "Connecting…",
+  /** Narrow: not tried yet (a moment after the app starts). */
+  "machines.state.waiting": "Not connected yet",
+  /** Narrow: not connected; gitool tries again by itself. */
+  "machines.state.retrying": "Not connected, retrying",
+  /** Narrow: not connected, and it needs the person (see the reason). */
+  "machines.state.needsYou": "Not connected",
+  /** Under a reason that gitool retries by itself. */
+  "machines.advice.retrying": "gitool tries again by itself.",
+
+  // @where Machines: why a machine is not connected (one sentence each, then what to do; the hover card of its state, the machine's page, its drawer). {{machine}}: the machine's name as the person gave it; {{target}}: its SSH target as typed; {{folder}}: the helper's folder as typed (like ~/.local/share/gitool-helper)
+  /** Reason: ssh, the program, is not on this Mac at that place; keep the path as written. */
+  "machines.problem.sshMissing": "This Mac has no ssh at /usr/bin/ssh.",
+  /** What to do after the reason above: ssh is part of macOS, so it should be there. */
+  "machines.advice.sshMissing": "gitool connects with macOS's own ssh, which every Mac has.",
+  /** Reason: gitool is running offline (in tests), so it reaches no machine. */
+  "machines.problem.offline": "Machines are not reached while gitool runs offline.",
+  /** Reason: the machine's name was not found, or nothing answered there (refused, timed out, no route). */
+  "machines.problem.unreachable": "{{machine}} could not be found or reached on the network.",
+  /** Reason: SSH has not yet been told to trust the machine's host key (it never accepts one by itself). */
+  "machines.problem.hostKeyUnknown": "The host key of {{machine}} is not accepted yet.",
+  /** What to do: in Terminal, run the command in the parentheses as written ({{target}} is the SSH target), accept the key, then press Retry. */
+  "machines.advice.hostKeyUnknown":
+    "Connect once from Terminal (ssh {{target}}) and accept it, then Retry.",
+  /** Reason: the machine's host key differs from the one accepted before (it may have been reinstalled, or it may be another computer). */
+  "machines.problem.hostKeyChanged":
+    "The host key of {{machine}} has changed since it was accepted.",
+  /** What to do: known_hosts is the name of SSH's file of accepted host keys (keep it as written); then press Retry. */
+  "machines.advice.hostKeyChanged":
+    "If you expected this, update its entry in your known_hosts file from Terminal, then Retry.",
+  /** Reason: SSH could not log in without prompting for a password or a key's passphrase (gitool never shows such a prompt). */
+  "machines.problem.authFailed": "SSH could not sign in to {{machine}} without a password prompt.",
+  /** What to do: an "agent" here is an SSH agent (a program that holds keys), not a coding agent; then press Retry. */
+  "machines.advice.authFailed":
+    "gitool never shows a password prompt: set up a key or an agent for {{target}} in your SSH configuration, then Retry.",
+  /** Reason: ssh failed in a way none of the other reasons names; what it said is under Details. */
+  "machines.problem.sshFailed":
+    "SSH could not connect to {{machine}}, for a reason gitool does not recognize.",
+  /** Reason: the program gitool runs on that machine (its helper) is not in that folder. */
+  "machines.problem.helperMissing": "There is no gitool helper in {{folder}} on {{machine}}.",
+  /** "Settings › Machines" names the place in the app: Settings, its Machines section. */
+  "machines.advice.helperMissing": "Check the helper folder in Settings › Machines.",
+  "machines.problem.helperNotRunnable":
+    "The gitool helper in {{folder}} on {{machine}} could not run.",
+  /** What to do: the helper must be built for that machine's system (like Linux on x86-64) and be allowed to run there. */
+  "machines.advice.helperNotRunnable":
+    "It has to be the helper for that machine's system, and allowed to run.",
+  "machines.problem.helperUnavailable": "The helper on {{machine}} is not answering yet.",
+  "machines.problem.helperRefused": "The helper on {{machine}} refused to start.",
+  /** "Details" is the fold under the reason (machines.problem.details). */
+  "machines.advice.helperRefused": "Its reason is under Details.",
+  "machines.problem.helperTooOld": "The helper on {{machine}} is older than this gitool can use.",
+  "machines.advice.helperTooOld": "The helper on {{machine}} needs updating.",
+  "machines.problem.appTooOld": "The helper on {{machine}} is newer than this gitool can use.",
+  "machines.advice.appTooOld": "Update gitool on this Mac.",
+  /** Reason: the helper has as many connections as it serves at once, or another helper process on that machine is using its data. gitool tries again by itself. */
+  "machines.problem.busy": "The helper on {{machine}} is busy and cannot take this connection now.",
+  "machines.problem.stopping": "The helper on {{machine}} is stopping.",
+  /** Reason: the helper closed this connection so that another computer could connect. */
+  "machines.problem.evicted":
+    "The helper on {{machine}} let this connection go to make room for another.",
+  /** Reason: the folder where the helper keeps its data on that machine has been deleted. */
+  "machines.problem.folderGone": "The helper's data folder on {{machine}} is gone.",
+  "machines.problem.lost": "The connection to {{machine}} was lost.",
+  /** Reason: the connection seems open, but the machine stopped replying to gitool's regular checks. */
+  "machines.problem.noHeartbeat": "{{machine}} stopped answering.",
+  "machines.problem.protocol": "The helper on {{machine}} said something gitool cannot read.",
+  /** "Details" is the fold under the reason; "its words" are what the helper sent, shown as written. */
+  "machines.advice.protocol": "Its words are under Details.",
+  /** Reason: two entries of the list lead to one and the same helper (the same computer, reached two ways). */
+  "machines.problem.sameAsOther":
+    "{{machine}} reaches the same helper as another machine of the list.",
+  "machines.advice.sameAsOther": "Remove one of the two in Settings › Machines.",
+  /** Reason when none of the above applies. */
+  "machines.problem.other": "Something went wrong reaching {{machine}}.",
+  /** The fold under a reason with what ssh or the helper said, shown as written (in English). */
+  "machines.problem.details": "Details",
+  /** The button that tries to connect now. */
+  "machines.problem.retry": "Retry",
+
+  // @where Machines: another machine's own page (chosen in the switcher), and what shows in place of a page of a machine that cannot be shown
+  /** The page's title when the machine is not in the list (any more). */
+  "machines.page.unknown": "No such machine",
+  /** Under "No such machine". */
+  "machines.page.unknownHelp":
+    "It is not in the list of machines; it may have been removed in Settings.",
+  /** Title over the reason while a machine has not been reached in this run. {{machine}}: its name. */
+  "machines.page.notConnected": "{{machine}} is not connected",
+  /** While connecting the first time. {{machine}}: its name. */
+  "machines.page.connecting": "Connecting to {{machine}}…",
+  /** The machine's page when it has no repositories. {{machine}}: its name. */
+  "machines.home.noRepositories": "No repositories on {{machine}} yet",
+  /** Under "No repositories on … yet": the add button at the top of the sidebar opens a dialog to choose the repository's folder on that machine. */
+  "machines.home.noRepositoriesHelp":
+    "Add one with the button at the top of the sidebar: choose its folder on that machine.",
+  /** Tooltip of the machine's name in a page's breadcrumb while it is not connected: what is shown was read before. */
+  "machines.crumb.stale": "Not connected: this was read before.",
+  /** Shown once on a page of a machine that went down before anything of the page was read. */
+  "machines.page.unreadable": "Not read: {{machine}} is not connected.",
+
+  // @where Machines: adding a repository on another machine (the sidebar's add button while it is chosen opens this dialog)
+  /** The dialog's title. {{machine}}: the machine's name. */
+  "machines.addRepository.title": "Add a repository on {{machine}}",
+  /** Under the dialog's title: go through the folders of that machine to the repository's folder (or type its path in the field), then press Add. */
+  "machines.addRepository.body":
+    "Go to the repository's folder on that machine, or type its path, then add it.",
+  /** The name, for screen readers, of the field at the top that holds the path of the folder shown (it can be typed in; Enter goes there). */
+  "machines.addRepository.folder": "Folder on the machine",
+  /** Tooltip and screen readers' name of the button left of the path: goes to the folder the shown one is in. */
+  "machines.addRepository.up": "Enclosing folder",
+  /** The screen readers' name of the list of folders in the folder shown. */
+  "machines.addRepository.folders": "Folders",
+  /** The screen readers' name of the list while the folder is being read. */
+  "machines.addRepository.reading": "Reading the folder",
+  /** Narrow: at the end of a row of the list, after the name of a folder that is a Git repository. */
+  "machines.addRepository.isRepository": "Repository",
+  /** In place of the list: the folder shown has no folders in it (hidden ones are not listed). */
+  "machines.addRepository.empty": "No folders here",
+  /** In place of the list: what was typed or gone to does not exist on that machine. */
+  "machines.addRepository.notFound": "There is no such folder",
+  /** In place of the list: what was typed is a file. */
+  "machines.addRepository.notAFolder": "This is a file, not a folder",
+  /** In place of the list: the folder exists but the helper's user may not read it. */
+  "machines.addRepository.noPermission": "The helper is not allowed to read this folder",
+  /** In place of the list: the folder could not be read for another reason. */
+  "machines.addRepository.unreadable": "This folder could not be read",
+  /** Title of the error shown in place of the list when asking the machine failed (its own words follow). */
+  "machines.addRepository.notRead": "Could not read the folder",
+  /** Under the list: the folder holds more folders than are listed. */
+  "machines.addRepository.truncated": "Not every folder here is listed. Type a path to go further.",
+  /** Under the list, after Enter in the path field with something that is not an absolute path. */
+  "machines.addRepository.notAbsolute": "Type a path that starts with /.",
+  /** Left of the Add button, which is off: only the folder shown is added, and it is not a repository. */
+  "machines.addRepository.notRepository": "This folder is not a Git repository.",
+  /** The dialog's main button: adds the folder shown. */
+  "machines.addRepository.add": "Add",
+  /** Title of the error shown when the machine refused to add the folder (its own words follow). */
+  "machines.addRepository.notAdded": "Could not add the repository",
+
+  // @where Settings › Machines: the list of other machines, the form that adds one (or changes one, in a dialog), and the dialog that removes one
+  /** The heading of the Settings section that lists other machines (computers reached over SSH). */
+  "machines.settings.title": "Machines",
+  /** The (i) beside the heading. "Keys" are SSH keys; "its helper" is a small gitool program that runs on that machine. */
+  "machines.settings.help":
+    "gitool can show the repositories of other computers. It reaches each with your own SSH configuration and keys, and runs its helper there; it never shows a password prompt. Repositories on another machine can be looked at, not changed.",
+  /** The section's list when no machine has been added. */
+  "machines.settings.none": "No other machines.",
+  /** Entries of the saved list that could not be read are left out. {{count}}: how many. */
+  "machines.settings.skipped_one": "{{count}} saved machine could not be read and is left out.",
+  "machines.settings.skipped_other": "{{count}} saved machines could not be read and are left out.",
+  /** The fold that opens the form. */
+  "machines.settings.add": "Add a machine",
+  /** Label of the form's field: how ssh reaches the machine, as typed on a command line (host or user@host). */
+  "machines.form.target": "SSH target",
+  /** Narrow: example in the empty field. */
+  "machines.form.targetPlaceholder": "host or user@host",
+  /** Label of the form's field: the machine's name as gitool shows it (optional). */
+  "machines.form.name": "Name",
+  /** Narrow: example in the empty field. */
+  "machines.form.namePlaceholder": "As shown in the sidebar (optional)",
+  /** Label of the form's field: the folder on that machine where the gitool helper is. */
+  "machines.form.folder": "Helper folder",
+  /** The (i) beside the helper folder. {{folder}}: the default folder. */
+  "machines.form.folderHelp":
+    "Where the gitool helper is on that machine: a folder under its home folder (~/…) or an absolute path. Empty: {{folder}}.",
+  /** The form's button: adds the machine to the list (and connects to it). */
+  "machines.form.add": "Add",
+  /** The button of the dialog that changes a machine: keeps the changes. */
+  "machines.form.save": "Save",
+  /** The form's dialog title when changing a machine. {{machine}}: its name. */
+  "machines.form.editTitle": "Edit {{machine}}",
+  /** Title of the error shown when the changed list of machines could not be saved (the reason follows). */
+  "machines.form.notSaved": "Could not save the list of machines",
+  /** What is wrong with a field, under it (a short sentence). */
+  "machines.formProblem.target.empty": "Type the machine's SSH target.",
+  /** Under the SSH target field. */
+  "machines.formProblem.target.tooLong": "This target is too long.",
+  /** Under the SSH target field: a dash is "-". */
+  "machines.formProblem.target.leadingDash": "A target cannot start with a dash.",
+  /** Under the SSH target field. Keep the characters ". _ @ : -" as written, separated by spaces. */
+  "machines.formProblem.target.character":
+    "Only letters, digits and . _ @ : - can be used; a port goes in your SSH configuration.",
+  /** Under the SSH target field: "@" as written. */
+  "machines.formProblem.target.twoAts": "A target has at most one @.",
+  /** Under the SSH target field: another machine of the list has the same SSH target. */
+  "machines.formProblem.target.taken": "Another machine is reached this way already.",
+  /** Under the SSH target field: this gitool cannot use it (as when it runs offline, in tests). */
+  "machines.formProblem.target.notOffered": "This target cannot be reached from here.",
+  /** Under the name field. */
+  "machines.formProblem.name.tooLong": "This name is too long.",
+  /** Under the name field: control characters are invisible ones like a tab or a line break. */
+  "machines.formProblem.name.character": "A name cannot hold control characters.",
+  /** Under the name field. */
+  "machines.formProblem.name.taken": "Another machine has this name.",
+  /** Under the helper folder field: what was typed (the folder's path) is too long. */
+  "machines.formProblem.helperDir.tooLong": "This folder's path is too long.",
+  /** Under the helper folder field. Keep the three characters ' \ ! as written (a single quote, a backslash, an exclamation mark), separated by spaces. */
+  "machines.formProblem.helperDir.character":
+    "A folder's path cannot hold ' \\ ! or control characters.",
+  /** Under the helper folder field: the path must start with "~/" (the home folder) or "/" (an absolute path); keep both as written. */
+  "machines.formProblem.helperDir.notAbsolute": "Start with ~/ or /.",
+  /** Under the helper folder field: "~/" alone or "/" alone is not a folder for the helper. */
+  "machines.formProblem.helperDir.noFolder": "Name a folder, not the home folder or the root.",
+  /** Under the helper folder field: ".." (two dots, a path's step to the folder above) is not allowed in the path; keep ".." as written. */
+  "machines.formProblem.helperDir.parentStep": "A folder's path cannot go up with ..",
+  /** Under the form: the machine being changed was removed meanwhile. */
+  "machines.formProblem.machine.unknown": "This machine is not in the list any more.",
+  /** Under a field, when no other reason applies. */
+  "machines.formProblem.other": "This value cannot be used.",
+  /** The remove dialog's title. {{machine}}: the machine's name. */
+  "machines.remove.title": "Remove {{machine}} from gitool?",
+  /** The remove dialog's text: removing only takes the machine out of this Mac's list. */
+  "machines.remove.body":
+    "Nothing on that machine changes: its repositories stay registered there, and its helper keeps running.",
+  /** The remove dialog's main button. */
+  "machines.remove.confirm": "Remove",
+  /** Title of the error shown when the machine could not be taken out of the list (the reason follows). */
+  "machines.remove.notRemoved": "Could not remove the machine",
+
+  // @where Machines: a machine's drawer (from its "…" menu: Details…)
+  /** Heading of the drawer's part on how the machine is reached. */
+  "machines.drawer.connection": "Connection",
+  /** Label of a line under Connection: the SSH target. */
+  "machines.drawer.target": "SSH target",
+  /** Label of a line under Connection: the folder of the helper on that machine. */
+  "machines.drawer.folder": "Helper folder",
+  /** Label of a line under Connection: the helper's version and system. */
+  "machines.drawer.helper": "Helper",
+  /** {{version}}: like 1.2.3; {{platform}}: like linux-x86_64. */
+  "machines.drawer.helperFacts": "{{version}} on {{platform}}",
+  /** Before the helper has been reached in this run. */
+  "machines.drawer.helperUnknown": "Not reached yet",
+  /** Heading of the drawer's part on git and gh as found on that machine. */
+  "machines.drawer.tools": "Tools there",
+  /** Heading of the drawer's part on the helper watching the repositories' files for changes. */
+  "machines.drawer.watching": "Watching files",
+  /** The drawer's part on the machine's agent sessions: its scan and the folders it reads. */
+  "machines.drawer.sessions": "Sessions",
+  /** {{count}}: repositories watched on the machine. */
+  "machines.drawer.watched_one": "{{count}} repository watched",
+  "machines.drawer.watched_other": "{{count}} repositories watched",
+  /** Under "Watching files": watching works, nothing went wrong. */
+  "machines.drawer.noProblems": "No problems",
+  /** In place of a part of the drawer (Tools there, Watching files) when asking the machine for it failed. */
+  "machines.drawer.unreadable": "Could not read this from the machine",
+
+  // @where Branch page of a repository on another machine: the line above the Uncommitted tab's files, where this Mac's commit bar is
+  /** {{machine}}: the machine's name. */
+  "machines.readOnly.uncommitted": "Viewing only. Stage and commit on {{machine}}.",
+  /** The (i) at the line's end. */
+  "machines.readOnly.help":
+    "gitool shows another machine's repositories without changing them: nothing there is staged, committed, fetched or pushed from here.",
 } as const

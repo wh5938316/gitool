@@ -130,6 +130,10 @@ pub enum MachineAsk {
         checkout: Option<String>,
         target: DiffTarget,
     },
+    /// Only another machine's: this Mac's folders are chosen in the system's picker.
+    Folders {
+        path: Option<String>,
+    },
     AddRepository {
         path: String,
     },
@@ -193,6 +197,7 @@ impl MachineAsk {
             Self::Uncommitted { .. } => "uncommitted",
             Self::ChangedFiles { .. } => "changedFiles",
             Self::DiffFingerprint { .. } => "diffFingerprint",
+            Self::Folders { .. } => "folders",
             Self::AddRepository { .. } => "addRepository",
             Self::ArchiveRepository { .. } => "archiveRepository",
             Self::RestoreRepository { .. } => "restoreRepository",
@@ -395,6 +400,7 @@ pub fn answer(client: &Client, ask: MachineAsk) -> Result<serde_json::Value, Mac
             checkout,
             target,
         })),
+        MachineAsk::Folders { path } => json(client.ask(&r::Folders { path })),
         MachineAsk::AddRepository { path } => json(client.ask(&r::AddRepository { path })),
         MachineAsk::ArchiveRepository { repository } => {
             json(client.ask(&r::ArchiveRepository { repository }))
@@ -578,6 +584,7 @@ mod tests {
             {"kind": "uncommitted", "repository": 1, "checkout": "/x"},
             {"kind": "changedFiles", "repository": 1, "checkout": "/x", "target": {"kind": "unstaged"}},
             {"kind": "diffFingerprint", "repository": 1, "checkout": null, "target": {"kind": "unstaged"}},
+            {"kind": "folders", "path": null},
             {"kind": "addRepository", "path": "/x"},
             {"kind": "archiveRepository", "repository": 1},
             {"kind": "restoreRepository", "repository": 1},
@@ -605,7 +612,7 @@ mod tests {
         kinds.sort_unstable();
         expected.sort_unstable();
         assert_eq!(kinds, expected);
-        assert_eq!(kinds.len(), 31);
+        assert_eq!(kinds.len(), 32);
         for kind in NOT_FOR_THE_PAGE {
             assert!(requests::KINDS.contains(&kind), "{kind}");
             assert!(

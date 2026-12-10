@@ -29,7 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useNow } from "@/features/branches/use-now"
 import { formatBytes, formatCount } from "@/features/diff/format"
 import { messageOf } from "@/features/diff/load"
-import { HERE } from "@/features/machines/where"
+import { HERE, type Where } from "@/features/machines/where"
 import { PathLabel } from "@/features/paths/PathLabel"
 import { SOURCE_ORDER, SOURCES, terminalName } from "@/features/sessions/model"
 import {
@@ -148,9 +148,9 @@ function ScanDetails({ last }: { last: ScanSummary }) {
 }
 
 /** Whether a scan runs and how far it got, what the last one found, and Scan now. */
-function ScanRow({ status, now }: { status: ScanStatus | null; now: number }) {
+function ScanRow({ where, status, now }: { where: Where; status: ScanStatus | null; now: number }) {
   const { t } = useTranslation()
-  const scan = useScanNow(HERE)
+  const scan = useScanNow(where)
   const last = status?.last ?? null
   const state =
     status === null ? "unknown" : status.running ? "running" : status.pending ? "pending" : "idle"
@@ -304,9 +304,9 @@ function RootRow({
 }
 
 /** A folder added by hand: which agent's it is, and where (typed, or chosen in a dialog). */
-function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
+function AddRoot({ where, roots }: { where: Where; roots: ReadonlyArray<SessionRootStatus> }) {
   const { t } = useTranslation()
-  const set = useSetSessionRoots(HERE)
+  const set = useSetSessionRoots(where)
   const [source, setSource] = useState<SessionSource>("claudeCode")
   const [typed, setTyped] = useState("")
   const add = (path: string) => {
@@ -359,22 +359,25 @@ function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
               className="basis-full font-mono text-cap"
               data-root-input=""
             />
-            <Button
-              type="button"
-              variant="ghost"
-              data-action="root-choose"
-              disabled={set.isPending}
-              onClick={() => {
-                void backend
-                  .pickFolder(t("sessions.roots.pickerTitle", { source: SOURCES[source].name }))
-                  .then((path) => {
-                    if (typeof path === "string") setTyped(path)
-                  })
-              }}
-            >
-              <FolderSearchIcon />
-              {t("sessions.roots.choose")}
-            </Button>
+            {/* This Mac's own folder picker: another machine's folders are typed. */}
+            {where.kind === "here" && (
+              <Button
+                type="button"
+                variant="ghost"
+                data-action="root-choose"
+                disabled={set.isPending}
+                onClick={() => {
+                  void backend
+                    .pickFolder(t("sessions.roots.pickerTitle", { source: SOURCES[source].name }))
+                    .then((path) => {
+                      if (typeof path === "string") setTyped(path)
+                    })
+                }}
+              >
+                <FolderSearchIcon />
+                {t("sessions.roots.choose")}
+              </Button>
+            )}
             <Button
               type="submit"
               variant="outline"
@@ -505,9 +508,28 @@ function TerminalRow() {
  */
 export function SessionSettings() {
   const { t } = useTranslation()
-  const roots = useSessionRoots(HERE)
-  const set = useSetSessionRoots(HERE)
-  const status = useScanStatus(HERE)
+  return (
+    <>
+      <SectionHead label={t("sessions.settings.title")} className="mt-4">
+        <InfoTip>{t("sessions.settings.help")}</InfoTip>
+      </SectionHead>
+      <ListCard data-session-settings>
+        <SessionRootRows where={HERE} />
+        <TerminalRow />
+      </ListCard>
+    </>
+  )
+}
+
+/**
+ * The scan's state with Scan now, and the folders session records are read from, on the
+ * machine `where`: in Settings for this Mac, in a machine's drawer for another.
+ */
+export function SessionRootRows({ where }: { where: Where }) {
+  const { t } = useTranslation()
+  const roots = useSessionRoots(where)
+  const set = useSetSessionRoots(where)
+  const status = useScanStatus(where)
   const now = useNow()
   const remove = (gone: SessionRootStatus) => {
     const kept = (roots.data?.roots ?? [])
@@ -517,77 +539,71 @@ export function SessionSettings() {
   }
   return (
     <>
-      <SectionHead label={t("sessions.settings.title")} className="mt-4">
-        <InfoTip>{t("sessions.settings.help")}</InfoTip>
-      </SectionHead>
-      <ListCard data-session-settings>
-        <ScanRow status={status} now={now} />
-        {roots.isPending ? (
-          <div className={ROW}>
-            <Skeleton className="h-3.5 w-48" />
-          </div>
-        ) : roots.isError ? (
-          <div className={cn(ROW, "py-3")}>
-            <ErrorNotice
-              title={t("sessions.roots.unreadable")}
-              message={messageOf(roots.error)}
-              className="flex-1"
-            />
-          </div>
-        ) : (
-          <>
-            <SettingRow
-              data-scroll-key="setting:session-roots"
-              data-session-roots={roots.data.custom ? "custom" : "defaults"}
-              name={t("sessions.roots.title")}
-              description={
-                roots.data.custom ? t("sessions.roots.custom") : t("sessions.roots.defaults")
-              }
-              className="items-center"
-            >
-              {roots.data.custom && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  data-action="roots-defaults"
-                  disabled={set.isPending}
-                  onClick={() => {
-                    set.mutate(null)
-                  }}
-                >
-                  {t("sessions.roots.useDefaults")}
-                </Button>
-              )}
-            </SettingRow>
-            {roots.data.roots.length === 0 && (
-              <div className={cn(ROW, "min-h-10 text-xs text-muted-foreground")}>
-                {t("sessions.roots.none")}
-              </div>
-            )}
-            {roots.data.roots.map((root) => (
-              <RootRow
-                key={`${root.source}:${root.path}`}
-                root={root}
-                busy={set.isPending}
-                onRemove={() => {
-                  remove(root)
+      <ScanRow where={where} status={status} now={now} />
+      {roots.isPending ? (
+        <div className={ROW}>
+          <Skeleton className="h-3.5 w-48" />
+        </div>
+      ) : roots.isError ? (
+        <div className={cn(ROW, "py-3")}>
+          <ErrorNotice
+            title={t("sessions.roots.unreadable")}
+            message={messageOf(roots.error)}
+            className="flex-1"
+          />
+        </div>
+      ) : (
+        <>
+          <SettingRow
+            data-scroll-key="setting:session-roots"
+            data-session-roots={roots.data.custom ? "custom" : "defaults"}
+            name={t("sessions.roots.title")}
+            description={
+              roots.data.custom ? t("sessions.roots.custom") : t("sessions.roots.defaults")
+            }
+            className="items-center"
+          >
+            {roots.data.custom && (
+              <Button
+                type="button"
+                variant="ghost"
+                data-action="roots-defaults"
+                disabled={set.isPending}
+                onClick={() => {
+                  set.mutate(null)
                 }}
-              />
-            ))}
-            {set.isError && (
-              <div className={cn(ROW, "py-2")}>
-                <ErrorNotice
-                  title={t("sessions.roots.notChanged")}
-                  message={messageOf(set.error)}
-                  className="flex-1"
-                />
-              </div>
+              >
+                {t("sessions.roots.useDefaults")}
+              </Button>
             )}
-            <AddRoot roots={roots.data.roots} />
-          </>
-        )}
-        <TerminalRow />
-      </ListCard>
+          </SettingRow>
+          {roots.data.roots.length === 0 && (
+            <div className={cn(ROW, "min-h-10 text-xs text-muted-foreground")}>
+              {t("sessions.roots.none")}
+            </div>
+          )}
+          {roots.data.roots.map((root) => (
+            <RootRow
+              key={`${root.source}:${root.path}`}
+              root={root}
+              busy={set.isPending}
+              onRemove={() => {
+                remove(root)
+              }}
+            />
+          ))}
+          {set.isError && (
+            <div className={cn(ROW, "py-2")}>
+              <ErrorNotice
+                title={t("sessions.roots.notChanged")}
+                message={messageOf(set.error)}
+                className="flex-1"
+              />
+            </div>
+          )}
+          <AddRoot where={where} roots={roots.data.roots} />
+        </>
+      )}
     </>
   )
 }

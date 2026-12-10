@@ -3,7 +3,7 @@ import type { AnyRouter } from "@tanstack/react-router"
 
 import type { CommitsArgs } from "@/bench/commits-check"
 import { judgeRun, trackedChecks } from "@/bench/frames"
-import { holdPreviews, watchCommitReads } from "@/bench/hold-still"
+import { holdMachineAsks, holdPreviews, watchCommitReads } from "@/bench/hold-still"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { playPress, pressRules } from "@/bench/press-check"
 import {
@@ -16,7 +16,9 @@ import {
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
 import { detailDiffView } from "@/features/branches/detail-probe"
-import { HERE, localRepo } from "@/features/machines/where"
+import * as dispatch from "@/features/machines/dispatch"
+import { thereOf } from "@/features/machines/list"
+import { HERE, type There, localRepo } from "@/features/machines/where"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
 import { replaceSessionOpener } from "@/features/sessions/open-session"
@@ -86,6 +88,8 @@ export type ShotsArgs = {
    * pictures tick, commit and so change it).
    */
   staging?: { light: StagingSample; dark: StagingSample }
+  /** `machines`: bench/make-machines-sample.mjs's manifest (alpha, beta and gamma are set up). */
+  machines?: { repo: string; branch: string; session: string }
 }
 
 type StagingSample = { app: string; detached: string }
@@ -241,7 +245,7 @@ function walkedToTheEnd() {
 async function closePopups() {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const open = one(
-      "[role=menu], [role=listbox], [data-slot=hover-card-content], [data-slot=tooltip-content]"
+      "[role=menu][data-open], [role=listbox], [data-slot=hover-card-content], [data-slot=tooltip-content]"
     )
     if (open === null && one("[data-drawer], [role=alertdialog], [role=dialog]") === null) return
     key("Escape", open ?? document.activeElement ?? document.body)
@@ -345,14 +349,14 @@ async function branchesPages(router: AnyRouter, args: ShotsArgs, sample: number)
 
   log(`${scheme}: a row's menu`)
   press(await element("the row's menu button", `${branchRow("feat/login")} [data-row-menu]`))
-  await element("the row's menu", "[role=menu]")
+  await element("the row's menu", "[role=menu][data-open]")
   await actionsAsked()
   await snap("branches", "row-menu")
   await closePopups()
 
   log(`${scheme}: a right-click`)
   rightClick(await element("a row", branchRow("fix/conflict")))
-  await element("the row's context menu", "[role=menu]")
+  await element("the row's context menu", "[role=menu][data-open]")
   await actionsAsked()
   await snap("branches", "context-menu")
   await closePopups()
@@ -397,7 +401,7 @@ async function branchesPages(router: AnyRouter, args: ShotsArgs, sample: number)
 
   log(`${scheme}: the details drawer`)
   press(await element("the row's menu button", `${branchRow("feat/login")} [data-row-menu]`))
-  press(await element("the details item", '[role=menu] [data-action="branch-details"]'))
+  press(await element("the details item", '[role=menu][data-open] [data-action="branch-details"]'))
   await element("the drawer", '[data-drawer="branch"]')
   await snap("branches", "drawer")
   await closePopups()
@@ -467,11 +471,11 @@ async function branchesPages(router: AnyRouter, args: ShotsArgs, sample: number)
     `aside [data-repository-path="${attr(args.repo)}"] [data-row-menu]`
   )
   press(sidebarMenu)
-  await element("the sidebar row's menu", "[role=menu]")
+  await element("the sidebar row's menu", "[role=menu][data-open]")
   await snap("sidebar", "row-menu")
   replaceClipboard(async () => {})
   try {
-    press(await element("Copy path", '[role=menu] [data-action="copy-repository-path"]'))
+    press(await element("Copy path", '[role=menu][data-open] [data-action="copy-repository-path"]'))
     await element("the status pill", "[data-status-pill]")
     await snap("sidebar", "copied-status")
   } finally {
@@ -614,7 +618,7 @@ async function detailPages(router: AnyRouter, _args: ShotsArgs, sample: number) 
   log(`${scheme}: the page's menu`)
   const pageMenuButton = await element("the page's menu button", "[data-top-bar] [data-row-menu]")
   press(pageMenuButton)
-  await element("the page's menu", "[role=menu]")
+  await element("the page's menu", "[role=menu][data-open]")
   await snap("detail", "menu")
   // A press drawn from the stylesheets' `:active` rules (press-check.tsx): the pill and dots
   // give, the menu stays where it was placed.
@@ -832,9 +836,14 @@ async function statesPhase(router: AnyRouter, queryClient: QueryClient, args: Sh
         `[data-archived-row="${attr(args.doomed)}"] [data-row-menu]`
       )
     )
-    await element("the row's menu", "[role=menu]")
+    await element("the row's menu", "[role=menu][data-open]")
     await snap("archive", "row-menu")
-    press(await element("Delete permanently", '[role=menu] [data-action="delete-repository"]'))
+    press(
+      await element(
+        "Delete permanently",
+        '[role=menu][data-open] [data-action="delete-repository"]'
+      )
+    )
     await element("the confirmation", '[data-dialog="delete-repository"]')
     await snap("archive", "delete-dialog")
     await closePopups()
@@ -898,6 +907,183 @@ async function closeMenu() {
 }
 
 /** The session pages on bench/make-sessions-sample.mjs's sample (its doomed worktree removed). */
+/** A machine of the list connected (`there`), or down (`null`), by its name. */
+async function machineNamed(name: string, state: "connected" | "down"): Promise<There | null> {
+  const found: { there?: There | null } = {}
+  const reached = await pollUntil(async () => {
+    const status = (await backend.machineList()).machines.find((each) => each.entry.name === name)
+    if (status?.state.state !== state) return false
+    found.there = thereOf(status)
+    return true
+  }, 30_000)
+  if (!reached) throw new Error(`timed out after 30 s waiting for ${name} to be ${state}`)
+  return found.there ?? null
+}
+
+/** Chooses `option` (`here` or a machine's name) in the sidebar's switcher. */
+async function chooseMachine(option: string) {
+  press(await element("the switcher", "[data-machine-switcher] [data-machine-select]"))
+  press(
+    await element(
+      `${option} in the switcher`,
+      `${OPEN_LIST} [data-machine-option="${attr(option)}"]`
+    )
+  )
+  // The select's list stays in the page while closed: closed is its open mark gone.
+  await waitFor("the switcher to close", () => one(OPEN_LIST) === null)
+  await element(`${option} chosen`, `[data-machine-select="${attr(option)}"]`)
+}
+
+/** The select's list while it is open (Base UI keeps it in the page while closed). */
+const OPEN_LIST = '[data-slot="select-content"][data-open]'
+
+/**
+ * Other machines: the sidebar's switcher, alpha's pages, gamma's card, alpha's drawer, and
+ * Settings › Machines. Set up behind the pages' backs: the three machines (no system dialog in
+ * a self-test), the sample's repository on this Mac and on alpha, alpha's sessions scanned.
+ */
+async function machinesPhase(router: AnyRouter, queryClient: QueryClient, args: ShotsArgs) {
+  const sample = args.machines
+  if (sample === undefined) throw new Error("machines: no sample")
+  log("adding the machines and the repository")
+  for (const target of ["alpha", "beta", "gamma"])
+    await within(`adding ${target}`, backend.machineAdd(target, null, null), WAIT_MS)
+  const alpha = await machineNamed("alpha", "connected")
+  await machineNamed("beta", "connected")
+  await machineNamed("gamma", "down")
+  if (alpha === null) throw new Error("alpha is not connected")
+  await within("adding the repository here", backend.repoAdd(sample.repo), WAIT_MS)
+  const added = await within(
+    "adding the repository on alpha",
+    dispatch.addRepository(alpha, sample.repo),
+    WAIT_MS
+  )
+  await within("a scan on alpha", dispatch.scanSessions(alpha), 30_000)
+  await queryClient.invalidateQueries()
+  const machineId = alpha.machine
+  const repoId = String(added.repository.id)
+  const branchPage = async (tab: string) => {
+    await go(
+      router,
+      "/machines/$machineId/repos/$repoId/branch",
+      { machineId, repoId },
+      {
+        branch: sample.branch,
+        tab,
+      }
+    )
+  }
+
+  for (const next of ["light", "dark"] as const) {
+    await drawIn(next)
+    log(`${scheme}: the sidebar's switcher`)
+    await go(router, "/")
+    await element("the switcher", "[data-machine-switcher]")
+    await snap("machines", "sidebar")
+    press(await element("the switcher", "[data-machine-switcher] [data-machine-select]"))
+    await element("its list", `${OPEN_LIST} [data-machine-option="gamma"]`)
+    await snap("machines", "switcher-open")
+    await closePopups()
+
+    log(`${scheme}: alpha's page and menu`)
+    await chooseMachine("alpha")
+    await element("alpha's page", '[data-state="machine-home"]')
+    await snap("machines", "home")
+    press(await element("the switcher's menu", "[data-machine-switcher] [data-row-menu]"))
+    await element("its menu", '[role=menu][data-open] [data-action="machine-details"]')
+    await snap("machines", "machine-menu")
+    await closePopups()
+    press(await element("the add button", '[data-action="add-repository"]'))
+    // Alpha's folders, from the folder its repository is in: a plain one and the repository.
+    await element("the folder read", `${ADD_DIALOG} [data-folder-browser][data-reading="false"]`)
+    await element("the repository's row", `${ADD_DIALOG} [data-folder-row="shared"]`)
+    await snap("machines", "add-repository")
+    await closePopups()
+    await waitFor("the dialog to close", () => one(ADD_DIALOG) === null)
+
+    log(`${scheme}: alpha's repository`)
+    await go(router, "/machines/$machineId/repos/$repoId", { machineId, repoId })
+    await element("alpha's branch list", `[data-branch-row="${attr(sample.branch)}"]`)
+    await snap("machines", "branches")
+    await branchPage("uncommitted")
+    await element("the read-only line", "[data-read-only]")
+    await snap("machines", "uncommitted")
+    await branchPage("sessions")
+    const row = await element("the session", `[data-session-row="${attr(sample.session)}"]`)
+    press(row.querySelector<HTMLElement>("[data-row-menu]") ?? row)
+    await element("its menu", "[role=menu][data-open]")
+    await snap("machines", "sessions-menu")
+    await closePopups()
+
+    log(`${scheme}: gamma, never reached`)
+    await chooseMachine("gamma")
+    await element("gamma's card", '[data-state="machine-not-reached"]')
+    await snap("machines", "not-reached")
+
+    log(`${scheme}: alpha's details`)
+    await chooseMachine("alpha")
+    press(await element("the switcher's menu", "[data-machine-switcher] [data-row-menu]"))
+    press(await element("Details…", '[role=menu][data-open] [data-action="machine-details"]'))
+    await element("the drawer's tools", '[data-drawer="machine"] [data-machine-tool="git"]')
+    await snap("machines", "details")
+    await closePopups()
+    await waitFor("the drawer to close", () => one("[data-drawer]") === null)
+
+    log(`${scheme}: Settings › Machines`)
+    await go(router, "/settings")
+    const section = await element("the machines section", "[data-machine-settings]")
+    // As the reader's own scroll (a wheel first): the page puts back any other.
+    section.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
+    section.scrollIntoView({ block: "start" })
+    await snap("machines", "settings")
+    press(await element("the add fold", "[data-machine-add] [data-fold-toggle]"))
+    const target = await element(
+      "the target",
+      '[data-machine-add] [data-machine-field="target"] input'
+    )
+    if (!(target instanceof HTMLInputElement)) throw new Error("the target is not a field")
+    typeIntoField(target, "-x")
+    press(await element("Add", '[data-machine-add] [data-action="machine-add"]'))
+    await element("the target's problem", '[data-machine-field-problem="target"]')
+    await snap("machines", "settings-form-error")
+    typeIntoField(target, "")
+    const gamma = await element("gamma's row", '[data-machine-row="gamma"]')
+    press(gamma.querySelector<HTMLElement>("[data-row-menu]") ?? gamma)
+    press(await element("Remove…", '[role=menu][data-open] [data-action="machine-remove"]'))
+    await element("the confirmation", '[data-dialog="remove-machine"]')
+    await snap("machines", "settings-remove")
+    await closePopups()
+    await waitFor("the confirmation to close", () => one('[data-dialog="remove-machine"]') === null)
+
+    log(`${scheme}: adding on alpha while its folder is read`)
+    // Alpha is still the machine chosen in the sidebar.
+    const held = holdMachineAsks("folders")
+    try {
+      press(await element("the add button", '[data-action="add-repository"]'))
+      await element("the placeholders", `${ADD_DIALOG} [data-folder-placeholder]`)
+      await snap("machines", "add-repository-reading")
+    } finally {
+      held.release()
+    }
+    await element("the folder read", `${ADD_DIALOG} [data-folder-browser][data-reading="false"]`)
+    await closePopups()
+    await waitFor("the dialog to close", () => one(ADD_DIALOG) === null)
+  }
+}
+
+const ADD_DIALOG = '[data-dialog="add-on-machine"]'
+
+/** Types into a one-line field so that React hears it. */
+function typeIntoField(input: HTMLInputElement, value: string) {
+  input.focus()
+  input.select()
+  document.execCommand("insertText", false, value)
+  if (input.value !== value) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+}
+
 async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: ShotsArgs) {
   const sample = args.sessions
   if (sample === undefined) throw new Error("no sessions sample")
@@ -936,7 +1122,7 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     leave(count)
     await closePopups()
     press(await element("the row's menu button", `${branchRow("feat/login")} [data-row-menu]`))
-    await element("the row's menu", '[role=menu] [data-action="branch-sessions"]')
+    await element("the row's menu", '[role=menu][data-open] [data-action="branch-sessions"]')
     await snap("sessions", "branch-row-menu")
     await closePopups()
     const link = await element("the branch link", '[data-branch-link="feat/login"]')
@@ -1122,7 +1308,7 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     await sleep(400)
     await snap("settings", "sessions-add-folder")
     press(await element("a folder's menu", "[data-session-root] [data-row-menu]"))
-    await element("its menu", '[role=menu] [data-action="root-remove"]')
+    await element("its menu", '[role=menu][data-open] [data-action="root-remove"]')
     await snap("settings", "sessions-folder-menu")
     await closePopups()
     // The defaults (a synthetic home folder here), pictured, and at once the sample's again:
@@ -1803,6 +1989,7 @@ export async function runShotsCheck(
     else if (args.phase === "operations") await operationsPhase(router, queryClient, args)
     else if (args.phase === "commits") await commitsPhase(router, queryClient, args)
     else if (args.phase === "staging") await stagingPhase(router, queryClient, args)
+    else if (args.phase === "machines") await machinesPhase(router, queryClient, args)
     else await sessionsPhase(router, queryClient, args)
   }
   const started = performance.now()

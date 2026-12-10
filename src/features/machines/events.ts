@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 
 import { noteChanges } from "@/features/live/refresh"
+import { noteStatus, readMachines } from "@/features/machines/list"
 import { type There, thereFrom } from "@/features/machines/where"
 import { ofAnotherHelper, queryKeys } from "@/features/repos/query"
 import { isSessionQuery, noteScanStatus } from "@/features/sessions/scan-status"
@@ -31,7 +32,14 @@ export function startMachineEvents(client: QueryClient): void {
       follow(client, event)
     })
     .then(
-      () => settle(true),
+      () => {
+        settle(true)
+        // Read after the events are taken, so that no change of state falls between the two.
+        readMachines().catch((error: unknown) => {
+          // oxlint-disable-next-line no-console -- as below
+          console.warn(`the machines could not be read: ${String(error)}`)
+        })
+      },
       (error: unknown) => {
         // oxlint-disable-next-line no-console -- the page has no other log; the self-test forwards warnings to stderr
         console.warn(`other machines' events are off: ${String(error)}`)
@@ -42,10 +50,17 @@ export function startMachineEvents(client: QueryClient): void {
 
 function follow(client: QueryClient, { machine, helper, happening }: MachineEvent): void {
   if (happening.kind === "status") {
-    if (helper !== null)
+    // The state first: the queries' gate reads it (`reachable`), so what is invalidated below
+    // is read again only once the machine counts as connected.
+    noteStatus(happening.status)
+    if (helper !== null) {
       client.removeQueries({
         predicate: (query) => ofAnotherHelper(query.queryKey, machine, helper),
       })
+      // Connected (again): whatever happened while it was not was not heard.
+      if (happening.status.state.state === "connected")
+        void client.invalidateQueries({ queryKey: ["machine", machine] })
+    }
     return
   }
   // Only a connected machine has anything else to say, and it names the helper.

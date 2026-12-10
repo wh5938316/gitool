@@ -7,6 +7,7 @@ import { parseDiffBenchArgs } from "@/bench/diff-bench"
 import { diffRouteProbe, probeDiffRoute } from "@/bench/diff-view-check"
 import { judgeRun, trackedChecks } from "@/bench/frames"
 import { parseLineMarksArgs, runLineMarksCheck } from "@/bench/line-marks-check"
+import { type MachinesArgs, runMachinesCheck } from "@/bench/machines-check"
 import { type OperationsArgs, runOperationsCheck } from "@/bench/operations-check"
 import { PageEvents, earlyEvents } from "@/bench/page-events"
 import { forwardPolicyViolations, policyControl, withPolicy } from "@/bench/policy"
@@ -263,6 +264,12 @@ export async function runSelftest(router: AnyRouter, queryClient: QueryClient): 
       // In-app updates on screen, offline: rehearsed checks, downloads and a restart
       // (bench/update-selftest.mjs).
       await report(await runUpdateCheck(router))
+    } else if (config.mode === "machines") {
+      // Other machines on screen (bench/machines-selftest.mjs): synthetic ones, helpers of this
+      // build in temporary folders, never ssh; the runner kills one and takes them all away.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample generator's manifest
+      const args = asRecord(config.args) as MachinesArgs
+      await report(await runMachinesCheck(router, queryClient, args))
     } else if (config.mode === "ticks") {
       // What a tick costs with many uncommitted files (bench/tick-selftest.mjs, a measurement
       // that is asked for before it is run), against bench/make-tick-sample.mjs's repository.

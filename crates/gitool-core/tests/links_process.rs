@@ -180,6 +180,24 @@ fn every_kind_the_page_may_ask_reaches_the_resident_helper_and_events_name_the_m
     let listed = ask(MachineAsk::Repositories).unwrap();
     note("repositories");
     assert_eq!(listed.as_array().unwrap().len(), 1);
+    // Its folders: the repository's folder is marked, the home folder is the helper's.
+    let beside = ask(MachineAsk::Folders {
+        path: Some(text(repo.parent().unwrap())),
+    })
+    .unwrap();
+    note("folders");
+    assert_eq!(beside["kind"], "listed");
+    assert!(
+        beside["folders"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"name": "work", "repository": true})),
+        "{beside}"
+    );
+    assert_eq!(
+        ask(MachineAsk::Folders { path: None }).unwrap()["kind"],
+        "listed"
+    );
     eventually("the records event", || {
         events.lock().unwrap().iter().any(|event| {
             event.machine == at.machine
@@ -405,7 +423,7 @@ fn every_kind_the_page_may_ask_reaches_the_resident_helper_and_events_name_the_m
         .collect();
     expected.sort();
     assert_eq!(asked, expected);
-    assert_eq!(asked.len(), 31);
+    assert_eq!(asked.len(), 32);
 
     links.close_all();
     assert_eq!(

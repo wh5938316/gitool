@@ -22,8 +22,13 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { messageOf } from "@/features/diff/load"
-import { branchesLink } from "@/features/machines/routes"
-import { HERE, localRepo } from "@/features/machines/where"
+import { AddOnMachineDialog } from "@/features/machines/AddOnMachineDialog"
+import { useChosenMachine } from "@/features/machines/chosen"
+import { thereOf, useMachines } from "@/features/machines/list"
+import { MachineDrawer } from "@/features/machines/MachineDrawer"
+import { MachineSwitcher } from "@/features/machines/MachineSwitcher"
+import { archiveLink, branchesLink, machineLink } from "@/features/machines/routes"
+import { HERE, type RepoRef, type Where, localRepo, repoAt } from "@/features/machines/where"
 import { TextWithPaths } from "@/features/paths/PathLabel"
 import { pickRepositoryFolder } from "@/features/repos/folder-picker"
 import { NAV_HIGHLIGHT, useNavHighlight } from "@/features/repos/nav-highlight"
@@ -144,21 +149,42 @@ const SIDE_LINK =
 /** The repositories in the list, adding them, and the ways to the archive and Settings. */
 export function Sidebar() {
   const { t } = useTranslation()
-  const repositories = useRepositories(HERE)
-  const archived = useArchivedRepositories(HERE)
+  // The machine whose repositories are listed: This Mac, or one chosen in the switcher (shown
+  // only once other machines are in the list). One not reached in this run has no list.
+  const machines = useMachines()
+  const chosenId = useChosenMachine()
+  const chosen = machines.machines.find((one) => one.entry.id === chosenId)
+  const there = chosen === undefined ? null : thereOf(chosen)
+  const where: Where = there ?? HERE
+  const listed = chosen === undefined || there !== null
+  const down = chosen !== undefined && chosen.state.state !== "connected"
+  const repositories = useRepositories(where)
+  const archived = useArchivedRepositories(where)
   const flow = useAddFlow()
   const archive = useArchiveRepository()
   const navigate = useNavigate()
   const params = useParams({ strict: false })
+  const [details, setDetails] = useState<string | null>(null)
+  const [addingThere, setAddingThere] = useState(false)
   // Archiving can be undone from the archive, so it needs no confirmation.
   const archiveRepository = (repository: Repository) => {
-    archive.mutate(localRepo(repository.id), {
+    archive.mutate(repoAt(where, repository.id), {
       onSuccess: () => {
-        if (params.repoId === String(repository.id)) void navigate({ to: "/" })
+        const shown =
+          params.repoId === String(repository.id) &&
+          (params.machineId ?? null) === (chosen?.entry.id ?? null)
+        if (!shown) return
+        if (chosen === undefined) void navigate({ to: "/" })
+        else void navigate(machineLink(chosen.entry.id))
       },
     })
   }
-  const archivedCount = archived.data?.length
+  const addLabel =
+    chosen === undefined
+      ? t("repos.add.button")
+      : t("machines.sidebar.addOn", { machine: chosen.entry.name })
+  // A machine not reached in this run has no archive to count: nothing of this Mac's stands in.
+  const archivedCount = listed ? archived.data?.length : undefined
   // Inert while a dialog or the drawer is open (Magpie's rule 11).
   const covered = useModalOpen()
   // The list is drawn once the repositories are read; the foot at once.
@@ -183,20 +209,24 @@ export function Sidebar() {
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label={t("repos.add.button")}
+                aria-label={addLabel}
                 data-action="add-repository"
-                disabled={flow.pending}
+                disabled={chosen === undefined ? flow.pending : down}
                 onClick={() => {
-                  void flow.start()
+                  if (chosen === undefined) void flow.start()
+                  else setAddingThere(true)
                 }}
               />
             }
           >
             <FolderPlusIcon />
           </TooltipTrigger>
-          <TooltipContent side="bottom">{t("repos.add.button")}</TooltipContent>
+          <TooltipContent side="bottom">{addLabel}</TooltipContent>
         </Tooltip>
       </div>
+      {machines.machines.length > 0 && (
+        <MachineSwitcher machines={machines.machines} chosen={chosen} onDetails={setDetails} />
+      )}
       {flow.notice !== undefined && (
         <div className="px-2.5 pb-1.5">
           <NoticeLine notice={flow.notice} onDismiss={flow.dismiss} />
@@ -214,12 +244,16 @@ export function Sidebar() {
           as wide when the list scrolls as when it does not. */}
       <nav
         aria-label={t("repos.sidebar.list")}
-        className="min-h-0 flex-1 overflow-y-scroll pr-0.5 pb-2.5 pl-2.5"
+        className={cn(
+          "min-h-0 flex-1 overflow-y-scroll pr-0.5 pb-2.5 pl-2.5",
+          // Another machine's list while it is not connected: as last read, faded.
+          down && "opacity-55"
+        )}
       >
         <h2 className="flex h-6 items-center px-2 text-label font-semibold tracking-[0.05em] text-muted-foreground uppercase">
           {t("repos.sidebar.repositories")}
         </h2>
-        {repositories.isPending ? (
+        {!listed ? null : repositories.isPending ? (
           <div className="flex flex-col gap-1.5 px-1 pt-1">
             <Skeleton className="h-5" />
             <Skeleton className="h-5 w-3/4" />
@@ -238,8 +272,9 @@ export function Sidebar() {
             {repositories.data.map((repository) => (
               <RepositoryItem
                 key={repository.id}
+                repo={repoAt(where, repository.id)}
                 repository={repository}
-                archiving={archive.isPending && archive.variables === localRepo(repository.id)}
+                archiving={archive.isPending && archive.variables === repoAt(where, repository.id)}
                 onArchive={() => archiveRepository(repository)}
               />
             ))}
@@ -251,14 +286,14 @@ export function Sidebar() {
           <div aria-hidden data-nav-hl hidden className={NAV_HIGHLIGHT} />
           <div className={SIDE_ROW}>
             <Link
-              to="/archive"
+              {...archiveLink(chosen?.entry.id ?? null)}
               data-archive-link
               data-count={archivedCount ?? ""}
               className={SIDE_LINK}
             >
               <ArchiveIcon />
               <span className="min-w-0 flex-1 truncate">{t("repos.archive.title")}</span>
-              {archived.isError ? (
+              {listed && archived.isError ? (
                 <Dot tone="err" label={t("repos.archive.unreadable")} />
               ) : (
                 archivedCount !== undefined &&
@@ -279,15 +314,33 @@ export function Sidebar() {
           </div>
         </div>
       </div>
+      <MachineDrawer
+        machineId={details}
+        onClose={() => {
+          setDetails(null)
+        }}
+      />
+      {chosen !== undefined && there !== null && (
+        <AddOnMachineDialog
+          there={there}
+          name={chosen.entry.name}
+          open={addingThere}
+          onClose={() => {
+            setAddingThere(false)
+          }}
+        />
+      )}
     </aside>
   )
 }
 
 function RepositoryItem({
+  repo,
   repository,
   archiving,
   onArchive,
 }: {
+  repo: RepoRef
   repository: Repository
   archiving: boolean
   onArchive: () => void
@@ -329,11 +382,7 @@ function RepositoryItem({
     >
       {/* No tooltip with the path (the owner, 2026-12-08: "左侧仓库列表不需要tooltip"): the
           row's menu has "Copy path". */}
-      <Link
-        {...branchesLink(localRepo(repository.id))}
-        className={SIDE_LINK}
-        activeOptions={{ includeSearch: false }}
-      >
+      <Link {...branchesLink(repo)} className={SIDE_LINK} activeOptions={{ includeSearch: false }}>
         <BookBookmarkIcon />
         <span className={cn("min-w-0 truncate", repository.missing && "text-muted-foreground")}>
           {repository.name}

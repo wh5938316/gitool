@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import * as dispatch from "@/features/machines/dispatch"
+import { enabledWhen } from "@/features/machines/list"
 import { type RepoRef, type Where, checkoutOf, repoKey } from "@/features/machines/where"
 import { queryKeys } from "@/features/repos/query"
 import type { BranchNote } from "@/lib/bindings/BranchNote"
@@ -40,7 +41,7 @@ export function useLocationStatus(repo: RepoRef, path: string | undefined) {
   return useQuery({
     queryKey: queryKeys.locationStatus(checkout),
     queryFn: () => dispatch.locationStatus(checkout),
-    enabled: path !== undefined,
+    enabled: enabledWhen(path !== undefined),
   })
 }
 

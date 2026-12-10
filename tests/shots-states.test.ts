@@ -146,6 +146,7 @@ describe("the list of the shots pictures", () => {
       ["operations", 52],
       ["commits", 28],
       ["staging", 32],
+      ["machines", 28],
     ])
     expect(fileOf("main", "home-empty", "dark")).toBe("dark-01-home-empty.png")
     expect(fileOf("main", "archive-empty")).toBe("light-43-archive-empty.png")
@@ -162,6 +163,10 @@ describe("the list of the shots pictures", () => {
     expect(fileOf("staging", "staging-detached-info", "dark")).toBe(
       "dark-216-staging-detached-info.png"
     )
+    expect(fileOf("machines", "machines-sidebar")).toBe("light-221-machines-sidebar.png")
+    expect(fileOf("machines", "machines-settings-remove", "dark")).toBe(
+      "dark-233-machines-settings-remove.png"
+    )
   })
 
   it("says why the pictures that vary from run to run do", () => {
@@ -172,7 +177,7 @@ describe("the list of the shots pictures", () => {
     // made at the moment, and two groups made in the same millisecond.
     expect(varying).toEqual([
       82, 84, 102, 106, 122, 161, 162, 163, 164, 165, 166, 167, 168, 172, 173, 174, 213, 214, 215,
-      216,
+      216, 230,
     ])
     const reasons = SHOT_LIST.flatMap((phase) => phase.shots.flatMap((shot) => shot.varies ?? []))
     expect(reasons.filter((reason) => reason.trim().length < 10)).toEqual([])

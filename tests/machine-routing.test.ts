@@ -81,6 +81,12 @@ const DISPATCH_ONLY = new Set([
 /** This Mac's own, and the one file each may be called in. */
 const LOCAL_ONLY: Record<string, ReadonlyArray<string>> = {
   machineSubscribe: [EVENTS],
+  // The list of machines is this Mac's, kept in one place with each machine's state.
+  machineList: ["src/features/machines/list.ts"],
+  machineAdd: ["src/features/machines/list.ts"],
+  machineEdit: ["src/features/machines/list.ts"],
+  machineRemove: ["src/features/machines/list.ts"],
+  machineRetry: ["src/features/machines/list.ts"],
   watchSubscribe: ["src/features/live/refresh.ts"],
   sessionScanSubscribe: ["src/features/sessions/scan-status.ts"],
   operationCancel: ["src/features/operations/runner.ts"],
@@ -140,9 +146,9 @@ function misplacedRoutes(files: Record<string, string>): Array<string> {
     .filter(([path]) => path !== ROUTES && !path.startsWith("src/routes/"))
     .filter(([path]) => path !== "src/routeTree.gen.ts")
     .flatMap(([path, source]) =>
-      [...code(source).matchAll(/["'`]\/repos\/\$repoId[^"'`]*["'`]/g)].map(
-        (match) => `${path}: ${match[0]}`
-      )
+      [
+        ...code(source).matchAll(/["'`](?:\/machines\/\$machineId)?\/repos\/\$repoId[^"'`]*["'`]/g),
+      ].map((match) => `${path}: ${match[0]}`)
     )
 }
 
@@ -201,10 +207,16 @@ describe("the page's way to a machine", () => {
           '<Link to="/repos/$repoId/branch" params={{ repoId: String(repository.id) }} />',
         "src/features/repos/Sidebar.tsx":
           'void navigate({ to: "/repos/$repoId", params: { repoId: String(repository.id) } })',
+        "src/features/machines/MachineHome.tsx":
+          '<Link to="/machines/$machineId/repos/$repoId" params={{ machineId, repoId }} />',
       })
     ).toEqual([
       'src/features/branches/BranchList.tsx: "/repos/$repoId/branch"',
       'src/features/repos/Sidebar.tsx: "/repos/$repoId"',
+      'src/features/machines/MachineHome.tsx: "/machines/$machineId/repos/$repoId"',
+    ])
+    expect(misplacedCalls({ "src/features/machines/x.ts": "backend.machineRetry(id)" })).toEqual([
+      "src/features/machines/x.ts: machineRetry",
     ])
   })
 
@@ -273,7 +285,7 @@ const ANSWERS = "src/features/machines/answers.ts"
 describe("what another machine answers", () => {
   it("is named in answers.ts as the protocol's list has it, request by request", () => {
     const protocol = protocolAnswers(read(REQUESTS))
-    expect(Object.keys(protocol)).toHaveLength(31)
+    expect(Object.keys(protocol)).toHaveLength(32)
     expect(namedAnswers(read(ANSWERS))).toEqual(protocol)
   })
 

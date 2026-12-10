@@ -39,8 +39,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { relativeTime } from "@/features/branches/model"
 import { useNow } from "@/features/branches/use-now"
 import { messageOf } from "@/features/diff/load"
+import { MachineCrumb } from "@/features/machines/MachineCrumb"
 import { branchesLink } from "@/features/machines/routes"
-import { HERE, localRepo } from "@/features/machines/where"
+import { HERE, type Where, repoAt } from "@/features/machines/where"
 import { PathLabel } from "@/features/paths/PathLabel"
 import {
   useArchivedRepositories,
@@ -53,16 +54,16 @@ import type { Repository } from "@/lib/bindings/Repository"
  * Archived repositories, most recently archived first: each can be restored (with its
  * notes) or deleted for good (with its notes; never anything on disk), from its menu.
  */
-export function ArchivePage() {
+export function ArchivePage({ where = HERE }: { where?: Where }) {
   const { t } = useTranslation()
-  const archived = useArchivedRepositories(HERE)
+  const archived = useArchivedRepositories(where)
   const restore = useRestoreRepository()
   const navigate = useNavigate()
   const now = useNow()
   const [deleting, setDeleting] = useState<Repository>()
 
   const restoreRepository = (repository: Repository) => {
-    const repo = localRepo(repository.id)
+    const repo = repoAt(where, repository.id)
     restore.mutate(repo, {
       onSuccess: () => {
         void navigate(branchesLink(repo))
@@ -73,7 +74,10 @@ export function ArchivePage() {
   return (
     <>
       <TopBar>
-        <PageTitle>{t("repos.archive.title")}</PageTitle>
+        <PageTitle className={where.kind === "here" ? undefined : "flex min-w-0 items-center"}>
+          <MachineCrumb where={where} className="mr-1.5" />
+          {t("repos.archive.title")}
+        </PageTitle>
       </TopBar>
       <PageView>
         {restore.isError && (
@@ -129,7 +133,7 @@ export function ArchivePage() {
           </>
         )}
       </PageView>
-      <DeleteDialog repository={deleting} onClose={() => setDeleting(undefined)} />
+      <DeleteDialog where={where} repository={deleting} onClose={() => setDeleting(undefined)} />
     </>
   )
 }
@@ -214,9 +218,11 @@ function ArchivedRow({
 }
 
 function DeleteDialog({
+  where,
   repository,
   onClose,
 }: {
+  where: Where
   repository: Repository | undefined
   onClose: () => void
 }) {
@@ -254,7 +260,7 @@ function DeleteDialog({
             disabled={remove.isPending}
             onClick={() => {
               if (repository === undefined) return
-              remove.mutate(localRepo(repository.id), { onSuccess: onClose })
+              remove.mutate(repoAt(where, repository.id), { onSuccess: onClose })
             }}
           >
             {t("repos.delete.confirm")}

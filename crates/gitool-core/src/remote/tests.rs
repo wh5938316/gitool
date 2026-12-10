@@ -642,6 +642,15 @@ fn every_parameter_is_kept_within_its_limit() {
         bad
     );
     assert_eq!(read(json!({"kind": "addRepository", "path": "/abs"})), ok);
+    // A look into a folder: an absolute path within the limit, or none (the home folder).
+    assert_eq!(read(json!({"kind": "folders", "path": null})), ok);
+    assert_eq!(read(json!({"kind": "folders", "path": "/abs"})), ok);
+    assert_eq!(read(json!({"kind": "folders", "path": "relative"})), bad);
+    assert_eq!(read(json!({"kind": "folders", "path": ""})), bad);
+    assert_eq!(
+        read(json!({"kind": "folders", "path": format!("/{}", text(limits::TEXT))})),
+        bad
+    );
     // Where a diff is read: the working tree in a checkout, history in the repository.
     for kind in ["changedFiles", "patch", "patchStream", "diffFingerprint"] {
         let ask = |target: Value, checkout: Option<&str>| {
@@ -948,6 +957,45 @@ fn what_is_served_over_the_wire_is_what_the_machine_reads() {
     let other = setup.scratch.path.join("other");
     std::fs::create_dir_all(&other).unwrap();
     git(&other, &["init", "--quiet"]);
+
+    // Looking into folders: the home folder when none is named, any folder (not only those of
+    // registered repositories), and why one cannot be looked at.
+    std::fs::create_dir_all(setup.scratch.path.join("home/projects")).unwrap();
+    let home = client.ask(&r::Folders { path: None }).unwrap();
+    assert_eq!(home, setup.served.folders(None).unwrap());
+    assert!(matches!(
+        &home,
+        crate::folders::FolderLook::Listed { path, folders, .. }
+            if *path == path_text(&setup.scratch.path.join("home"))
+                && folders.len() == 1 && folders[0].name == "projects"
+    ));
+    let scratch_path = path_text(&setup.scratch.path);
+    let looked = client
+        .ask(&r::Folders {
+            path: Some(scratch_path.clone()),
+        })
+        .unwrap();
+    assert_eq!(looked, setup.served.folders(Some(&scratch_path)).unwrap());
+    let crate::folders::FolderLook::Listed { folders, .. } = &looked else {
+        panic!("{looked:?}")
+    };
+    assert!(
+        folders
+            .iter()
+            .any(|folder| folder.name == "other" && folder.repository)
+    );
+    let missing = path_text(&setup.scratch.path.join("missing"));
+    assert_eq!(
+        client
+            .ask(&r::Folders {
+                path: Some(missing.clone())
+            })
+            .unwrap(),
+        crate::folders::FolderLook::Unreadable {
+            path: missing,
+            problem: crate::folders::FolderProblem::NotFound
+        }
+    );
     let added = client
         .ask(&r::AddRepository {
             path: path_text(&other),
@@ -1703,6 +1751,50 @@ fn pictures_from_another_machine_are_checked_again() {
     assert_eq!(kept, [true, true, false, false, false]);
 }
 
+#[test]
+fn a_look_into_a_folder_from_another_machine_is_checked_again() {
+    let answer_with = |value: Value| {
+        played(move |reader, writer| {
+            play_welcome(writer);
+            let id = next_request(reader);
+            let answer = json!({"t": "answer", "value": value});
+            let _ = frame::write_all(
+                writer,
+                &frame::frames(Kind::Json, id, answer.to_string().as_bytes()),
+            );
+            std::thread::sleep(Duration::from_secs(1));
+        })
+        .unwrap()
+        .ask(&requests::Folders { path: None })
+    };
+    let listing = |folders: Value| {
+        json!({"kind": "listed", "path": "/home/someone", "parent": "/home", "repository": false,
+            "folders": folders, "truncated": false})
+    };
+    let fine = answer_with(listing(json!([{"name": "project", "repository": true}])));
+    assert!(fine.is_ok(), "{fine:?}");
+    let bad = Err(ClientError::Protocol(codes::BAD_MESSAGE.into()));
+    for folders in [
+        json!([{"name": ".hidden", "repository": false}]),
+        json!([{"name": "a/b", "repository": false}]),
+        json!([{"name": "x".repeat(limits::FOLDER_NAME + 1), "repository": false}]),
+        json!(vec![
+            json!({"name": "a", "repository": false});
+            limits::FOLDERS + 1
+        ]),
+    ] {
+        assert_eq!(answer_with(listing(folders)), bad);
+    }
+    assert_eq!(
+        answer_with(json!({"kind": "unreadable", "path": "relative", "problem": "other"})),
+        bad
+    );
+    assert_eq!(
+        answer_with(json!({"kind": "unreadable", "path": "/gone", "problem": "somethingNew"})),
+        bad
+    );
+}
+
 /// The shapes another computer reads: every parameter's and answer's TypeScript declaration,
 /// with everything they use, and each kind as the list writes it.
 fn shapes_text() -> String {
@@ -1773,7 +1865,7 @@ fn fingerprint(text: &str) -> String {
 /// answer), add a line with the next version and raise `PROTOCOL`; if it changed or took
 /// away something, or added a value to an enum in an answer, raise `MIN_SERVED` too (see
 /// `super::PROTOCOL`).
-const SHAPES: &[(u32, &str)] = &[(1, "fc443d8358489ec8")];
+const SHAPES: &[(u32, &str)] = &[(1, "1d67231ef72263ec")];
 
 #[test]
 fn the_shapes_another_computer_reads_are_those_of_the_protocol_version() {

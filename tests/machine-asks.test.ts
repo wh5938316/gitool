@@ -54,7 +54,7 @@ function reaches(source: string): Array<string> {
 describe("what the page may ask another machine", () => {
   it("is the protocol's list without what the page never causes", () => {
     const protocol = protocolKinds()
-    expect(protocol).toHaveLength(36)
+    expect(protocol).toHaveLength(37)
     const page = [...pageKinds(), "patch", "patchStream"]
     for (const kind of page) expect(protocol).toContain(kind)
     for (const kind of NOT_FOR_THE_PAGE) {

@@ -11,6 +11,7 @@ import {
   nextPage,
 } from "@/features/commits/model"
 import * as dispatch from "@/features/machines/dispatch"
+import { enabledWhen } from "@/features/machines/list"
 import { type RepoRef, localRepo, repoKey } from "@/features/machines/where"
 import { queryKeys } from "@/features/repos/query"
 import type { CommitRange } from "@/lib/bindings/CommitRange"
@@ -68,7 +69,7 @@ export function useCommitPages(
       count: firstPageCount(shownDepth.get(depth) ?? 0),
     } satisfies PageParam,
     getNextPageParam: nextPage,
-    enabled: enabled && range !== null && listKey !== undefined,
+    enabled: enabledWhen(enabled && range !== null && listKey !== undefined),
     placeholderData: keepPreviousData,
     staleTime: Number.POSITIVE_INFINITY,
     refetchOnWindowFocus: false,
@@ -90,7 +91,7 @@ export function useCommitDetails(
   return useQuery({
     queryKey: queryKeys.commitDetails(repo, id ?? "", `${plan.branch}\u0000${listKey ?? ""}`),
     queryFn: () => dispatch.commitDetails(repo, plan.repo, id ?? "", plan.branch),
-    enabled: id !== undefined,
+    enabled: enabledWhen(id !== undefined),
     placeholderData: (previous) =>
       previous?.summary.id.startsWith(id ?? "\u0000") ? previous : undefined,
     staleTime: Number.POSITIVE_INFINITY,
@@ -133,7 +134,7 @@ export function useCommitAvatar(email: string, commit: string | undefined) {
   const query = useQuery({
     queryKey: queryKeys.commitAvatar(repo ?? NO_SCOPE, key ?? ""),
     queryFn: () => avatars.load(repo ?? NO_SCOPE, key ?? "", commit),
-    enabled: repo !== null && key !== null,
+    enabled: enabledWhen(repo !== null && key !== null),
     staleTime: (asked) => answerStaleTime(asked.state.data),
     gcTime: AVATAR_KEPT_MS,
     retry: false,

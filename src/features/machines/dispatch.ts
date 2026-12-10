@@ -32,12 +32,27 @@ import type { Snapshot } from "@/lib/bindings/Snapshot"
  * a `LocalCheckout` or `Here`: another machine's are only looked at.
  */
 
+/**
+ * A machine's failure (`MachineFailure`) as an `Error` with its words, as the page shows any
+ * other error's; anything else as it came.
+ */
+function plainly(failure: unknown): never {
+  if (
+    typeof failure === "object" &&
+    failure !== null &&
+    "message" in failure &&
+    typeof failure.message === "string"
+  )
+    throw new Error(failure.message)
+  throw failure
+}
+
 /** Asks another machine; the answer has the type `answers.ts` names for the kind. */
 function ask<K extends MachineAsk["kind"]>(
   there: There,
   question: Extract<MachineAsk, { kind: K }>
 ): Promise<AnswerOf<K>> {
-  return backend.machineAsk<AnswerOf<K>>(atOf(there), question)
+  return backend.machineAsk<AnswerOf<K>>(atOf(there), question).catch(plainly)
 }
 
 /** Whether a diff target is of a working tree: another machine reads it in a checkout. */
@@ -51,6 +66,12 @@ export const repositories = (where: Where) =>
 
 export const archivedRepositories = (where: Where) =>
   where.kind === "here" ? backend.repoArchivedList() : ask(where, { kind: "archivedRepositories" })
+
+/**
+ * The folders in a folder of another machine (`null`: its user's home folder), to choose a
+ * repository's folder there; this Mac's are chosen in the system's folder picker.
+ */
+export const folders = (there: There, path: string | null) => ask(there, { kind: "folders", path })
 
 export const addRepository = (where: Where, path: string) =>
   where.kind === "here" ? backend.repoAdd(path) : ask(where, { kind: "addRepository", path })
@@ -184,13 +205,15 @@ export const patch = (
 ) =>
   "kind" in on
     ? backend.diffPatch(folder, path, previousPath, target)
-    : backend.machinePatch(atOf(on.where), {
-        repository: on.id,
-        checkout: checkoutFor(folder, target),
-        target,
-        path,
-        previousPath,
-      })
+    : backend
+        .machinePatch(atOf(on.where), {
+          repository: on.id,
+          checkout: checkoutFor(folder, target),
+          target,
+          path,
+          previousPath,
+        })
+        .catch(plainly)
 
 export const patchStream = (
   on: DiffOn,
@@ -202,17 +225,19 @@ export const patchStream = (
 ) =>
   "kind" in on
     ? backend.diffPatchStream(folder, onBatch, maxFileBytes, target, fingerprint)
-    : backend.machinePatchStream(
-        atOf(on.where),
-        {
-          repository: on.id,
-          checkout: checkoutFor(folder, target),
-          target,
-          maxFileBytes: maxFileBytes ?? null,
-          fingerprint,
-        },
-        onBatch
-      )
+    : backend
+        .machinePatchStream(
+          atOf(on.where),
+          {
+            repository: on.id,
+            checkout: checkoutFor(folder, target),
+            target,
+            maxFileBytes: maxFileBytes ?? null,
+            fingerprint,
+          },
+          onBatch
+        )
+        .catch(plainly)
 
 // The machine's file watcher, session index and tools.
 

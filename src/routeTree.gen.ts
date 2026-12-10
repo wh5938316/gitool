@@ -15,9 +15,14 @@ import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppArchiveRouteImport } from './routes/_app/archive'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as BenchDiffRouteImport } from './routes/bench.diff'
+import { Route as AppMachinesMachineIdIndexRouteImport } from './routes/_app/machines/$machineId/index'
+import { Route as AppMachinesMachineIdArchiveRouteImport } from './routes/_app/machines/$machineId/archive'
 import { Route as AppReposRepoIdIndexRouteImport } from './routes/_app/repos/$repoId/index'
 import { Route as AppReposRepoIdBranchRouteImport } from './routes/_app/repos/$repoId/branch'
 import { Route as AppReposRepoIdSessionsRouteImport } from './routes/_app/repos/$repoId/sessions'
+import { Route as AppMachinesMachineIdReposRepoIdIndexRouteImport } from './routes/_app/machines/$machineId/repos/$repoId/index'
+import { Route as AppMachinesMachineIdReposRepoIdBranchRouteImport } from './routes/_app/machines/$machineId/repos/$repoId/branch'
+import { Route as AppMachinesMachineIdReposRepoIdSessionsRouteImport } from './routes/_app/machines/$machineId/repos/$repoId/sessions'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -48,6 +53,18 @@ const BenchDiffRoute = BenchDiffRouteImport.update({
   path: '/bench/diff',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppMachinesMachineIdIndexRoute =
+  AppMachinesMachineIdIndexRouteImport.update({
+    id: '/machines/$machineId/',
+    path: '/machines/$machineId/',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppMachinesMachineIdArchiveRoute =
+  AppMachinesMachineIdArchiveRouteImport.update({
+    id: '/machines/$machineId/archive',
+    path: '/machines/$machineId/archive',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppReposRepoIdIndexRoute = AppReposRepoIdIndexRouteImport.update({
   id: '/repos/$repoId/',
   path: '/repos/$repoId/',
@@ -63,6 +80,24 @@ const AppReposRepoIdSessionsRoute = AppReposRepoIdSessionsRouteImport.update({
   path: '/repos/$repoId/sessions',
   getParentRoute: () => AppRoute,
 } as any)
+const AppMachinesMachineIdReposRepoIdIndexRoute =
+  AppMachinesMachineIdReposRepoIdIndexRouteImport.update({
+    id: '/machines/$machineId/repos/$repoId/',
+    path: '/machines/$machineId/repos/$repoId/',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppMachinesMachineIdReposRepoIdBranchRoute =
+  AppMachinesMachineIdReposRepoIdBranchRouteImport.update({
+    id: '/machines/$machineId/repos/$repoId/branch',
+    path: '/machines/$machineId/repos/$repoId/branch',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppMachinesMachineIdReposRepoIdSessionsRoute =
+  AppMachinesMachineIdReposRepoIdSessionsRouteImport.update({
+    id: '/machines/$machineId/repos/$repoId/sessions',
+    path: '/machines/$machineId/repos/$repoId/sessions',
+    getParentRoute: () => AppRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -70,9 +105,14 @@ export interface FileRoutesByFullPath {
   '/archive': typeof AppArchiveRoute
   '/settings': typeof AppSettingsRoute
   '/bench/diff': typeof BenchDiffRoute
+  '/machines/$machineId/archive': typeof AppMachinesMachineIdArchiveRoute
   '/repos/$repoId/branch': typeof AppReposRepoIdBranchRoute
   '/repos/$repoId/sessions': typeof AppReposRepoIdSessionsRoute
+  '/machines/$machineId/': typeof AppMachinesMachineIdIndexRoute
   '/repos/$repoId/': typeof AppReposRepoIdIndexRoute
+  '/machines/$machineId/repos/$repoId/branch': typeof AppMachinesMachineIdReposRepoIdBranchRoute
+  '/machines/$machineId/repos/$repoId/sessions': typeof AppMachinesMachineIdReposRepoIdSessionsRoute
+  '/machines/$machineId/repos/$repoId/': typeof AppMachinesMachineIdReposRepoIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/diff': typeof DiffRoute
@@ -80,9 +120,14 @@ export interface FileRoutesByTo {
   '/settings': typeof AppSettingsRoute
   '/bench/diff': typeof BenchDiffRoute
   '/': typeof AppIndexRoute
+  '/machines/$machineId/archive': typeof AppMachinesMachineIdArchiveRoute
   '/repos/$repoId/branch': typeof AppReposRepoIdBranchRoute
   '/repos/$repoId/sessions': typeof AppReposRepoIdSessionsRoute
+  '/machines/$machineId': typeof AppMachinesMachineIdIndexRoute
   '/repos/$repoId': typeof AppReposRepoIdIndexRoute
+  '/machines/$machineId/repos/$repoId/branch': typeof AppMachinesMachineIdReposRepoIdBranchRoute
+  '/machines/$machineId/repos/$repoId/sessions': typeof AppMachinesMachineIdReposRepoIdSessionsRoute
+  '/machines/$machineId/repos/$repoId': typeof AppMachinesMachineIdReposRepoIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -92,9 +137,14 @@ export interface FileRoutesById {
   '/_app/settings': typeof AppSettingsRoute
   '/bench/diff': typeof BenchDiffRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/machines/$machineId/archive': typeof AppMachinesMachineIdArchiveRoute
   '/_app/repos/$repoId/branch': typeof AppReposRepoIdBranchRoute
   '/_app/repos/$repoId/sessions': typeof AppReposRepoIdSessionsRoute
+  '/_app/machines/$machineId/': typeof AppMachinesMachineIdIndexRoute
   '/_app/repos/$repoId/': typeof AppReposRepoIdIndexRoute
+  '/_app/machines/$machineId/repos/$repoId/branch': typeof AppMachinesMachineIdReposRepoIdBranchRoute
+  '/_app/machines/$machineId/repos/$repoId/sessions': typeof AppMachinesMachineIdReposRepoIdSessionsRoute
+  '/_app/machines/$machineId/repos/$repoId/': typeof AppMachinesMachineIdReposRepoIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -104,9 +154,14 @@ export interface FileRouteTypes {
     | '/archive'
     | '/settings'
     | '/bench/diff'
+    | '/machines/$machineId/archive'
     | '/repos/$repoId/branch'
     | '/repos/$repoId/sessions'
+    | '/machines/$machineId/'
     | '/repos/$repoId/'
+    | '/machines/$machineId/repos/$repoId/branch'
+    | '/machines/$machineId/repos/$repoId/sessions'
+    | '/machines/$machineId/repos/$repoId/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/diff'
@@ -114,9 +169,14 @@ export interface FileRouteTypes {
     | '/settings'
     | '/bench/diff'
     | '/'
+    | '/machines/$machineId/archive'
     | '/repos/$repoId/branch'
     | '/repos/$repoId/sessions'
+    | '/machines/$machineId'
     | '/repos/$repoId'
+    | '/machines/$machineId/repos/$repoId/branch'
+    | '/machines/$machineId/repos/$repoId/sessions'
+    | '/machines/$machineId/repos/$repoId'
   id:
     | '__root__'
     | '/_app'
@@ -125,9 +185,14 @@ export interface FileRouteTypes {
     | '/_app/settings'
     | '/bench/diff'
     | '/_app/'
+    | '/_app/machines/$machineId/archive'
     | '/_app/repos/$repoId/branch'
     | '/_app/repos/$repoId/sessions'
+    | '/_app/machines/$machineId/'
     | '/_app/repos/$repoId/'
+    | '/_app/machines/$machineId/repos/$repoId/branch'
+    | '/_app/machines/$machineId/repos/$repoId/sessions'
+    | '/_app/machines/$machineId/repos/$repoId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -180,6 +245,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BenchDiffRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_app/machines/$machineId/': {
+      id: '/_app/machines/$machineId/'
+      path: '/machines/$machineId'
+      fullPath: '/machines/$machineId/'
+      preLoaderRoute: typeof AppMachinesMachineIdIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/machines/$machineId/archive': {
+      id: '/_app/machines/$machineId/archive'
+      path: '/machines/$machineId/archive'
+      fullPath: '/machines/$machineId/archive'
+      preLoaderRoute: typeof AppMachinesMachineIdArchiveRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/repos/$repoId/': {
       id: '/_app/repos/$repoId/'
       path: '/repos/$repoId'
@@ -201,6 +280,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppReposRepoIdSessionsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/machines/$machineId/repos/$repoId/': {
+      id: '/_app/machines/$machineId/repos/$repoId/'
+      path: '/machines/$machineId/repos/$repoId'
+      fullPath: '/machines/$machineId/repos/$repoId/'
+      preLoaderRoute: typeof AppMachinesMachineIdReposRepoIdIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/machines/$machineId/repos/$repoId/branch': {
+      id: '/_app/machines/$machineId/repos/$repoId/branch'
+      path: '/machines/$machineId/repos/$repoId/branch'
+      fullPath: '/machines/$machineId/repos/$repoId/branch'
+      preLoaderRoute: typeof AppMachinesMachineIdReposRepoIdBranchRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/machines/$machineId/repos/$repoId/sessions': {
+      id: '/_app/machines/$machineId/repos/$repoId/sessions'
+      path: '/machines/$machineId/repos/$repoId/sessions'
+      fullPath: '/machines/$machineId/repos/$repoId/sessions'
+      preLoaderRoute: typeof AppMachinesMachineIdReposRepoIdSessionsRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -208,18 +308,31 @@ interface AppRouteChildren {
   AppArchiveRoute: typeof AppArchiveRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppMachinesMachineIdArchiveRoute: typeof AppMachinesMachineIdArchiveRoute
   AppReposRepoIdBranchRoute: typeof AppReposRepoIdBranchRoute
   AppReposRepoIdSessionsRoute: typeof AppReposRepoIdSessionsRoute
+  AppMachinesMachineIdIndexRoute: typeof AppMachinesMachineIdIndexRoute
   AppReposRepoIdIndexRoute: typeof AppReposRepoIdIndexRoute
+  AppMachinesMachineIdReposRepoIdBranchRoute: typeof AppMachinesMachineIdReposRepoIdBranchRoute
+  AppMachinesMachineIdReposRepoIdSessionsRoute: typeof AppMachinesMachineIdReposRepoIdSessionsRoute
+  AppMachinesMachineIdReposRepoIdIndexRoute: typeof AppMachinesMachineIdReposRepoIdIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppArchiveRoute: AppArchiveRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppIndexRoute: AppIndexRoute,
+  AppMachinesMachineIdArchiveRoute: AppMachinesMachineIdArchiveRoute,
   AppReposRepoIdBranchRoute: AppReposRepoIdBranchRoute,
   AppReposRepoIdSessionsRoute: AppReposRepoIdSessionsRoute,
+  AppMachinesMachineIdIndexRoute: AppMachinesMachineIdIndexRoute,
   AppReposRepoIdIndexRoute: AppReposRepoIdIndexRoute,
+  AppMachinesMachineIdReposRepoIdBranchRoute:
+    AppMachinesMachineIdReposRepoIdBranchRoute,
+  AppMachinesMachineIdReposRepoIdSessionsRoute:
+    AppMachinesMachineIdReposRepoIdSessionsRoute,
+  AppMachinesMachineIdReposRepoIdIndexRoute:
+    AppMachinesMachineIdReposRepoIdIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

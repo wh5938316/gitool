@@ -18,12 +18,14 @@ import {
   usePreferences,
 } from "@/features/appearance/preferences"
 import { messageOf } from "@/features/diff/load"
+import { MachineSettings } from "@/features/machines/MachineSettings"
 import { HERE } from "@/features/machines/where"
 import { PathLabel, TextWithPaths } from "@/features/paths/PathLabel"
 import type { PathForm } from "@/features/paths/short-path"
 import { SessionSettings } from "@/features/sessions/SessionSettings"
 import { useSetToolPath, useTools, useWatchStatus } from "@/features/settings/queries"
 import { Fold, SettingRow, toggleFoldOnClick } from "@/features/settings/rows"
+import { ToolState } from "@/features/settings/ToolState"
 import { AboutSection } from "@/features/update/AboutSection"
 import type { PathKind } from "@/lib/bindings/PathKind"
 import type { PathSource } from "@/lib/bindings/PathSource"
@@ -124,33 +126,6 @@ function PathRow({ source, entries }: { source: PathSource; entries: Array<strin
         </div>
       </Fold>
     </div>
-  )
-}
-
-/** Whether a tool works, as a dot and a word (never the colour alone). */
-function ToolState({ tool, status }: { tool: Tool; status: ToolStatus }) {
-  const { t } = useTranslation()
-  if (status.problem === null)
-    return (
-      <span className="flex items-center gap-1.5 text-xs text-fg-2">
-        <Dot tone="ok" label={t("settings.tool.worksLabel")} />
-        {t("settings.tool.works")}
-      </span>
-    )
-  if (status.path === null && status.problem === "not found" && status.manualPath === null)
-    return (
-      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Dot tone="off" label={t("settings.tool.notFoundLabel")} />
-        {t("settings.tool.notFoundState")}
-      </span>
-    )
-  return (
-    <span
-      className={cn("flex items-center gap-1.5 text-xs", tool === "git" ? "text-err" : "text-fg-2")}
-    >
-      <Dot tone="err" label={t("settings.tool.cannotRunLabel")} />
-      {t("settings.tool.cannotRunState")}
-    </span>
   )
 }
 
@@ -468,6 +443,7 @@ export function SettingsPage() {
         )}
         <Watching />
         <SessionSettings />
+        <MachineSettings />
         <Appearance />
         <AboutSection />
       </PageView>

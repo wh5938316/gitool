@@ -22,7 +22,10 @@
 // fake gh. Every launch before has a fake gh chosen too, so Settings shows gh working (the real
 // one is refused offline). Then `commits`, and `staging` (ticking lines, runs and files, the
 // commit's dialog, a checkout in a merge and one with a detached HEAD) on two copies of
-// bench/make-staging-sample.mjs, one per scheme. Writes <out-dir>/index.json and index.html.
+// bench/make-staging-sample.mjs, one per scheme. Then `machines`: other machines, helpers of
+// this build in a temporary place of their own (bench/machines-place.mjs; never ssh), built
+// first, and taken away after the launch with `stop`, then SIGKILL to this run's only.
+// Writes <out-dir>/index.json and index.html.
 //
 //   node bench/shots.mjs <out-dir> [--language zh-Hans] [--only <phase>,…]
 //
@@ -86,6 +89,8 @@ import { parseArgs } from "node:util"
 
 import { writeFakeGh } from "./fake-gh.mjs"
 import { NOT_LAUNCHED_EXIT, VOID_EXIT, launchApp, voidReason } from "./launch.mjs"
+import { buildHelper, cleanUp, machinesEnv, makeMachinesPlace } from "./machines-place.mjs"
+import { makeMachinesSample } from "./make-machines-sample.mjs"
 import { compareFolders, report as compareReport } from "./shots-compare.mjs"
 import {
   LANGUAGES,
@@ -577,6 +582,33 @@ async function launchAll() {
         args: { staging: stagingSamples },
         env: { GITOOL_DATA_DIR: join(work, "staging-data") },
       })
+  }
+
+  // Other machines: helpers of this build in a place of their own (never ssh), the sample, and
+  // a database of their own. After the launch the helpers are taken away with their place; one
+  // still running anywhere fails the launch, and is left alone.
+  if (want("machines") && !reports.some(isVoid)) {
+    const helper = buildHelper()
+    const place = makeMachinesPlace()
+    let done
+    try {
+      const machines = makeMachinesSample(join(place.root, "sample"), place.home)
+      done = await launch("machines", {
+        args: { machines },
+        env: {
+          ...machinesEnv(place, helper),
+          HOME: place.home,
+          GITOOL_DATA_DIR: join(place.root, "app-data"),
+        },
+      })
+    } finally {
+      const helpers = cleanUp(place, helper)
+      if (helpers.left.length > 0) {
+        const said = `gitool-helper still running after the clean-up (pids ${helpers.left.join(", ")}): not touched`
+        console.error(said)
+        if (done !== undefined && done.error === undefined) done.error = said
+      }
+    }
   }
 }
 

@@ -1,5 +1,7 @@
 import { summarizeFrames } from "@/bench/measure"
 import { backend } from "@/lib/backend"
+import type { MachineAsk } from "@/lib/bindings/MachineAsk"
+import type { MachineAt } from "@/lib/bindings/MachineAt"
 
 /**
  * What a menu and a dialog do while a real repository is still being read. On the samples an
@@ -45,6 +47,31 @@ export function holdPreviews(): Hold {
     release: () => {
       backend.operationPreview = operationPreview
       backend.operationPreviews = operationPreviews
+      open?.()
+    },
+  }
+}
+
+/**
+ * Holds the answers of another machine's requests of `kind` until released, swapped in like
+ * `holdPreviews`: the requests go out at once, every other kind is answered as always.
+ */
+export function holdMachineAsks(kind: MachineAsk["kind"]): Hold {
+  const { machineAsk } = backend
+  let asked = 0
+  let open: (() => void) | undefined
+  const released = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  backend.machineAsk = <T>(at: MachineAt, ask: MachineAsk) => {
+    if (ask.kind !== kind) return machineAsk<T>(at, ask)
+    asked += 1
+    return afterRelease(machineAsk<T>(at, ask), released)
+  }
+  return {
+    asked: () => asked,
+    release: () => {
+      backend.machineAsk = machineAsk
       open?.()
     },
   }

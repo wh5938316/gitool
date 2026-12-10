@@ -335,7 +335,7 @@ export function MoreRow({
         data-action={action}
         onClick={onMore}
         disabled={disabled}
-        className="mp-press -ml-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-ctl hover:bg-pill hover:text-fg disabled:pointer-events-none disabled:opacity-50"
+        className="mp-press flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-ctl hover:bg-pill hover:text-fg disabled:pointer-events-none disabled:opacity-50"
       >
         {label}
       </button>

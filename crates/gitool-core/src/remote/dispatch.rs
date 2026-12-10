@@ -140,6 +140,7 @@ pub(super) fn run(served: &Served, ask: Ask, out: &mut dyn Out) -> Result<Value,
             "a subscription or a shutdown is not answered here",
         )),
 
+        Ask::Folders(ask) => json(served.folders(ask.path.as_deref())),
         Ask::AddRepository(ask) => json(served.add_repository(std::path::Path::new(&ask.path))),
         Ask::ArchiveRepository(ask) => json(served.archive_repository(ask.repository)),
         Ask::RestoreRepository(ask) => json(served.restore_repository(ask.repository)),

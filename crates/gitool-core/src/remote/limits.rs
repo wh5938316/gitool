@@ -99,6 +99,19 @@ pub const EMAIL: usize = 320;
 /// Commits on one page (the page's `MOST_AT_ONCE`), and how many may be skipped.
 pub const COUNT: u32 = 500;
 pub const SKIP: u32 = 10_000_000;
+/// Looking into a folder of the helper's computer to choose a repository's folder: the
+/// folders listed at most, the entries looked at before stopping (files and hidden ones count),
+/// and the longest name listed (a longer one is left out). Its paths are [`TEXT`] at most. The
+/// client checks the answer against the same.
+pub const FOLDERS: usize = 2_000;
+pub const FOLDER_ENTRIES: usize = 20_000;
+pub const FOLDER_NAME: usize = KIB;
+pub const FOLDER_LOOK: crate::folders::Bounds = crate::folders::Bounds {
+    listed: FOLDERS,
+    looked_at: FOLDER_ENTRIES,
+    name: FOLDER_NAME,
+    path: TEXT,
+};
 /// A patch stream's batches are kept between these.
 pub const BATCH_MIN: u64 = 64 * KIB as u64;
 pub const BATCH_MAX: u64 = 4 * MIB as u64;

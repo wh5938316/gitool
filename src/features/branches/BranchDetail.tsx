@@ -32,8 +32,10 @@ import { formatCount } from "@/features/diff/format"
 import { messageOf } from "@/features/diff/load"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { type DiffSource, branchSource, uncommittedSource } from "@/features/diff/source"
+import { MachineCrumb } from "@/features/machines/MachineCrumb"
+import { ReadOnlyLine } from "@/features/machines/ReadOnlyLine"
 import { branchesLink } from "@/features/machines/routes"
-import { type RepoRef, checkoutOf, localRepo, repoKey } from "@/features/machines/where"
+import { type RepoRef, checkoutOf, isLocal, repoKey } from "@/features/machines/where"
 import { OperationItems } from "@/features/operations/OperationItems"
 import { PullRequestMark } from "@/features/operations/PullRequestMark"
 import { refreshPullRequests, usePullRequests } from "@/features/operations/queries"
@@ -62,7 +64,7 @@ export const DETAIL_TABS: ReadonlyArray<DetailTab> = [
 ]
 
 type Props = {
-  repositoryId: number
+  repo: RepoRef
   /** The branch, by name; or `location` for a checkout that is not on a branch. */
   branch: string | undefined
   location: string | undefined
@@ -220,6 +222,7 @@ function DetailTopBar({
         aria-label={t("sessions.page.breadcrumb")}
         className="flex min-w-0 items-center gap-1.5 text-sm"
       >
+        <MachineCrumb where={repo.where} />
         <Link
           {...branchesLink(repo)}
           className="max-w-48 shrink-0 truncate rounded-xs text-muted-foreground hover:text-fg"
@@ -291,18 +294,8 @@ function SessionsTab({
  * each. Only one diff view is mounted at a time (tabs), so there is one scroller and one set of
  * items.
  */
-export function BranchDetail({
-  repositoryId,
-  branch,
-  location,
-  tab,
-  onTab,
-  commit,
-  onCommit,
-}: Props) {
+export function BranchDetail({ repo, branch, location, tab, onTab, commit, onCommit }: Props) {
   const { t } = useTranslation()
-  // The route's: a repository of this Mac (another machine's have no pages yet).
-  const repo = localRepo(repositoryId)
   const overview = useOverview(repo)
   // Only for a repository in the list whose folder is there (see `usePullRequests`).
   const pulls = usePullRequests(
@@ -379,8 +372,9 @@ export function BranchDetail({
   if (overview.isError || plan === undefined)
     return <RepositoryError repo={repo} error={overview.error} />
   const { repository } = overview.data
-  if (repository.archivedAt !== null) return <ArchivedRepository repository={repository} />
-  if (repository.missing) return <MissingRepository repository={repository} />
+  if (repository.archivedAt !== null)
+    return <ArchivedRepository repository={repository} where={repo.where} />
+  if (repository.missing) return <MissingRepository repository={repository} where={repo.where} />
   const { row } = plan.found
   if ((branch !== undefined && row === undefined) || (branch === undefined && entry === undefined))
     return (
@@ -422,7 +416,7 @@ export function BranchDetail({
 
   const menuItems = (
     <>
-      {row !== undefined && (
+      {row !== undefined && isLocal(repo) && (
         <>
           <OperationItems
             repo={repo}
@@ -600,7 +594,7 @@ export function BranchDetail({
                   colorScheme={colorScheme}
                   now={now}
                 />
-              ) : candidate.tab === "uncommitted" ? (
+              ) : candidate.tab === "uncommitted" && isLocal(repo) ? (
                 <>
                   <UncommittedView
                     // A checkout's own: the ticks and their queue belong to its index.
@@ -610,6 +604,21 @@ export function BranchDetail({
                     colorScheme={colorScheme}
                     onView={onView}
                   />
+                  {candidate.tab === active.tab && <ScrollEnds scroller={diffScroller} />}
+                </>
+              ) : candidate.tab === "uncommitted" && !isLocal(repo) ? (
+                // Another machine's: looked at only, as the committed changes are.
+                <>
+                  {/* The line over the changes, as this Mac's commit bar is over its own. */}
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <ReadOnlyLine where={repo.where} />
+                    <DiffView
+                      ref={onView}
+                      source={candidate.source}
+                      colorScheme={colorScheme}
+                      className="flex-1"
+                    />
+                  </div>
                   {candidate.tab === active.tab && <ScrollEnds scroller={diffScroller} />}
                 </>
               ) : (

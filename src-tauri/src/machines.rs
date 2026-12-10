@@ -18,10 +18,11 @@ use gitool_core::remote::page::{
     self, MachineAsk, MachineAt, MachineEvent, MachineFailure, MachineFailureCode, MachinePatchAsk,
     MachinePatchStreamAsk,
 };
-use gitool_core::remote::ssh::SshConnector;
+use gitool_core::remote::ssh::{HelperDir, SshConnector, SshTarget};
 use gitool_core::store;
 use tauri::Manager;
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::selftest;
 
@@ -122,33 +123,113 @@ pub fn machine_list(app: tauri::AppHandle) -> MachineList {
     machines(&app).links.list()
 }
 
+/// Whether the person agrees, in the system's own dialog, to what a machine `form` describes
+/// makes the app do: connect with ssh to its target and run the helper in its folder there.
+/// The page cannot get past it: it is the one way the page has of making the app reach out
+/// and run a program on another computer. A self-test's machines are only the runner's, and
+/// are never asked about. The words are the app's own, in English, as the menu bar's are.
+fn confirmed(app: &tauri::AppHandle, target: &SshTarget, dir: &HelperDir, changing: bool) -> bool {
+    if selftest::active() {
+        return true;
+    }
+    let title = if changing {
+        "Change how gitool reaches this machine?"
+    } else {
+        "Connect to another machine?"
+    };
+    let message = format!(
+        "gitool will connect with SSH to \u{201c}{}\u{201d} and run the gitool helper in \
+         \u{201c}{}\u{201d} there, now and every time it starts.\n\n\
+         It uses your SSH configuration and keys, and never asks for a password.",
+        target.as_str(),
+        dir.written(),
+    );
+    let mut dialog = app
+        .dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Connect".to_owned(),
+            "Cancel".to_owned(),
+        ));
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.parent(&window);
+    }
+    dialog.blocking_show()
+}
+
+/// Whether two entries reach the same helper: the same target and folder, the folder compared
+/// as the links compare it (the default written out is the default).
+fn same_place(a: &MachineEntry, b: &MachineEntry) -> bool {
+    a.target == b.target
+        && HelperDir::parse(a.helper_dir.as_deref()).ok()
+            == HelperDir::parse(b.helper_dir.as_deref()).ok()
+}
+
+/// Checks `form` as the list would take it (`change` on a copy of the list), then asks the
+/// person ([`confirmed`]), then makes the change: `None` when they declined, and nothing
+/// changed. What is wrong with the form is said before anything is asked. A change that keeps
+/// the machine's target and folder (a new name alone) reaches nothing new, and is not asked
+/// about (the owner's call, 2026-12-10).
+fn confirm_and_change(
+    app: &tauri::AppHandle,
+    machines: &Machines,
+    machine: &Machine,
+    form: &MachineForm,
+    changing: bool,
+    change: impl Fn(&mut Vec<MachineEntry>) -> Result<MachineEntry, MachineChangeError>,
+) -> Result<Option<MachineEntry>, MachineChangeError> {
+    if !machines.links.accepts(&form.target) {
+        return Err(MachineChangeError::form(
+            MachineFormField::Target,
+            MachineFormProblem::NotOffered,
+        ));
+    }
+    let (target, _, dir) = listed::check(form)?;
+    let before: Vec<MachineEntry> = machines
+        .links
+        .list()
+        .machines
+        .into_iter()
+        .map(|status| status.entry)
+        .collect();
+    let mut copy = before.clone();
+    let after = change(&mut copy)?;
+    let reached_as_before = before
+        .iter()
+        .any(|entry| entry.id == after.id && same_place(entry, &after));
+    if !reached_as_before && !confirmed(app, &target, &dir, changing) {
+        return Ok(None);
+    }
+    change_list(machines, machine, change).map(Some)
+}
+
 /// Adds a machine (`target` as one would type it after `ssh`; the helper's folder `~/…` or
-/// `/…`, the default when empty); it connects at once.
+/// `/…`, the default when empty), once the person confirms; it connects at once. `None`: they
+/// declined.
 #[tauri::command]
 pub async fn machine_add(
     app: tauri::AppHandle,
     target: String,
     name: Option<String>,
     helper_dir: Option<String>,
-) -> Result<MachineEntry, MachineChangeError> {
+) -> Result<Option<MachineEntry>, MachineChangeError> {
     let (machines, machine) = (machines(&app), machine(&app));
     blocking(
         move || {
-            if !machines.links.accepts(&target) {
-                return Err(MachineChangeError::form(
-                    MachineFormField::Target,
-                    MachineFormProblem::NotOffered,
-                ));
-            }
             let form = form(target, name, helper_dir);
-            change_list(&machines, &machine, |list| listed::add(list, &form))
+            confirm_and_change(&app, &machines, &machine, &form, false, |list| {
+                listed::add(list, &form)
+            })
         },
         store_error,
     )
     .await
 }
 
-/// Changes a machine; a new target or folder connects it anew, a new name alone does not.
+/// Changes a machine; a new target or folder is asked about first and connects it anew, a new
+/// name alone is neither. `None`: they declined.
 #[tauri::command]
 pub async fn machine_edit(
     app: tauri::AppHandle,
@@ -156,18 +237,14 @@ pub async fn machine_edit(
     target: String,
     name: Option<String>,
     helper_dir: Option<String>,
-) -> Result<MachineEntry, MachineChangeError> {
+) -> Result<Option<MachineEntry>, MachineChangeError> {
     let (machines, machine) = (machines(&app), machine(&app));
     blocking(
         move || {
-            if !machines.links.accepts(&target) {
-                return Err(MachineChangeError::form(
-                    MachineFormField::Target,
-                    MachineFormProblem::NotOffered,
-                ));
-            }
             let form = form(target, name, helper_dir);
-            change_list(&machines, &machine, |list| listed::edit(list, &id, &form))
+            confirm_and_change(&app, &machines, &machine, &form, true, |list| {
+                listed::edit(list, &id, &form)
+            })
         },
         store_error,
     )
