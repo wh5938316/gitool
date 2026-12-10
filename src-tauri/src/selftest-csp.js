@@ -27,12 +27,30 @@
 
   const seen = []
   const listeners = new Set()
+  const keep = (entry) => {
+    seen.push(entry)
+    for (const listener of listeners) listener(entry)
+    return entry
+  }
   const watch = {
     seen,
     ipcFallbacks: 0,
     listen(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
+    },
+    // A violation in one of the app's workers, which is fired at the worker and told on the
+    // workers' channel (src/lib/worker-policy-watch.ts, heard in src/bench/policy.ts): kept
+    // here with the page's own, under the worker's name, already cut down to the same fields.
+    record(violation) {
+      return keep(
+        Object.freeze({
+          blocked: String(violation.blocked),
+          directive: String(violation.directive),
+          effective: String(violation.effective),
+          worker: String(violation.worker),
+        })
+      )
     },
   }
   Object.defineProperty(window, "gitoolPolicyWatch", { value: watch })
@@ -42,13 +60,13 @@
   document.addEventListener(
     "securitypolicyviolation",
     (event) => {
-      const entry = Object.freeze({
-        blocked: origin(event.blockedURI),
-        directive: name(event.violatedDirective),
-        effective: name(event.effectiveDirective),
-      })
-      seen.push(entry)
-      for (const listener of listeners) listener(entry)
+      keep(
+        Object.freeze({
+          blocked: origin(event.blockedURI),
+          directive: name(event.violatedDirective),
+          effective: name(event.effectiveDirective),
+        })
+      )
     },
     true
   )

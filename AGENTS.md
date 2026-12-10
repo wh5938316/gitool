@@ -17,7 +17,7 @@
 - **agent 会话目录只读**（`~/.claude`、`~/.codex`、Desktop 的 `claude-code-sessions` 等扫描根）：扫描器绝不往里写。测试、自测、样本一律用手写合成的目录树放在系统临时目录，靠可配置的扫描根指过去；自测模式下索引器不会自己扫描（`Schedule::manual()`），自测必须先 `sessionRootsSet` 再 `sessionScan`。会打开设置页的自测也要先 `sessionRootsSet`（合成目录或空数组）：设置页会查每个扫描根是否存在，而默认的扫描根是本人的目录。在真实目录上测性能只能用 `examples/sessions.rs scan`，数据库放临时目录、跑完删除，只输出汇总数字；它的输出和扫描摘要（`ScanSummary`）都只有计数，不要往里加路径、id、标题或错误原文。
 - **会话的归属不入库**：会话属于哪个仓库、分支、位置，每次查询时对着 `git worktree list` 和分支列表现算（`sessions::for_repository`），库里只存扫到的事实和手动绑定。
 - **改仓库的操作只有一个入口**：fetch、pull、push、合并、开 PR 一律经 `operations::preview`（只读）和 `operations::run`。`run` 接收预览时读到的快照，执行前重读一遍，有任何不同就拒绝。每一步的命令用 `git::step_command` 加 `prompt_free` 构造（没有终端、不等编辑器和提示），gh 一律经 `github::gh_command`。预览显示的命令和执行的命令出自同一个 `plan()`。不要在别处拼会写仓库或联网的命令，也不要加任何形式的强推。
-  - **保留更改并拉取**（`Operation::Pull { keep_changes }`，`operations/keep.rs`；负责人 2026-12-08 同意做成受限的形态）：普通拉取在**确定** git 会因为快进要覆盖未提交的改动而拒绝时，预览里直接拦下并给出这个选项；拿不准的一律不拦、照原来只警告，由 git 自己决定。这个选项只在预测能干净放回时提供：预览用 `merge-tree` 在系统临时目录里自己的对象库和 index 上只读地算，不写仓库。已暂存的内容和文件夹里的一样时照样提供，但带一条警告：拉取之后它们按文件夹里的样子回来，不再是已暂存的，要重新暂存（git 的 autostash 放回时不保留已暂存和未暂存的区分；负责人 2026-12-08 选的，原话“选2”）。不提供的情况逐条说明：暂存之后又改过或撤掉的内容（放回时会丢掉其中一份）、`git rm --cached` 而文件还在、`add -N` 的条目、仓库会运行 `post-merge` hook（它运行时改动是移开的状态）、未跟踪的文件挡路、两边都改了却不能按内容合并、遗留的 `MERGE_AUTOSTASH`、git 低于 2.38。执行的命令是 `merge --ff-only --autostash <预览时的提交>`，不自己拼 stash 三步；fetch 之后上游不是预览时那个提交就停下。git 在放回冲突时退出码仍是 0，所以执行完不看退出码，读分支、`MERGE_AUTOSTASH`、新增的 stash 和未合并的条目来判断结局。不要放宽成“撞了也拉”：应用里没有解决冲突和管理 stash 的界面。
+  - **保留更改并拉取**（`Operation::Pull { keep_changes }`，`operations/keep.rs`；负责人 2026-12-08 同意做成受限的形态）：普通拉取在**确定** git 会因为快进要覆盖未提交的改动而拒绝时，预览里直接拦下并给出这个选项；拿不准的一律不拦、照原来只警告，由 git 自己决定。这个选项只在预测能干净放回时提供：预览用 `merge-tree` 在系统临时目录里自己的对象库和 index 上只读地算，不写仓库。已暂存的内容和文件夹里的一样时照样提供，但带一条警告：拉取之后它们按文件夹里的样子回来，不再是已暂存的，要重新暂存（git 的 autostash 放回时不保留已暂存和未暂存的区分；负责人 2026-12-08 选的，原话“选2”）。不提供的情况逐条说明：暂存之后又改过或撤掉的内容（放回时会丢掉其中一份）、`git rm --cached` 而文件还在、`add -N` 的条目、仓库会运行 `post-merge` hook（它运行时改动是移开的状态）、未跟踪的文件挡路、两边都改了却不能按内容合并、遗留的 `MERGE_AUTOSTASH`、git 低于 2.38、仓库设了 `diff.algorithm` 而 git 低于 2.43（不带着它预测，结果可能和真正放回时不一样）。执行的命令是 `merge --ff-only --autostash <预览时的提交>`，不自己拼 stash 三步；fetch 之后上游不是预览时那个提交就停下。git 在放回冲突时退出码仍是 0，所以执行完不看退出码，读分支、`MERGE_AUTOSTASH`、新增的 stash 和未合并的条目来判断结局。不要放宽成“撞了也拉”：应用里没有解决冲突和管理 stash 的界面。
   - 暂存、取消暂存、提交也是这个入口里的操作（`Operation::Stage`、`Unstage`、`Commit`）。暂存和取消暂存在界面上不弹确认框，经 `operations::run_now`（先 preview、再用那份快照 run，所以读两遍）；提交照常先预览、确认。不要在别处写索引。
   - 页面只传位置和指纹（哪个文件、旧侧或新侧的行号），不传补丁文本。暂存的内容由核心拼出新版本（`staging/lines.rs`），用 `git hash-object -w` 和 `git update-index --index-info` 写入，不要改用补丁加 `git apply`。
   - `diff.rs` 的 `UNCOMMITTED_PINNED`（Uncommitted 目标钉死的 diff 选项）不要随手改：页面画的 diff 和核心暂存时读的 diff 必须逐行一致。
@@ -59,6 +59,7 @@
   - 外部地址只有 `img-src` 里头像那一个域名（测试从 `avatars.rs` 读出 `AVATAR_HOST` 来比）；`img-src` 的 `data:` 是行号格对号的 CSS 遮罩和自测的合成头像要用的；`connect-src` 只有 Tauri 的 `ipc://localhost`。要加外部来源得同时改配置、`tests/csp.test.ts` 的名单（图片还要改核心的 `allowed_picture`），并在 `docs/requirements.md` 写明理由。
   - **IPC 被策略拦住时 Tauri 会悄悄退回 postMessage 加 JSON 的慢路**，功能照常、补丁流变慢。所以每份自测报告带着“这次走的是哪条路”和退回的次数，退回就算失败。
   - 违反策略的事在自测里现形：自测模式注入 `src-tauri/src/selftest-csp.js`（只记被拦的东西的协议加主机和指令，不记完整地址和内容），每份报告带 `policy`，`bench/launch.mjs` 的 `findReport` 对所有 runner 统一判：有违反、没有计数、页面没带策略、IPC 不是 custom-protocol、有退回，都算 FAIL。新的自测报告一律经 `src/selftest.ts` 的 `report`（`src/bench/policy.ts` 的 `withPolicy`）交出。`ping` 里有证明监听抓得到的对照，`branches` 里有“小 diff 由 worker 上了色、主线程能编译 WebAssembly”的检查。
+  - **worker 有自己的一份策略**（`src-tauri/src/worker_policy.rs` 的 `POLICY`：`default-src 'none'; script-src 'self' 'wasm-unsafe-eval'`，文字只写在这一处）：页面那份策略不会延伸到从地址加载的 worker，Tauri 又只给 HTML 加 header，所以应用送出的每个还没有策略的响应（HTML 以外的全部）都由 webview 的 `on_web_resource_request` 加上这一份。为此窗口不再由 Tauri 按配置建，而是在 `setup` 的第一句由 `worker_policy::create_windows` 照同一份配置建：新的 webview 一律经它建，否则它送出的 worker 脚本没有策略。worker 只经 `src/lib/workers.ts` 的 `startWorker` 启动（`new Worker(` 只出现在那里），入口用 `?worker&url` 引入，每个入口的第一条 import 是 `@/lib/worker-policy-watch`（高亮的 worker 为此用我们自己的入口 `src/lib/highlight-worker.ts` 包住库的那个）。worker 的策略不比页面那份宽，不加 `connect-src`、`blob:`、`data:`、`'unsafe-eval'`、`'unsafe-inline'`。这些由 `tests/csp.test.ts` 按文本查；worker 的脚本有没有带着策略，由 `findReport` 按报告里每个 worker 的 `stamped` 判。
   - `pnpm tauri dev` 下页面直接从 Vite 的开发服务器加载，Tauri 不给它任何策略（这个版本在桌面上 `devCsp` 也不生效），所以违反策略的改动只在构建出的应用里出现，要靠自测看。
 - **核心 crate 要能在 Linux 上编译、通过测试**（2026-12-09 起，给远端机器上的助手用；在 Ubuntu 24.04、git 2.43、没有 gh 的机器上验过）。负责人不让在 GitHub Actions 上跑测试，Linux 上的测试在那台 Linux 服务器上跑：只同步 git 跟踪的文件，放在数据盘上自己的临时目录里，跑完删掉。
   - 只有 macOS 才有的能力（在 Finder 里打开、打开链接和会话链接、剪贴板、开终端、应用内更新）在别的平台上明确拒绝，不悄悄什么都不做：`OpenError::Unsupported`、`ClipboardError::Unsupported`，更新的资格是 `NotInAppBundle`；参数检查和离线检查照常在前面做。新加调系统程序的地方照 `opener.rs` 的 `macos_only()`。
@@ -263,8 +264,8 @@ node bench/launch.mjs ping
   - 头像的查询挂在仓库的键下面，改工具路径、环境变化时会整片重取一次；核心从缓存回答，新鲜的不起 gh。
 - 内容安全策略（2026-12-09）：
   - 整套自测带着策略各跑了一遍（两块屏，窗口不激活），11 项都通过，每一项违反 0 次、IPC 没有退回；浅色的截图流程走了一遍（140 张），违反 0 次。没有测滚动性能。
-  - **worker 不受这份策略约束**：Tauri 只给 HTML 的响应加这个 header，而从地址加载的 worker 用的是它自己那个响应的策略，所以高亮和读 Markdown 的两个 worker 里没有任何限制；worker 里的违反页面上的监听也看不到。这两个 worker 只把不可信的文字当数据读，不执行它。要补上得给 worker 脚本的响应加 header（窗口的构造器有 `on_web_resource_request`，但窗口现在是从配置建的，得改成在代码里建），没做。
-  - 开发模式没有策略（见上面的规矩）。给 Vite 的开发服务器加 header 的做法有一份草稿，从没运行过，没有采用。
+  - worker 的策略（2026-12-09，同一天补上的）：拒绝确实出自那份 header，不是页面的策略。关掉它构建一次、跑了一遍 `ping`：worker 里 `eval`、`new Function`、取自己的脚本三样都放行了，带着时都被拒（那一遍 `ping` 也如预期判了 FAIL）。带着策略的最终构建上 `ping` 通过；`branches`、`commits`、`staging`、`ui` 在加注释之前的同一份页面代码上各过了一遍，其余自测没有在“窗口由代码建”之后跑过。**还留着的缺口**：这台机器（macOS 27.2）的 WebKit 不把 worker 里的违反交给脚本，也不报给页面，`ReportingObserver` 同样收不到；所以真的 worker 出了违反，自测只能从它弄坏的东西看出来（`branches` 的上色、`commits` 的 Markdown）。`ping` 里有一个探针证明我们自己的监听和通道是好的；判定只在“探针到了页面而真事件一条没有”时放行，并在 `[policy]` 那一行写明。原因没查到，WebKit 的源码读起来是会派发的。
+  - 开发模式没有策略（见上面的规矩）。给 Vite 的开发服务器加 header 的做法有一份草稿，从没运行过；负责人 2026-12-09 答“按建议来”，先不加。
   - 只有源码依据、没有用一次故意失败的运行证实的：`style-src` 的 `'unsafe-inline'` 确实去不掉；IPC 走哪条路的判别法（看请求头里有没有 `Tauri-Invoke-Key`）。
   - `ping` 里的对照证明了违反被记录、是强制执行的、那张图立刻失败，但“请求没有发出去”没有被直接证明：这个 WebKit 不给 `tauri://` 的资源记 resource timing，所以“没有条目”这一项在这里不可能失败。
   - 头像域名在策略下没有真的加载过（自测里是 `data:` 的合成图）；头像地址要是重定向到别的主机会被拦，那时留着本地画法。
@@ -272,7 +273,7 @@ node bench/launch.mjs ping
   - Tauri 给每个脚本文件算一个哈希加进 `script-src`，实际发出的 header 约 27 KB（五百多个哈希），只有 HTML 的响应带。可以用 Tauri 标着 dangerous 的选项关掉，没关。
 - 核心在 Linux 上（2026-12-09）：
   - 那台 Linux 服务器上 441 项通过、0 项失败（另有 4 项只在 macOS 上编译：两项真的运行恢复脚本，两项是“应用包能不能被替换”，后两项本身只是路径和权限的逻辑，在 Linux 上不跑是个代价）。ts-rs 生成的类型文件和本机的逐字节相同。没有做的：例子程序在 Linux 上只编译、没运行；没试 musl 的静态构建和别的发行版；没用非 root 身份跑；没在大仓库上试。
-  - **`merge-tree -X` 要 git 2.43**：仓库配置了 `diff.algorithm` 时，“保留更改并拉取”的预测给 `merge-tree` 传 `-Xdiff-algorithm=…`，git 2.38 到 2.42 不认这个参数，预测因此落到“拿不准”、不提供这个选项，但给出的原因说的是“git 2.38 以上才行”，对不上。macOS 自带的 git（2.39.5）就在这个区间里，所以这不只是远端的事。只查了发行说明，没有在这样的 git 上实测；没改。
+  - **`merge-tree -X` 要 git 2.43**：仓库配置了 `diff.algorithm` 时，“保留更改并拉取”的预测给 `merge-tree` 传 `-Xdiff-algorithm=…`，git 2.38 到 2.42 不认这个参数（macOS 自带的 git 常在这个区间）。这时照旧不提供这个选项，原因现在如实说（这个仓库设了 `diff.algorithm`，带着它预测要 git 2.43，现在的 git 是几；版本读不到时另有一句）。只查了发行说明、用假 git 模拟过，没有在真的 2.38 到 2.42 上跑过。
   - Linux 上的文件监听只跑过核心的测试（22 项都过）。读代码看出来、没有测过的：大仓库逐目录登记要多久、会不会撞 `max_user_watches`；队列溢出时只来一个不带路径的事件，会当成所有仓库都丢了事件、整体刷新一次；新建的目录在登记上之前里面发生的事可能漏掉。
   - Linux 上没设 `$SHELL` 时默认的 `/bin/zsh` 多半不存在；默认的扫描根里有 macOS 上 Desktop 的那个目录（在 Linux 上不存在，无害）；终端在 Linux 上先报的是“没装”而不是“不支持”（探测不到任何终端，走不到 `launch` 的拒绝）。这几样等做助手时一起定。
 - 截图工具、单屏和锁屏（2026-12-09）：

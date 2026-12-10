@@ -186,12 +186,15 @@ export function findReport(lines) {
 }
 
 /**
- * What is wrong with a report's `policy`, the page's content security policy as the launch
- * met it (src/bench/policy.ts counts the violations, src-tauri/src/selftest.rs adds how the
- * report itself reached the app and the policy the page was served with), or undefined when
- * nothing is. Judged here, for every runner: any violation fails a launch, and so does a
- * report that cannot say (the watch missing), a page served without a policy, and a page
- * whose calls fell back from Tauri's `ipc:` protocol to postMessage.
+ * What is wrong with a report's `policy`, the content security policies as the launch met
+ * them (src/bench/policy.ts counts the violations, the page's and its workers', and lists the
+ * workers it started; src-tauri/src/selftest.rs adds how the report itself reached the app,
+ * the policy the page was served with, how many files were served with the workers' policy
+ * and whether each started worker's script was one of them), or undefined when nothing is.
+ * Judged here, for every runner: any violation fails a launch, and so does a report that
+ * cannot say (the watch missing), a page served without a policy, a page whose calls fell
+ * back from Tauri's `ipc:` protocol to postMessage, a launch in which no file got the workers'
+ * policy (every launch loads the app's own scripts) and a worker whose script did not.
  */
 export function policyProblem(report) {
   const policy = report?.policy
@@ -201,7 +204,8 @@ export function policyProblem(report) {
   if (policy.violations > 0) {
     const kinds = Array.isArray(policy.details)
       ? policy.details.map(
-          (kind) => `${kind.effective || kind.directive} blocked ${kind.blocked} ×${kind.count}`
+          (kind) =>
+            `${kind.effective || kind.directive} blocked ${kind.blocked}${typeof kind.worker === "string" ? ` in the ${kind.worker} worker` : ""} ×${kind.count}`
         )
       : []
     problems.push(
@@ -218,6 +222,25 @@ export function policyProblem(report) {
         ? `Tauri gave up its ipc: protocol for postMessage (${policy.ipcFallbacks}×)`
         : "the report does not count Tauri's fallbacks from its ipc: protocol"
     )
+  const workerPolicy = policy.workerPolicy
+  if (
+    typeof workerPolicy !== "object" ||
+    workerPolicy === null ||
+    typeof workerPolicy.text !== "string" ||
+    !workerPolicy.text.startsWith("default-src 'none'") ||
+    typeof workerPolicy.files !== "number"
+  )
+    problems.push("the report does not say what was served with the workers' policy")
+  else if (workerPolicy.files === 0) problems.push("no file was served with the workers' policy")
+  if (!Array.isArray(policy.workers))
+    problems.push("the report does not list the workers the page started")
+  else {
+    const unguarded = policy.workers.filter((worker) => worker?.stamped !== true)
+    if (unguarded.length > 0)
+      problems.push(
+        `the script of ${unguarded.map((worker) => `the ${worker?.name ?? "unnamed"} worker (${worker?.path ?? "no path"})`).join(", ")} was served without the workers' policy`
+      )
+  }
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
@@ -225,7 +248,19 @@ export function policyProblem(report) {
 export function policyLine(report) {
   const policy = report?.policy
   if (typeof policy !== "object" || policy === null) return "[policy] not reported"
-  return `[policy] violations ${policy.violations ?? "not counted"}, expected (the control's) ${policy.expected ?? 0}, ipc ${policy.ipc ?? "unknown"}, fallbacks to postMessage ${policy.ipcFallbacks ?? "not counted"}, served with a policy: ${typeof policy.header === "string" && policy.header !== "" ? "yes" : "no"}`
+  const workers = Array.isArray(policy.workers) ? policy.workers : []
+  const stamped = workers.filter((worker) => worker?.stamped === true).length
+  return `[policy] violations ${policy.violations ?? "not counted"}, expected (the controls') ${policy.expected ?? 0}, ipc ${policy.ipc ?? "unknown"}, fallbacks to postMessage ${policy.ipcFallbacks ?? "not counted"}, served with a policy: ${typeof policy.header === "string" && policy.header !== "" ? "yes" : "no"}, files with the workers' policy ${policy.workerPolicy?.files ?? "not counted"}, workers started ${workers.length} (with the workers' policy ${stamped})${typeof policy.workerEvents === "string" && Object.hasOwn(WORKER_EVENTS, policy.workerEvents) ? WORKER_EVENTS[policy.workerEvents] : ""}`
+}
+
+/**
+ * What `ping`'s workers' control found of the engine's violation events in a worker
+ * (`workerEvents`, src/bench/policy.ts); the other self-tests do not try.
+ */
+const WORKER_EVENTS = {
+  fired: "; the control worker's violations were fired at it and told to the page",
+  "none fired":
+    "; no violation was fired at the control worker, though what it tried was refused: a worker's violations cannot be seen here",
 }
 
 /** `report` with `policyProblem`'s finding added to its error, if there is one. */

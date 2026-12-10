@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { readFileSync, readdirSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest"
 // The page's content security policy (src-tauri/tauri.conf.json, `app.security.csp`): what must
 // hold however it changes. Tauri sends it as a header with every HTML file it serves, adding to
 // `script-src` a hash of each script file of the build; the self-tests see what it blocks
-// (src/bench/policy.ts, judged in bench/launch.mjs). Read as text, not run.
+// (src/bench/policy.ts, judged in bench/launch.mjs). Read as text, not run. Below it, the
+// workers' policy (src-tauri/src/worker_policy.rs), which every other file the app serves gets.
 
 const root = resolve(import.meta.dirname, "..")
 const read = (path: string) => readFileSync(join(root, path), "utf8")
@@ -136,5 +137,69 @@ describe("the page's content security policy", () => {
     const merged = mergePatch(config, json("src-tauri/tauri.release.conf.json"))
     expect(at(merged, "app", "security")).toEqual(at(config, "app", "security"))
     expect(at(json("src-tauri/tauri.release.conf.json"), "app", "security")).toBeUndefined()
+  })
+})
+
+/** The workers' policy, as the app's shell writes it (worker_policy.rs). */
+const workerPolicyText =
+  /pub const POLICY: &str = "([^"]+)";/.exec(read("src-tauri/src/worker_policy.rs"))?.[1] ?? ""
+const workerPolicy = directivesOf(workerPolicyText)
+
+/** The scripts the app starts its workers from (Vite `?worker&url` imports). */
+const WORKER_ENTRIES = [
+  "src/lib/highlight-worker.ts",
+  "src/features/commits/message-worker.ts",
+  "src/bench/policy-worker.ts",
+]
+
+/** Every TypeScript file of the page's, tests left out, relative to the repository. */
+function pageSources(): Array<string> {
+  return readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" })
+    .filter((path) => /\.tsx?$/.test(path) && !/\.test\.tsx?$/.test(path))
+    .map((path) => `src/${path}`)
+}
+
+describe("the workers' content security policy", () => {
+  it("is written in the shell, and refuses everything not named", () => {
+    expect(workerPolicyText).not.toBe("")
+    expect(workerPolicy.get("default-src")).toEqual(["'none'"])
+  })
+
+  it("runs only the app's own scripts and compiles WebAssembly, and allows nothing else", () => {
+    // No connection either: the workers fetch nothing (their WebAssembly is inlined).
+    expect([...workerPolicy.keys()]).toEqual(["default-src", "script-src"])
+    expect(workerPolicy.get("script-src")).toEqual(["'self'", "'wasm-unsafe-eval'"])
+    const everything = [...workerPolicy.values()].flat()
+    for (const forbidden of ["'unsafe-eval'", "'unsafe-inline'", "blob:", "data:", "*"])
+      expect(everything).not.toContain(forbidden)
+    expect(everything.filter((source) => !isKeyword(source))).toEqual([])
+  })
+
+  it("is never wider than the page's, directive by directive", () => {
+    const wider = [...workerPolicy].flatMap(([directive, listed]) => {
+      const pages = policy.get(directive) ?? sources("default-src")
+      return listed
+        .filter((source) => !pages.includes(source))
+        .map((source) => `${directive} ${source}`)
+    })
+    expect(wider).toEqual([])
+  })
+
+  it("covers every worker the app starts: the page lets it start, the watch listens first", () => {
+    expect(sources("worker-src")).toEqual(["'self'"])
+    const starts = pageSources().filter((path) => /\bnew Worker\(/.test(read(path)))
+    expect(starts).toEqual(["src/lib/workers.ts"])
+    const entries = pageSources()
+      .flatMap((path) => [...read(path).matchAll(/from "@\/([^"?]+)\?worker&url"/g)])
+      .map((match) => `src/${match[1] ?? ""}`)
+      .toSorted()
+    expect(entries).toEqual(WORKER_ENTRIES.toSorted())
+    const firstImports = WORKER_ENTRIES.map((entry) => [
+      entry,
+      /^import\b[^\n]*$/m.exec(read(entry))?.[0],
+    ])
+    expect(firstImports).toEqual(
+      WORKER_ENTRIES.map((entry) => [entry, 'import "@/lib/worker-policy-watch"'])
+    )
   })
 })

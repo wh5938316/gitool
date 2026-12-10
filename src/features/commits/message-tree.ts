@@ -4,10 +4,11 @@ import type { Root } from "mdast"
 import { type MessageWorker, readInWorker } from "@/features/commits/message-reader"
 // oxlint-disable-next-line import/default -- Vite turns a `?worker&url` import into a default-exported URL
 import MessageWorkerUrl from "@/features/commits/message-worker.ts?worker&url"
+import { startWorker } from "@/lib/workers"
 
 /** A worker of its own for one message (see `message-reader.ts`). */
-function startWorker(): MessageWorker {
-  const worker = new Worker(MessageWorkerUrl, { type: "module" })
+function startMessageWorker(): MessageWorker {
+  const worker = startWorker(MessageWorkerUrl, "message")
   return {
     listen: ({ reply, fail }) => {
       worker.addEventListener("message", (event) => {
@@ -38,7 +39,7 @@ export function useMessageTree(
 ): Root | null | undefined {
   const query = useQuery({
     queryKey: ["commit-message-tree", commit ?? ""] as const,
-    queryFn: ({ signal }) => readInWorker(body ?? "", { start: startWorker, signal }),
+    queryFn: ({ signal }) => readInWorker(body ?? "", { start: startMessageWorker, signal }),
     enabled: commit !== undefined && body !== undefined && body !== "",
     staleTime: Number.POSITIVE_INFINITY,
     refetchOnWindowFocus: false,

@@ -9,7 +9,8 @@
 //! the keyboard. With a single display it comes to the front and takes focus, as it always
 //! did.
 
-use std::sync::OnceLock;
+use std::collections::BTreeSet;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -45,6 +46,21 @@ pub fn active() -> bool {
 
 /// Where the window was put, for the report.
 static PLACEMENT: OnceLock<serde_json::Value> = OnceLock::new();
+
+/// The paths of the files served with the workers' policy (worker_policy.rs) so far: the
+/// report says how many, and which of the workers the page started were among them.
+static STAMPED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Notes that the file at `path` was served with the workers' policy. Self-test only.
+pub fn note_stamped(path: &str) {
+    if !active() {
+        return;
+    }
+    STAMPED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(path.to_owned());
+}
 
 #[derive(Serialize)]
 pub struct SelftestConfig {
@@ -95,6 +111,11 @@ pub fn selftest_report(
         if let Some(policy) = policy.as_object_mut() {
             policy.insert("ipc".into(), transport(&request).into());
             policy.insert("header".into(), served_policy(&app).into());
+            let stamped = STAMPED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            add_worker_policy(policy, &stamped);
         }
     }
     println!("{RESULT_MARKER} {report}");
@@ -118,6 +139,32 @@ pub fn selftest_report(
         eprintln!("could not write the self-test result to {path}: {error}");
     }
     app.exit(code);
+}
+
+/// Adds to a report's `policy` what the app served with the workers' policy: the policy and
+/// how many files got it (`workerPolicy`), and for each worker the page says it started
+/// (`workers`, by the path of its script) whether its script was one of them (`stamped`).
+/// The runner judges both (`policyProblem` in bench/launch.mjs).
+fn add_worker_policy(
+    policy: &mut serde_json::Map<String, serde_json::Value>,
+    stamped: &BTreeSet<String>,
+) {
+    policy.insert(
+        "workerPolicy".into(),
+        serde_json::json!({ "text": crate::worker_policy::POLICY, "files": stamped.len() }),
+    );
+    let workers = policy
+        .get_mut("workers")
+        .and_then(serde_json::Value::as_array_mut);
+    for worker in workers.into_iter().flatten() {
+        if let Some(fields) = worker.as_object_mut() {
+            let served = fields
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|path| stamped.contains(path));
+            fields.insert("stamped".into(), served.into());
+        }
+    }
 }
 
 /// Which way a call from the page came: `custom-protocol` when it was Tauri's fetch to the
@@ -574,7 +621,36 @@ mod screens {
 
 #[cfg(test)]
 mod tests {
-    use super::summarize_policy;
+    use super::{add_worker_policy, summarize_policy};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn each_worker_is_marked_by_whether_its_script_got_the_workers_policy() {
+        let mut policy = serde_json::json!({
+            "violations": 0,
+            "workers": [
+                { "name": "highlight", "path": "/assets/highlight-worker-A.js" },
+                { "name": "message", "path": "/assets/message-worker-B.js" },
+                { "name": "odd" }
+            ]
+        });
+        let stamped: BTreeSet<String> = ["/assets/highlight-worker-A.js", "/assets/index-C.js"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        add_worker_policy(policy.as_object_mut().unwrap(), &stamped);
+        assert_eq!(
+            policy["workerPolicy"],
+            serde_json::json!({ "text": crate::worker_policy::POLICY, "files": 2 })
+        );
+        let marks: Vec<_> = policy["workers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|worker| worker["stamped"].clone())
+            .collect();
+        assert_eq!(marks, [true, false, false]);
+    }
 
     #[test]
     fn a_served_policy_counts_its_script_hashes_and_keeps_everything_else() {

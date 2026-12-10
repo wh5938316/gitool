@@ -3202,6 +3202,126 @@ fn when_it_cannot_be_told_for_sure_git_decides_and_nothing_is_offered() {
     );
 }
 
+/// A context whose git says it is `version` and, like git 2.38 to 2.42, refuses `merge-tree`
+/// strategy options (`-X…`) with a usage error; everything else goes to the real git.
+fn git_without_strategy_options(sample: &Sample, version: &str) -> Context {
+    let real = crate::tools::find_in_path("git", &std::env::var_os("PATH").unwrap()).unwrap();
+    let bin = sample.scratch.path.join("git-without-x");
+    script(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\n\
+             if [ \"$#\" = 1 ] && [ \"$1\" = --version ]; then\n  echo 'git version {version}'\n  exit 0\nfi\n\
+             merge=no\nstrategy=no\n\
+             for arg in \"$@\"; do\n  case \"$arg\" in\n    merge-tree) merge=yes ;;\n    -X*) strategy=yes ;;\n  esac\ndone\n\
+             if [ $merge = yes ] && [ $strategy = yes ]; then\n  echo \"error: unknown switch \\`X'\" >&2\n  echo 'usage: git merge-tree [--write-tree] [<options>] <branch1> <branch2>' >&2\n  exit 129\nfi\n\
+             exec '{}' \"$@\"\n",
+            path_text(&real)
+        ),
+    );
+    let path = format!("{}:{}", path_text(&bin), std::env::var("PATH").unwrap());
+    let environment = crate::tools::ToolEnvironment::build(
+        ShellEnvironment {
+            source: PathSource::LoginShell {
+                shell: "/bin/test-shell".into(),
+            },
+            variables: vec![("PATH".into(), path)],
+        },
+        ManualPaths::default(),
+    );
+    assert_eq!(
+        environment.report().git.version.as_deref(),
+        Some(version),
+        "the fake git answers --version"
+    );
+    Context {
+        environment: Some(std::sync::Arc::new(environment)),
+        ..context()
+    }
+}
+
+#[test]
+fn a_git_without_merge_tree_strategy_options_says_so_for_a_repository_with_a_diff_algorithm() {
+    let warning = "app has uncommitted changes; git stops without changing anything if the pull would overwrite them";
+    let sample = keep_sample(&[(1, "one, upstream")]);
+    write(&sample.app, "notes.txt", ten_lines(&[(9, "nine, mine")]));
+
+    // git 2.39 (macOS's own is 2.39.5) has `merge-tree --write-tree` but not `-X`: without
+    // diff.algorithm set nothing changes, the changes go back cleanly and keeping is offered.
+    let old = git_without_strategy_options(&sample, "2.39.5");
+    let plain = preview(&old, &sample.app, &pull("main"), None).unwrap();
+    assert!(plain.keep_changes.is_some(), "{plain:?}");
+    let keeping = plain.keep_changes.as_deref().unwrap();
+    assert_eq!(
+        keeping.expected.fast_forward.as_ref().unwrap().prediction,
+        KeepPrediction::Clean
+    );
+
+    // With it set the prediction would need `-X`: nothing is offered (predicting without it
+    // could disagree with how git puts the changes back), and the reason says why.
+    git(&sample.app, &["config", "diff.algorithm", "histogram"]);
+    let plain = preview(&old, &sample.app, &pull("main"), None).unwrap();
+    let state = plain.expected.fast_forward.as_ref().unwrap();
+    assert_eq!(state.overwritten, vec!["notes.txt"]);
+    assert_eq!(
+        state.prediction,
+        KeepPrediction::Unknown {
+            reason: "this repository sets diff.algorithm, and working it out with that takes git 2.43 or later (this is git 2.39.5)".into()
+        }
+    );
+    assert!(plain.available(), "{:?}", plain.blockers);
+    assert_eq!(plain.warnings, vec![warning]);
+    assert!(plain.keep_changes.is_none());
+    let keeping = preview(&old, &sample.app, &keep("main"), None).unwrap();
+    assert!(
+        keeping.blockers.iter().any(|blocker| blocker.contains(
+            "this repository sets diff.algorithm, and working it out with that takes git 2.43 or later (this is git 2.39.5)"
+        )),
+        "{:?}",
+        keeping.blockers
+    );
+
+    // A git that says it is 2.43 or later yet refuses: `-X` was not the cause, so the reason
+    // is the one for any git too old for merge-tree's way, as before.
+    let odd = git_without_strategy_options(&sample, "2.43.0");
+    let plain = preview(&odd, &sample.app, &pull("main"), None).unwrap();
+    assert_eq!(
+        plain.expected.fast_forward.as_ref().unwrap().prediction,
+        KeepPrediction::Unknown {
+            reason:
+                "this git cannot work it out without touching the folder (git 2.38 or later can)"
+                    .into()
+        }
+    );
+
+    // The real git with diff.algorithm set: from 2.43 it takes `-X` and keeping is offered;
+    // an older one is the case above.
+    let plain = preview(&context(), &sample.app, &pull("main"), None).unwrap();
+    let state = plain.expected.fast_forward.as_ref().unwrap();
+    if git_at_least(2, 43) {
+        assert!(plain.keep_changes.is_some(), "{plain:?}");
+        assert_eq!(
+            plain
+                .keep_changes
+                .as_deref()
+                .unwrap()
+                .expected
+                .fast_forward
+                .as_ref()
+                .unwrap()
+                .prediction,
+            KeepPrediction::Clean
+        );
+    } else {
+        assert!(plain.keep_changes.is_none(), "{plain:?}");
+        assert!(
+            matches!(&state.prediction, KeepPrediction::Unknown { reason } if reason.contains("diff.algorithm")),
+            "{:?}",
+            state.prediction
+        );
+    }
+}
+
 #[test]
 fn a_file_deleted_in_the_folder_is_no_obstacle_and_nothing_is_offered() {
     // git does not refuse: it puts the new version where the deleted file was.

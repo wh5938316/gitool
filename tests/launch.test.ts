@@ -75,6 +75,8 @@ const CLEAN_POLICY = {
   ipcFallbacks: 0,
   ipc: "custom-protocol",
   header: "default-src 'none'; script-src 'self' +2 script hashes",
+  workerPolicy: { text: "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'", files: 12 },
+  workers: [{ name: "highlight", path: "/assets/highlight-worker-A.js", stamped: true }],
 }
 
 describe("findReport", () => {
@@ -123,6 +125,69 @@ describe("the content security policy, judged for every runner", () => {
     )
     expect(policyProblem({ policy: { ...CLEAN_POLICY, ipcFallbacks: 1 } })).toMatch(
       /gave up its ipc: protocol for postMessage \(1×\)/
+    )
+  })
+
+  it("fails a launch in which no file, or not a worker's script, got the workers' policy", () => {
+    expect(policyProblem({ policy: { ...CLEAN_POLICY, workerPolicy: undefined } })).toBe(
+      "the report does not say what was served with the workers' policy"
+    )
+    expect(
+      policyProblem({ policy: { ...CLEAN_POLICY, workerPolicy: { text: "", files: 3 } } })
+    ).toBe("the report does not say what was served with the workers' policy")
+    expect(
+      policyProblem({
+        policy: { ...CLEAN_POLICY, workerPolicy: { ...CLEAN_POLICY.workerPolicy, files: 0 } },
+      })
+    ).toBe("no file was served with the workers' policy")
+    expect(policyProblem({ policy: { ...CLEAN_POLICY, workers: undefined } })).toBe(
+      "the report does not list the workers the page started"
+    )
+    const workers = [
+      ...CLEAN_POLICY.workers,
+      { name: "message", path: "/assets/message-worker-B.js", stamped: false },
+      { name: "policy-control", path: "/assets/policy-worker-C.js" },
+    ]
+    expect(policyProblem({ policy: { ...CLEAN_POLICY, workers } })).toBe(
+      "the script of the message worker (/assets/message-worker-B.js), the policy-control worker (/assets/policy-worker-C.js) was served without the workers' policy"
+    )
+    // No worker started (most runners never highlight a diff): nothing to judge there.
+    expect(policyProblem({ policy: { ...CLEAN_POLICY, workers: [] } })).toBeUndefined()
+    expect(policyLine({ policy: CLEAN_POLICY })).toMatch(
+      /files with the workers' policy 12, workers started 1 \(with the workers' policy 1\)$/
+    )
+  })
+
+  it("says whether the engine fired the workers' control's violations, without judging it", () => {
+    const unseen = { policy: { ...CLEAN_POLICY, workerEvents: "none fired" } }
+    expect(policyProblem(unseen)).toBeUndefined()
+    expect(policyLine(unseen)).toMatch(
+      /\(with the workers' policy 1\); no violation was fired at the control worker, though what it tried was refused: a worker's violations cannot be seen here$/
+    )
+    expect(policyLine({ policy: { ...CLEAN_POLICY, workerEvents: "fired" } })).toMatch(
+      /; the control worker's violations were fired at it and told to the page$/
+    )
+    expect(policyLine({ policy: { ...CLEAN_POLICY, workerEvents: "toString" } })).toMatch(
+      /\(with the workers' policy 1\)$/
+    )
+  })
+
+  it("fails a violation in a worker like one in the page", () => {
+    const policy = {
+      ...CLEAN_POLICY,
+      violations: 1,
+      details: [
+        {
+          directive: "script-src",
+          effective: "script-src",
+          blocked: "eval",
+          worker: "highlight",
+          count: 1,
+        },
+      ],
+    }
+    expect(policyProblem({ policy })).toBe(
+      "1 content security policy violation (script-src blocked eval in the highlight worker ×1)"
     )
   })
 

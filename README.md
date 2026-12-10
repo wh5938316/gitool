@@ -126,11 +126,26 @@ a hash of each script file of the build. What it allows:
 - `worker-src 'self'`: the highlighting and Markdown workers.
 - `object-src`, `base-uri`, `form-action`, `frame-src`, `frame-ancestors`: `'none'`.
 
-`pnpm tauri dev` loads the page from Vite's server, not through Tauri, and Tauri applies the
-policy (and a `devCsp`, had it one) only to pages it serves itself: in development the page has
-no policy, and a violation shows only in a built app.
+The workers have a policy of their own. A worker loaded from an address runs under the policy
+of its own script's response, not the page's (the page's does not reach it, on this WebKit
+too: see the control below), and Tauri gives a policy to HTML files only; so
+every other file the app serves its web view gets `default-src 'none'; script-src 'self'
+'wasm-unsafe-eval'` (`POLICY` in `src-tauri/src/worker_policy.rs`, the one place it is written):
+the app's own scripts, which includes the grammars and themes the highlighter loads on demand,
+and compiling WebAssembly; nothing else, no connection either (the workers fetch nothing, their
+WebAssembly is inlined). On a stylesheet, a picture or a script the page loads, a policy has no
+effect. A response that already has a policy (the page) is left exactly as Tauri made it.
+Tauri's only hook on what it serves is a web view's `on_web_resource_request`, so the window is
+not created from `tauri.conf.json` by Tauri but by the app at the start of `setup`, from the same
+configuration (`claim_windows`, `create_windows`); any other web view must be built the same
+way. `tests/csp.test.ts` checks the workers' policy: nothing wider than the page's, directive by
+directive.
 
-Self-tests see every violation. In self-test mode only, the app puts a script into the page
+`pnpm tauri dev` loads the page from Vite's server, not through Tauri, and Tauri applies the
+policies (and a `devCsp`, had it one) only to what it serves itself: in development neither the
+page nor the workers have a policy, and a violation shows only in a built app.
+
+Self-tests see every violation in the page. In self-test mode only, the app puts a script into the page
 before it is parsed (`src-tauri/src/selftest-csp.js`); of each violation it keeps the directive
 and where the blocked thing came from (scheme and host, never the whole address). Each is
 logged as `[page] policy violation: …`, every report carries `policy` (the count and kinds, how
@@ -141,6 +156,34 @@ Each launch prints a `[policy]` line. `ping` proves the watch works: an image th
 (`https://csp-control.example.invalid`, never put in the page) is recorded and not counted, one
 of the app's own loads. `branches` checks that a small diff is highlighted by the workers and
 that the page can compile WebAssembly.
+
+A violation in a worker is fired at the worker, not the page. Every worker of the app's own
+imports `src/lib/worker-policy-watch.ts` first, which tells each one, cut down the same way, on
+a `BroadcastChannel` the page listens to in self-tests; it is counted with the page's (and named
+`… in the highlight worker`). **On the WebKit of macOS 27.2 no violation in a worker reaches
+its scripts** (seen in `ping`, 2026-12-09): what the policy refuses is refused, but no
+`securitypolicyviolation` event is fired at the worker and its `ReportingObserver` gets no
+report. So a real worker's violation shows there only as what it breaks (a diff left without
+colour in `branches`, a message shown as plain text in `commits`); the watch stays for an engine
+that fires them. Workers start only through `startWorker` (`src/lib/workers.ts`, by name), and
+every report lists the ones started; the app adds how many files it served with the workers'
+policy and whether each started worker's script was one of them, and `findReport` fails a launch
+in which no file got it or a worker's script did not.
+
+`ping` has the workers' control too (`src/bench/policy-worker.ts`): `eval`, `new Function` and a
+fetch of its own script (all of which work in a worker without a policy) must be refused, a
+fetch and an `import()` of the control address too, while compiling WebAssembly and importing a
+chunk of the app's own must work. That the refusals come from the workers' own policy was seen
+on 2026-12-09 in one `ping` with it switched off (`stamp` made to return at once): the three
+worked there, everything else ended as with the policy, the page heard nothing either time,
+and the launch failed on the control and on the scripts served without the workers' policy. The way a violation would travel is proven apart from the
+engine: the control dispatches a violation event of its own (blocking
+`https://csp-probe.example.invalid`), which must be heard in the worker and reach the page on
+the channel. Once the engine fires any real violation at the worker, every kind the control
+caused must be heard, enforced and told to the page; when it fires none, the report says so
+(`workerEvents`, and the end of the `[policy]` line) without failing. The control's violations
+are not counted; the verdict is a pure function (`src/bench/worker-control.ts`) whose tests show
+it fails a worker without a policy and a channel that does not carry the probe.
 
 To let the page load something from another address: add it to the directive in
 `tauri.conf.json` and to the allowed addresses in `tests/csp.test.ts`, for a picture also to

@@ -1,3 +1,5 @@
+// oxlint-disable-next-line import/no-unassigned-import -- run for its listener, first, before the reader's modules (see the module)
+import "@/lib/worker-policy-watch"
 import { parseMessage } from "@/features/commits/message-parse"
 
 /**

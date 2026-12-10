@@ -3,6 +3,7 @@
 
 mod selftest;
 mod update;
+mod worker_policy;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -1079,6 +1080,9 @@ async fn session_roots_set(
 pub fn run() {
     let mut context = tauri::generate_context!();
     selftest::adjust_config(context.config_mut());
+    // Built in `setup` instead, where every response served to them can get a policy
+    // (worker_policy.rs); after `adjust_config`, so they are built as a self-test wants them.
+    let windows = worker_policy::claim_windows(context.config_mut());
     let updates_configured = update::configured(context.config());
     let builder = tauri::Builder::default();
     // A self-test must not take the keyboard from the app in front (see selftest.rs);
@@ -1174,6 +1178,8 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            // First, where Tauri would have built them from the configuration.
+            worker_policy::create_windows(app, &windows, selftest::note_stamped)?;
             let throwaway = selftest::data_dir();
             let remembers_environment =
                 throwaway.is_none() || std::env::var_os(store::DATA_DIR_ENV).is_some();

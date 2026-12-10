@@ -818,15 +818,61 @@ fn predict_in(
         _ => {
             let words = String::from_utf8_lossy(&output.stderr).trim().to_owned();
             KeepPrediction::Unknown {
-                reason: if words.contains("--write-tree") || words.contains("usage:") {
-                    "this git cannot work it out without touching the folder (git 2.38 or later can)".to_owned()
-                } else {
+                reason: if !(words.contains("--write-tree") || words.contains("usage:")) {
                     format!("git merge-tree failed: {words}")
+                } else if strategy.is_some()
+                    && let Some(reason) = no_strategy_options(environment)
+                {
+                    reason
+                } else {
+                    "this git cannot work it out without touching the folder (git 2.38 or later can)".to_owned()
                 },
             }
         }
     };
     Ok((merged, prediction))
+}
+
+/// The first git whose `merge-tree` takes strategy options (`-X`), which a repository that sets
+/// `diff.algorithm` needs (see `predict_in`); `merge-tree --write-tree` itself is from 2.38.
+const STRATEGY_OPTIONS_FROM: (u32, u32) = (2, 43);
+
+/// Why `merge-tree` refused its arguments (a usage error) when it was given the repository's
+/// `diff.algorithm` (`-X`): a git from 2.38 to 2.42 has `--write-tree` but not `-X`, and a
+/// git whose version is not known may be that. `None` for an older git, which the reason for
+/// any usage error already explains, and for 2.43 or later, where `-X` was not the cause. The
+/// version is the one `tools` read from the same program.
+fn no_strategy_options(environment: Option<&ToolEnvironment>) -> Option<String> {
+    let version = environment.and_then(|environment| environment.report().git.version);
+    strategy_options_reason(version.as_deref())
+}
+
+/// `no_strategy_options` for the git `version` as `tools` read it (`None`: not read).
+fn strategy_options_reason(version: Option<&str>) -> Option<String> {
+    let (major, minor) = STRATEGY_OPTIONS_FROM;
+    let Some(version) = version else {
+        return Some(format!(
+            "this git cannot work it out without touching the folder (git 2.38 or later can, and git {major}.{minor} or later when diff.algorithm is set, as it is in this repository; this git's version could not be read)"
+        ));
+    };
+    match major_minor(version) {
+        Some(found) if found >= (2, 38) && found < STRATEGY_OPTIONS_FROM => Some(format!(
+            "this repository sets diff.algorithm, and working it out with that takes git {major}.{minor} or later (this is git {version})"
+        )),
+        Some(_) => None,
+        None => Some(format!(
+            "this git cannot work it out without touching the folder (git 2.38 or later can, and git {major}.{minor} or later when diff.algorithm is set, as it is in this repository; this git's version {version:?} could not be read)"
+        )),
+    }
+}
+
+/// The first two numbers of a version as `tools` reads it from `git --version`: `2.39.5`,
+/// `2.43.0.rc1`, `2.45.2.windows.1`.
+fn major_minor(version: &str) -> Option<(u32, u32)> {
+    let mut numbers = version
+        .split(|c: char| !c.is_ascii_digit())
+        .map(|part| part.parse::<u32>().ok());
+    Some((numbers.next()??, numbers.next()??))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1072,6 +1118,61 @@ fn staged_warning(state: &FastForwardState) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_two_numbers_of_a_git_version_are_read() {
+        assert_eq!(major_minor("2.39.5"), Some((2, 39)));
+        assert_eq!(major_minor("2.43.0.rc1"), Some((2, 43)));
+        assert_eq!(major_minor("2.45.2.windows.1"), Some((2, 45)));
+        assert_eq!(major_minor("2"), None);
+        assert_eq!(major_minor("unknown"), None);
+    }
+
+    #[test]
+    fn a_git_of_unknown_version_is_told_both_versions_it_would_take() {
+        // No environment: the version cannot be known, and the reason says so.
+        let unknown = no_strategy_options(None).unwrap();
+        assert!(unknown.contains("could not be read"), "{unknown}");
+        assert!(
+            unknown.contains("git 2.43 or later when diff.algorithm is set"),
+            "{unknown}"
+        );
+    }
+
+    #[test]
+    fn only_a_git_from_2_38_to_2_42_is_told_it_lacks_the_strategy_options() {
+        let lacks = |version: &str| {
+            format!(
+                "this repository sets diff.algorithm, and working it out with that takes git 2.43 or later (this is git {version})"
+            )
+        };
+        // Older than merge-tree's way: the reason for any usage error says it all.
+        assert_eq!(strategy_options_reason(Some("2.37.7")), None);
+        assert_eq!(
+            strategy_options_reason(Some("2.38.0")),
+            Some(lacks("2.38.0"))
+        );
+        assert_eq!(
+            strategy_options_reason(Some("2.42.4")),
+            Some(lacks("2.42.4"))
+        );
+        // From 2.43 `-X` is known: it was not the cause.
+        assert_eq!(strategy_options_reason(Some("2.43.0")), None);
+        assert_eq!(strategy_options_reason(Some("3.0.0")), None);
+        // A version that does not read as one: the reason names both versions it would take.
+        assert_eq!(
+            strategy_options_reason(Some("unknown")),
+            Some(
+                "this git cannot work it out without touching the folder (git 2.38 or later can, and git 2.43 or later when diff.algorithm is set, as it is in this repository; this git's version \"unknown\" could not be read)".to_owned()
+            )
+        );
+        assert_eq!(
+            strategy_options_reason(None),
+            Some(
+                "this git cannot work it out without touching the folder (git 2.38 or later can, and git 2.43 or later when diff.algorithm is set, as it is in this repository; this git's version could not be read)".to_owned()
+            )
+        );
+    }
 
     #[test]
     fn files_are_named_then_counted() {
