@@ -5,9 +5,13 @@
 //! Through macOS's `open`, run by its absolute path: nothing on PATH is involved, and the
 //! folder is one argument that no shell parses. Only absolute paths are taken, so a folder
 //! can never be read as one of `open`'s options.
+//!
+//! On macOS only. Elsewhere (the core on a Linux machine) every one of these refuses with
+//! `OpenError::Unsupported` once its arguments are checked, before anything runs: a program at
+//! `/usr/bin/open` there, if there is one, is another program altogether.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use crate::sessions::SessionLink;
 
@@ -32,6 +36,29 @@ pub enum OpenError {
     /// Offline mode (tests and self-tests) opens no app: see [`open_session_link`].
     #[error("nothing is opened in a test")]
     Offline,
+    /// Not on macOS: nothing is opened (see the module comment). Never made on macOS.
+    #[error("opening a folder, an address or an app is only done on macOS")]
+    Unsupported,
+}
+
+/// Refuses off macOS, where there is no `open` to run (see the module comment); on macOS it
+/// lets everything through. Called after the arguments are checked and right before a
+/// program would run, so that the checks are the same on every platform.
+///
+/// # Errors
+/// [`OpenError::Unsupported`] on any other platform.
+pub(crate) fn macos_only() -> Result<(), OpenError> {
+    if cfg!(target_os = "macos") {
+        Ok(())
+    } else {
+        Err(OpenError::Unsupported)
+    }
+}
+
+/// Runs `command` (an `open`) once [`macos_only`] lets it.
+fn run(command: &mut Command) -> Result<Output, OpenError> {
+    macos_only()?;
+    Ok(command.output()?)
 }
 
 /// Extensions of folders macOS treats as one item (packages, bundles): `open` hands such a
@@ -114,13 +141,13 @@ fn open_command(folder: &Path) -> Command {
 /// Shows `folder` in a Finder window.
 ///
 /// # Errors
-/// Fails when `folder` is not an absolute path to a directory, or `open` cannot be run or
-/// reports a failure.
+/// Fails when `folder` is not an absolute path to a directory, off macOS, or when `open` cannot
+/// be run or reports a failure.
 pub fn open_folder(folder: &Path) -> Result<(), OpenError> {
     if !folder.is_absolute() || !folder.is_dir() {
         return Err(OpenError::NotAFolder(folder.display().to_string()));
     }
-    let output = open_command(folder).output()?;
+    let output = run(&mut open_command(folder))?;
     if output.status.success() {
         Ok(())
     } else {
@@ -149,9 +176,10 @@ fn url_command(url: &str) -> Result<Command, OpenError> {
 /// Opens `url` (an https address, a pull request's as gh gave it) in the default browser.
 ///
 /// # Errors
-/// Fails when `url` is not an https address, or `open` cannot be run or reports a failure.
+/// Fails when `url` is not an https address, off macOS, or when `open` cannot be run or reports
+/// a failure.
 pub fn open_url(url: &str) -> Result<(), OpenError> {
-    let output = url_command(url)?.output()?;
+    let output = run(&mut url_command(url)?)?;
     if output.status.success() {
         Ok(())
     } else {
@@ -204,13 +232,13 @@ fn link_failure(status: String, stderr: &str, link: &SessionLink) -> OpenError {
 /// up in front of whoever is at the machine is never part of a test.
 ///
 /// # Errors
-/// Fails in offline mode, when `open` cannot be run, when no app opens the link's scheme, or
-/// when `open` reports another failure.
+/// Fails in offline mode, off macOS, when `open` cannot be run, when no app opens the link's
+/// scheme, or when `open` reports another failure.
 pub fn open_session_link(link: &SessionLink) -> Result<(), OpenError> {
     if crate::guard::active() {
         return Err(OpenError::Offline);
     }
-    let output = session_link_command(link).output()?;
+    let output = run(&mut session_link_command(link))?;
     if output.status.success() {
         Ok(())
     } else {
@@ -242,8 +270,8 @@ fn terminal_command(app: &Path, script: &Path) -> Command {
 /// [`open_session_link`] does.
 ///
 /// # Errors
-/// Fails in offline mode, when either path is not absolute, when `open` cannot be run, or
-/// when it reports a failure.
+/// Fails in offline mode, when either path is not absolute, off macOS, when `open` cannot be
+/// run, or when it reports a failure.
 pub(crate) fn open_in_terminal(app: &Path, script: &Path) -> Result<(), OpenError> {
     if crate::guard::active() {
         return Err(OpenError::Offline);
@@ -251,7 +279,7 @@ pub(crate) fn open_in_terminal(app: &Path, script: &Path) -> Result<(), OpenErro
     if !app.is_absolute() || !script.is_absolute() {
         return Err(OpenError::NotAFolder(app.display().to_string()));
     }
-    let output = terminal_command(app, script).output()?;
+    let output = run(&mut terminal_command(app, script))?;
     if output.status.success() {
         Ok(())
     } else {
@@ -447,6 +475,34 @@ mod tests {
                 assert!(!error.to_string().contains(id));
             }
         }
+    }
+
+    // Never runs `open` on macOS (only the gate is asked there); elsewhere every way in is
+    // refused before anything runs, after the same checks as on macOS.
+    #[test]
+    fn nothing_is_opened_off_macos() {
+        if cfg!(target_os = "macos") {
+            assert!(macos_only().is_ok());
+            return;
+        }
+        assert!(matches!(macos_only(), Err(OpenError::Unsupported)));
+        let scratch = crate::testing::scratch();
+        assert!(matches!(
+            open_folder(&scratch.path),
+            Err(OpenError::Unsupported)
+        ));
+        assert!(matches!(
+            open_url("https://github.com/o/r/pull/7"),
+            Err(OpenError::Unsupported)
+        ));
+        assert!(matches!(
+            open_url("http://github.com/o/r"),
+            Err(OpenError::NotAnAddress(_))
+        ));
+        assert_eq!(
+            OpenError::Unsupported.to_string(),
+            "opening a folder, an address or an app is only done on macOS"
+        );
     }
 
     #[test]

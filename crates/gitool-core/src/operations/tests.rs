@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::github::{PullRequestState, RefreshReason};
-use crate::testing::{Scratch, commit_all, git, path_text, scratch, write};
+use crate::testing::{Scratch, commit_all, git, git_at_least, path_text, scratch, write};
 use crate::tools::{ManualPaths, PathSource, ShellEnvironment};
 
 // ---------------------------------------------------------------------------------------
@@ -113,10 +113,7 @@ fn add_worktree(repo: &Path, path: &Path, branch: &str, start: &str) {
 }
 
 fn script(path: &Path, body: &str) -> PathBuf {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, body).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path.to_path_buf()
+    crate::testing::write_executable(path, body)
 }
 
 fn pull(branch: &str) -> Operation {
@@ -2859,16 +2856,21 @@ fn a_post_merge_hook_git_would_run_rules_out_keeping_changes() {
     let (_, keeping) = offered(&sample.app);
     assert_eq!(keeping.blockers, vec![refused]);
 
-    // Set in the configuration, by name.
+    // Set in the configuration, by name: git runs such hooks from 2.54 on, the release that
+    // brought them (and `git hook list`). An older git runs none, so keeping is offered there.
     git(&sample.app, &["config", "--unset", "core.hooksPath"]);
     git(&sample.app, &["config", "hook.deps.event", "post-merge"]);
     git(&sample.app, &["config", "hook.deps.command", "true"]);
     let (_, keeping) = offered(&sample.app);
-    assert!(
-        keeping.blockers[0].contains("(post-merge: deps)"),
-        "{:?}",
-        keeping.blockers
-    );
+    if git_at_least(2, 54) {
+        assert!(
+            keeping.blockers[0].contains("(post-merge: deps)"),
+            "{:?}",
+            keeping.blockers
+        );
+    } else {
+        assert!(keeping.available(), "{:?}", keeping.blockers);
+    }
 }
 
 #[test]

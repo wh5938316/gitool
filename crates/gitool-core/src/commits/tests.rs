@@ -23,16 +23,27 @@ fn tip(repo: &Path, revision: &str) -> String {
 }
 
 /// Commits everything in the working tree with `message` at `when`; returns the commit.
+///
+/// The message goes through a file beside the repository, not `--message`: Linux refuses any
+/// single argument over 128 KiB (`MAX_ARG_STRLEN`), and some messages here are longer.
 fn commit_at(repo: &Path, message: &str, when: i64) -> String {
     let date = format!("@{when} +0000");
     git(repo, &["add", "--all"]);
+    let file = PathBuf::from(format!("{}.message", repo.display()));
+    std::fs::write(&file, message).unwrap();
     git_with(
         repo,
         &[
             ("GIT_AUTHOR_DATE", OsStr::new(&date)),
             ("GIT_COMMITTER_DATE", OsStr::new(&date)),
         ],
-        &["commit", "--quiet", "--allow-empty", "--message", message],
+        &[
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--file",
+            &path_text(&file),
+        ],
     );
     tip(repo, "HEAD")
 }

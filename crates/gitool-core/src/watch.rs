@@ -21,6 +21,13 @@
 //!
 //! Watching is set up per repository from `git worktree list`; it follows worktrees being
 //! added or removed outside the app, and a repository folder that disappears or comes back.
+//!
+//! Off macOS (the core on a Linux machine) `notify` uses inotify in place of FSEvents, and
+//! everything above holds, with three differences: every folder of a watched tree is watched
+//! by itself (ignored ones too, within the system's limit on watches), links to folders are not
+//! followed (FSEvents never does), and a queue that overflows comes as one event naming no
+//! path, which counts as events lost in every repository. The tests here pass there; large
+//! trees have not been tried.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -252,14 +259,22 @@ impl Watcher {
     ) -> Result<Self, notify::Error> {
         let (sender, receiver) = mpsc::channel();
         let events = sender.clone();
+        // FSEvents gathers events for this long before handing them over: far fewer
+        // callbacks in a flood (fewer events dropped by the system), and well inside QUIET.
+        let config = notify::Config::default().with_fsevent_latency(STREAM_LATENCY);
+        // Off macOS (inotify on Linux) folders are watched one by one, and links to folders are
+        // followed unless this says not to: a change behind such a link would count as one in
+        // the checkout, though git tracks the link and not what it points to, and the walk
+        // could take in a whole tree outside the repository. FSEvents never follows links and
+        // takes no notice of this, so macOS is left as it was.
+        #[cfg(not(target_os = "macos"))]
+        let config = config.with_follow_symlinks(false);
         // Called on the stream's own thread for every event: only hands it over.
         let stream = RecommendedWatcher::new(
             move |event| {
                 let _ = events.send(Message::Event(event));
             },
-            // FSEvents gathers events for this long before handing them over: far fewer
-            // callbacks in a flood (fewer events dropped by the system), and well inside QUIET.
-            notify::Config::default().with_fsevent_latency(STREAM_LATENCY),
+            config,
         )?;
         let status = Arc::new(Mutex::new(WatchStatus::default()));
         let state = State {
@@ -1956,6 +1971,42 @@ mod tests {
             .wait_for(Duration::from_secs(6), |batch| batch.list)
             .expect("the folder coming back is reported");
         assert_eq!(watcher.status().repositories, 1);
+    }
+
+    /// A symbolic link in a working tree to a folder elsewhere is one file to git (it tracks
+    /// where the link points, not what is there), so a change behind the link changes nothing.
+    /// FSEvents never follows links; inotify, which watches folder by folder, does unless told
+    /// not to.
+    #[test]
+    fn a_change_behind_a_link_to_a_folder_is_not_reported() {
+        let scratch = scratch();
+        let repo = repo_with_commit(&scratch);
+        let elsewhere = scratch.path.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, repo.join("linked")).unwrap();
+        commit_all(&repo, "a link");
+        let key = path_text(&repo);
+        let (watcher, batches) = Collector::start();
+        watcher.set_repositories(vec![WatchedRepository {
+            id: 1,
+            path: key.clone(),
+        }]);
+        batches.quiet();
+
+        write(&elsewhere, "behind.txt", "x");
+        write(&elsewhere, "deeper/behind.txt", "x");
+        assert_eq!(
+            batches.gather(Duration::from_millis(1500)),
+            vec![],
+            "changes behind a link"
+        );
+        // The watcher is alive all the same.
+        write(&repo, "a.txt", "edited\n");
+        batches
+            .wait_for(Duration::from_secs(5), |batch| {
+                changed_location(batch, &key)
+            })
+            .expect("the edit is reported");
     }
 
     /// A tick made through the operations entry, the list read after it, and the watcher's

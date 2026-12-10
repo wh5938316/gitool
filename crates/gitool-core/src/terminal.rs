@@ -25,6 +25,10 @@
 //!   execute …?" first.
 //!
 //! None of this was tried for real by a test: a test never brings a terminal up.
+//!
+//! On macOS only: elsewhere [`launch`] refuses before writing anything (see `opener`). The
+//! rest (the choice, what is installed under a root, the plan, the script's text) is plain
+//! logic and works the same everywhere.
 
 use std::collections::hash_map::RandomState;
 use std::fs;
@@ -296,14 +300,16 @@ const SCRIPT_SUFFIX: &str = ".command";
 /// than [`STALE_AFTER`]) are deleted first; the one just handed over is not: the terminal
 /// runs it after `open` returns, and it deletes itself. Returns once `open` has handed it
 /// over, not when the session shows. In offline mode (`cargo test`, self-tests) it refuses
-/// before writing anything.
+/// before writing anything, and so it does off macOS, where there is no `open` to hand the
+/// script over with (`OpenError::Unsupported`).
 ///
 /// # Errors
-/// Fails in offline mode, when the script cannot be written, or when `open` fails.
+/// Fails in offline mode, off macOS, when the script cannot be written, or when `open` fails.
 pub fn launch(launch: &TerminalLaunch, dir: &Path) -> Result<(), TerminalError> {
     if crate::guard::active() {
         return Err(TerminalError::Offline);
     }
+    opener::macos_only()?;
     sweep(dir, SystemTime::now());
     let script = write_script(dir, &launch.command).map_err(TerminalError::Script)?;
     opener::open_in_terminal(&launch.app, &script).map_err(|error| {
@@ -408,7 +414,9 @@ fn sweep(dir: &Path, now: SystemTime) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
     use std::process::{Command, Stdio};
+    #[cfg(target_os = "macos")]
     use std::time::Instant;
 
     use super::*;
@@ -587,8 +595,15 @@ mod tests {
         );
     }
 
+    // Running the script as a terminal would, from here to the end, is tried on macOS only:
+    // the script hands over to zsh, the shell a Mac starts terminals in, which need not be
+    // installed elsewhere (the Linux machine these tests also run on has none), and terminals
+    // are only opened on macOS anyway (`launch` refuses elsewhere). What the script says is
+    // checked everywhere, above.
+
     /// A made-up `claude` that writes down where it ran, its arguments and
     /// `CLAUDE_CONFIG_DIR`, next to itself.
+    #[cfg(target_os = "macos")]
     fn fake_claude(path: &Path) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
@@ -607,6 +622,7 @@ mod tests {
     /// from nothing: the home folder and `ZDOTDIR` are made up, so no one's own rc files are
     /// read and no real `claude` is found; `PATH` is `bin` (where a made-up `claude` may be)
     /// and the system's folders; `SHELL` is zsh, as on a Mac by default. Waits at most 30 s.
+    #[cfg(target_os = "macos")]
     fn run_as_a_terminal_would(script: &Path, home: &Path, bin: &Path) {
         let mut child = Command::new(script)
             .env_clear()
@@ -636,6 +652,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     fn seen(bin: &Path) -> Vec<String> {
         fs::read_to_string(bin.join("seen"))
             .unwrap()
@@ -644,6 +661,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_script_resumes_the_session_where_it_ran_and_deletes_itself() {
         let scratch = scratch();
@@ -691,6 +709,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn claude_is_found_as_the_persons_shell_finds_it_through_an_alias() {
         let scratch = scratch();

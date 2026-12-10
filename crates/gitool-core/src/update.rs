@@ -177,10 +177,13 @@ pub fn bundle_of(executable: &Path) -> Option<PathBuf> {
 /// workflow built in (absent in a local build), `configured` whether the update key is in the
 /// app's configuration, `executable` this process's program (resolved, no symbolic links),
 /// `offline` whether this is a test or a self-test. Offline wins over everything, so that a
-/// self-test of a real release bundle checks nothing.
+/// self-test of a real release bundle checks nothing. App bundles are macOS's: off macOS no
+/// executable is in one, whatever its path looks like, so nothing there updates itself this
+/// way.
 ///
 /// # Errors
-/// Says why not, in this order: offline, local build, not configured, not in an app bundle.
+/// Says why not, in this order: offline, local build, not configured, not in an app bundle
+/// (always, off macOS).
 pub fn eligibility(
     repository: Option<&str>,
     configured: bool,
@@ -196,7 +199,11 @@ pub fn eligibility(
     if !configured {
         return Err(Ineligible::NotConfigured);
     }
-    let bundle = bundle_of(executable).ok_or(Ineligible::NotInAppBundle)?;
+    // Not a reason of its own: `Ineligible` is what the page words, and the page only ever
+    // runs on macOS.
+    let bundle = bundle_of(executable)
+        .filter(|_| cfg!(target_os = "macos"))
+        .ok_or(Ineligible::NotInAppBundle)?;
     Ok(Target {
         repository,
         bundle,
@@ -727,6 +734,7 @@ impl Rehearsal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use crate::testing::scratch;
 
     fn release(version: &str) -> UpdateRelease {
@@ -772,17 +780,25 @@ mod tests {
     #[test]
     fn eligibility_needs_a_release_build_with_the_key_in_a_bundle_and_not_offline() {
         let app = Path::new(APP);
-        let target = eligibility(Some("someone/something"), true, app, false).unwrap();
-        assert_eq!(target.bundle(), Path::new("/Applications/gitool.app"));
-        assert_eq!(target.executable(), app);
-        assert_eq!(
-            target.repository().manifest_url(),
-            "https://github.com/someone/something/releases/latest/download/latest.json"
-        );
-        assert_eq!(
-            target.repository().release_page(),
-            "https://github.com/someone/something/releases/latest"
-        );
+        if cfg!(target_os = "macos") {
+            let target = eligibility(Some("someone/something"), true, app, false).unwrap();
+            assert_eq!(target.bundle(), Path::new("/Applications/gitool.app"));
+            assert_eq!(target.executable(), app);
+            assert_eq!(
+                target.repository().manifest_url(),
+                "https://github.com/someone/something/releases/latest/download/latest.json"
+            );
+            assert_eq!(
+                target.repository().release_page(),
+                "https://github.com/someone/something/releases/latest"
+            );
+        } else {
+            // No app bundles off macOS, whatever the path looks like.
+            assert_eq!(
+                eligibility(Some("someone/something"), true, app, false),
+                Err(Ineligible::NotInAppBundle)
+            );
+        }
         let unbundled = Path::new("/repo/target/release/gitool");
         let cases = [
             (
@@ -832,6 +848,8 @@ mod tests {
         }
     }
 
+    // This and the next need a `Target`, which only exists on macOS (see `eligibility`).
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_writable_bundle_can_be_replaced_and_a_locked_one_cannot() {
         use std::os::unix::fs::PermissionsExt;
@@ -855,6 +873,7 @@ mod tests {
         assert_eq!(locked_bundle, Err(CannotReplace::NotWritable));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_translocated_bundle_cannot_be_replaced() {
         let program = Path::new(

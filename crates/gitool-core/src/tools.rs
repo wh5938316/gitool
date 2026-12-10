@@ -982,10 +982,7 @@ mod tests {
 
     /// Writes an executable script.
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
-        let path = dir.join(name);
-        std::fs::write(&path, body).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+        crate::testing::write_executable(&dir.join(name), body)
     }
 
     fn path_of(values: &[(String, Option<String>)]) -> Option<&str> {
@@ -1274,7 +1271,9 @@ mod tests {
     }
 
     /// A folder holding a fake git that reports `version`, and a PATH of only that folder
-    /// and `/bin` (which has no git on macOS, unlike `/usr/bin`).
+    /// and an empty one beside it. Not a system folder in its place: none is sure to hold no
+    /// git (`/bin` has none on macOS, but on a Linux system where `/bin` is a link to
+    /// `/usr/bin` it has the real one).
     fn fake_git(parent: &Path, name: &str, version: &str) -> (PathBuf, String) {
         let bin = parent.join(name);
         std::fs::create_dir_all(&bin).unwrap();
@@ -1283,7 +1282,9 @@ mod tests {
             "git",
             &format!("#!/bin/sh\necho 'git version {version}'\n"),
         );
-        let path = format!("{}:/bin", bin.display());
+        let empty = parent.join(format!("{name}-nothing"));
+        std::fs::create_dir_all(&empty).unwrap();
+        let path = format!("{}:{}", bin.display(), empty.display());
         (bin.join("git"), path)
     }
 

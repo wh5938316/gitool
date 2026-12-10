@@ -52,7 +52,9 @@ pub(crate) fn apply_git(command: &mut Command) {
 
 /// The folders offline mode treats as temporary: this process's temporary folder and `/tmp`,
 /// each as its canonical path (on macOS `/var/folders/...` and `/tmp` are links into
-/// `/private`).
+/// `/private`). The temporary folder is `$TMPDIR` when that is set: macOS sets one per user;
+/// on Linux it is usually unset (then `/tmp`), and a run that must keep its files elsewhere
+/// sets it to a folder of its own, never to a folder that holds real repositories.
 fn temporary_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     for root in [std::env::temp_dir(), PathBuf::from("/tmp")] {

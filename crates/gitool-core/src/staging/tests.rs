@@ -1743,10 +1743,7 @@ fn commit_now(repo: &Path, message: &str) -> (operations::Preview, RunResult, Ve
 }
 
 fn hook(repo: &Path, name: &str, body: &str) {
-    let path = repo.join(".git/hooks").join(name);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, body).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::testing::write_executable(&repo.join(".git/hooks").join(name), body);
 }
 
 fn output_text(events: &[RunEvent]) -> Vec<String> {
@@ -1973,8 +1970,7 @@ fn a_commit_is_signed_as_the_repository_says() {
     // A signing program that refuses: the commit is not made, and the preview said it would be
     // signed.
     let signer = scratch.path.join("refusing-gpg");
-    std::fs::write(&signer, "#!/bin/sh\necho 'no secret key' >&2\nexit 2\n").unwrap();
-    std::fs::set_permissions(&signer, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::testing::write_executable(&signer, "#!/bin/sh\necho 'no secret key' >&2\nexit 2\n");
     git(&repo, &["config", "commit.gpgsign", "true"]);
     git(&repo, &["config", "gpg.program", signer.to_str().unwrap()]);
     let operation = Operation::Commit {

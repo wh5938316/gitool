@@ -416,9 +416,8 @@ impl FakeGh {
     fn new(scratch: &Scratch) -> Self {
         let dir = scratch.path.join("fake-gh");
         std::fs::create_dir_all(dir.join("commits")).unwrap();
-        let program = dir.join("gh");
-        std::fs::write(
-            &program,
+        let program = crate::testing::write_executable(
+            &dir.join("gh"),
             r#"#!/bin/sh
 dir="$(cd "$(dirname "$0")" && pwd)"
 { for a in "$@"; do printf '%s\0' "$a"; done; printf '\n'; } >> "$dir/calls"
@@ -435,11 +434,7 @@ done
 printf '}}}\n'
 exit "$(cat "$dir/code" 2>/dev/null || echo 0)"
 "#,
-        )
-        .unwrap();
-        let mut permissions = std::fs::metadata(&program).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-        std::fs::set_permissions(&program, permissions).unwrap();
+        );
         Self { dir, program }
     }
 
