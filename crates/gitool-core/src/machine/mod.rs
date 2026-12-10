@@ -9,15 +9,18 @@
 //!
 //! What it does not own: whatever belongs to the computer in front of the person rather than to
 //! the machine with the repositories, which stays with the app (the clipboard, opening Finder, a
-//! browser or a terminal, updating the app, windows). It reaches the database only through
-//! [`Machine::with_store`], for the settings of that computer kept there (the terminal, automatic
-//! update checks).
+//! browser or a terminal, updating the app, windows). Two settings of that computer are kept in
+//! the database here, each behind a method of its own ([`Machine::terminal`],
+//! [`Machine::set_terminal`], [`Machine::set_auto_check`]); nothing else outside this module
+//! reaches the database.
 //!
 //! Its methods come in three groups, each a type of its own: [`Reads`] change no repository and
 //! nothing a person chose or wrote; [`Bookkeeping`] changes what a person chose or wrote on the
 //! machine (the list of repositories, the paths of git and gh); [`Operations`] change
 //! repositories. None of the three leads back to the others, so code handed only a [`Reads`]
-//! can change nothing.
+//! can change nothing. A fourth, [`Served`], is what the machine serves to another computer: some
+//! of the reads, with checkouts named by key rather than by folder, and some of the bookkeeping;
+//! nothing that changes a repository and nothing of the computer in front of the person.
 //!
 //! The environment git runs in is the process's own (`tools` keeps it process-wide, and every
 //! git call takes it from there): a `Machine` is a value, but one process has one machine that
@@ -31,6 +34,7 @@ mod environment;
 mod gate;
 mod operations;
 mod reads;
+mod served;
 #[cfg(test)]
 mod tests;
 
@@ -45,14 +49,16 @@ use crate::github::PullRequestCache;
 use crate::process::Cancel;
 use crate::sessions::{ScanLimits, ScanStatus, Schedule, SessionIndexer};
 use crate::store::{self, Store};
+use crate::terminal::{self, TerminalApp};
 use crate::tools;
-use crate::update::RunningOperation;
+use crate::update::{self, RunningOperation};
 use crate::watch::{ChangeBatch, WatchedRepository, Watcher};
 
 pub use bookkeeping::Bookkeeping;
 pub use gate::OperationsHeld;
 pub use operations::Operations;
 pub use reads::Reads;
+pub use served::{Checkout, Served};
 
 /// How a machine starts.
 #[derive(Debug, Clone)]
@@ -254,18 +260,37 @@ impl Machine {
         OperationsHeld::new(&self.inner)
     }
 
-    /// Runs `work` with the database, for the settings of the computer in front of the person
-    /// that the app keeps there (the terminal, automatic update checks). A machine asked from
-    /// elsewhere never offers this.
+    /// The terminal sessions started in a terminal are resumed in: a setting of the computer in
+    /// front of the person, which the app keeps in this machine's database. What a machine
+    /// serves to elsewhere never offers it (see [`Served`]).
     ///
     /// # Errors
-    /// Fails when the database cannot be opened, is unusable after an earlier failure, or when
-    /// `work` fails.
-    pub fn with_store<T>(
-        &self,
-        work: impl FnOnce(&mut Store) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.inner.with_store(work)
+    /// Fails when the database cannot be opened or read.
+    pub fn terminal(&self) -> Result<TerminalApp, String> {
+        self.inner
+            .with_store(|store| terminal::chosen(store).map_err(|error| error.to_string()))
+    }
+
+    /// Chooses that terminal; see [`Machine::terminal`].
+    ///
+    /// # Errors
+    /// Fails when the database cannot be opened or written.
+    pub fn set_terminal(&self, chosen: TerminalApp) -> Result<(), String> {
+        self.inner
+            .with_store(|store| terminal::choose(store, chosen).map_err(|error| error.to_string()))
+    }
+
+    /// Turns automatic update checks on or off: a setting of the computer in front of the person,
+    /// like [`Machine::terminal`].
+    ///
+    /// # Errors
+    /// Fails when the database cannot be opened or written.
+    pub fn set_auto_check(&self, on: bool) -> Result<(), String> {
+        self.inner.with_store(|store| {
+            store
+                .set_setting(update::AUTO_CHECK_SETTING, update::auto_check_value(on))
+                .map_err(|error| error.to_string())
+        })
     }
 }
 

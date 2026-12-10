@@ -23,10 +23,10 @@ use gitool_core::sessions::{
 };
 use gitool_core::staging::Uncommitted;
 use gitool_core::status::LocationStatus;
-use gitool_core::store::{self, BranchNote, Store};
+use gitool_core::store::{self, BranchNote};
 use gitool_core::terminal::{self, TerminalApp, TerminalChoice};
 use gitool_core::tools::{self, Tool, ToolsReport};
-use gitool_core::update::{Rehearsal, RestartAnswer, UpdateInfo, UpdateState, auto_check_value};
+use gitool_core::update::{Rehearsal, RestartAnswer, UpdateInfo, UpdateState};
 use gitool_core::watch::{ChangeBatch, WatchStatus};
 use tauri::Manager;
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
@@ -48,16 +48,6 @@ where
 /// what was read from GitHub, the operations running now (see `gitool_core::machine`).
 fn machine(app: &tauri::AppHandle) -> Machine {
     app.state::<Machine>().inner().clone()
-}
-
-/// Runs `work` with the database, off the async runtime's threads: only for the settings of
-/// the computer in front of the person kept there (the terminal, automatic update checks).
-async fn with_store<T: Send + 'static>(
-    app: tauri::AppHandle,
-    work: impl FnOnce(&mut Store) -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    let machine = machine(&app);
-    blocking(move || machine.with_store(work)).await
 }
 
 #[tauri::command]
@@ -234,15 +224,8 @@ async fn update_restart(app: tauri::AppHandle) -> Result<RestartAnswer, String> 
 /// Turns automatic update checks on or off, and keeps the choice.
 #[tauri::command]
 async fn update_auto_set(app: tauri::AppHandle, on: bool) -> Result<(), String> {
-    with_store(app.clone(), move |store| {
-        store
-            .set_setting(
-                gitool_core::update::AUTO_CHECK_SETTING,
-                auto_check_value(on),
-            )
-            .map_err(|error| error.to_string())
-    })
-    .await?;
+    let machine = machine(&app);
+    blocking(move || machine.set_auto_check(on)).await?;
     app.state::<update::Updates>().set_auto(on);
     Ok(())
 }
@@ -678,8 +661,7 @@ async fn session_open(app: tauri::AppHandle, session: i64) -> Result<SessionOpen
     let (opening, chosen) = blocking(move || {
         let opening = machine.reads().session_opening(session)?;
         // The terminal chosen is this computer's setting, not the machine's.
-        let chosen = machine
-            .with_store(|store| terminal::chosen(store).map_err(|error| error.to_string()))?;
+        let chosen = machine.terminal()?;
         Ok::<_, String>((opening, chosen))
     })
     .await?;
@@ -717,8 +699,10 @@ async fn session_open(app: tauri::AppHandle, session: i64) -> Result<SessionOpen
 /// installed (looked for now, not at startup).
 #[tauri::command]
 async fn terminal_info(app: tauri::AppHandle) -> Result<TerminalChoice, String> {
-    with_store(app, |store| {
-        terminal::choice(store, &installed_terminals()).map_err(|error| error.to_string())
+    let machine = machine(&app);
+    blocking(move || {
+        let chosen = machine.terminal()?;
+        Ok::<_, String>(terminal::choice(chosen, &installed_terminals()))
     })
     .await
 }
@@ -729,9 +713,11 @@ async fn terminal_set(
     app: tauri::AppHandle,
     terminal: TerminalApp,
 ) -> Result<TerminalChoice, String> {
-    with_store(app, move |store| {
-        terminal::choose(store, terminal).map_err(|error| error.to_string())?;
-        terminal::choice(store, &installed_terminals()).map_err(|error| error.to_string())
+    let machine = machine(&app);
+    blocking(move || {
+        machine.set_terminal(terminal)?;
+        let chosen = machine.terminal()?;
+        Ok::<_, String>(terminal::choice(chosen, &installed_terminals()))
     })
     .await
 }

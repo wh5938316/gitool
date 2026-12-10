@@ -823,8 +823,11 @@ What belongs to the computer in front of the person stays in the shell: the clip
 Finder, a browser, a session's app or a terminal (where to is looked up by the machine from a
 session's key or a pull request's number, never taken from the page), updating the app, the
 windows and the self-tests. That computer's two settings (the terminal, automatic update
-checks) are kept in the same database, through `Machine::with_store`. A helper on another
-machine is to run the same `Machine` there.
+checks) are kept in the same database, each behind methods of its own (`Machine::terminal`,
+`set_terminal`, `set_auto_check`); nothing else reaches the database from outside the machine.
+A helper on another machine is to run the same `Machine` there, handing on only `Served`: some
+of the reads, with a checkout named by its key (its path exactly as git lists it) instead of a
+folder, and some of the bookkeeping, with nothing that changes a repository.
 
 ## Requirements
 

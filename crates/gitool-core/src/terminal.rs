@@ -193,13 +193,12 @@ pub struct TerminalChoice {
     pub terminals: Vec<TerminalOption>,
 }
 
-/// The chosen terminal, and every terminal with whether it is installed.
-///
-/// # Errors
-/// Fails when SQLite cannot be read.
-pub fn choice(store: &Store, installed: &Installed) -> Result<TerminalChoice, StoreError> {
-    Ok(TerminalChoice {
-        chosen: chosen(store)?,
+/// The terminal `chosen` (as [`chosen`] read it), and every terminal with whether it is
+/// installed.
+#[must_use]
+pub fn choice(chosen: TerminalApp, installed: &Installed) -> TerminalChoice {
+    TerminalChoice {
+        chosen,
         terminals: TerminalApp::ALL
             .into_iter()
             .map(|terminal| {
@@ -212,7 +211,7 @@ pub fn choice(store: &Store, installed: &Installed) -> Result<TerminalChoice, St
                 }
             })
             .collect(),
-    })
+    }
 }
 
 /// Why a session could not be handed to a terminal. Short, and never with the session's
@@ -442,7 +441,7 @@ mod tests {
         bundle(&scratch.path, TerminalApp::Ghostty, false);
         let installed = Installed::look(&scratch.path);
         let store = Store::open_in_memory().unwrap();
-        let listed = choice(&store, &installed).unwrap();
+        let listed = choice(chosen(&store).unwrap(), &installed);
         assert_eq!(listed.chosen, TerminalApp::Terminal);
         assert_eq!(
             listed

@@ -97,7 +97,7 @@ pub struct FilePick {
 }
 
 /// Why a file can only be staged or unstaged whole.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum WholeReason {
@@ -124,7 +124,7 @@ pub enum WholeReason {
 }
 
 /// A file only staged or unstaged whole: why, as a reason and in words.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct WholeFile {
@@ -133,7 +133,7 @@ pub struct WholeFile {
 }
 
 /// How much of a file is staged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum Staged {
@@ -143,7 +143,7 @@ pub enum Staged {
 }
 
 /// A text file's changed lines, and how many of them are staged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct LineCounts {
@@ -155,7 +155,7 @@ pub struct LineCounts {
 }
 
 /// A permission change (`100644` to `100755`, say), and whether it is staged.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ModeChange {
@@ -165,7 +165,7 @@ pub struct ModeChange {
 }
 
 /// Line numbers `first..=last`, counting from 1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct LineRange {
@@ -175,7 +175,7 @@ pub struct LineRange {
 
 /// The staged lines of a file: removed lines by their number in HEAD's version, added lines
 /// by theirs in the working tree's.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct StagedRanges {
@@ -185,7 +185,7 @@ pub struct StagedRanges {
 
 /// One file of the uncommitted changes, in the order of the uncommitted diff (git's files,
 /// then the untracked ones).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct UncommittedFile {
@@ -216,7 +216,7 @@ pub struct UncommittedFile {
 /// A change staged that the uncommitted diff does not show, because the file no longer has it
 /// (staged, then changed back; added to the index, then deleted from the folder). A commit
 /// would include it as staged.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct HiddenChange {
@@ -228,7 +228,7 @@ pub struct HiddenChange {
 }
 
 /// A checkout's uncommitted changes and what of them is staged.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Uncommitted {

@@ -45,7 +45,7 @@ pub struct BaseBranch {
 }
 
 /// A branch's upstream and how far apart the two are.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Upstream {
@@ -73,7 +73,7 @@ pub fn follows_own_name(branch: &str, remote: &str, merge_ref: &str) -> bool {
 }
 
 /// How a branch stands against the base branch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct BaseComparison {
@@ -89,7 +89,7 @@ pub struct BaseComparison {
 }
 
 /// How a branch is known to be merged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum MergedBy {
@@ -103,7 +103,7 @@ pub enum MergedBy {
 }
 
 /// One local branch.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Branch {

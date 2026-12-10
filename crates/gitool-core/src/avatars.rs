@@ -109,7 +109,7 @@ pub struct CommitAvatarAsk {
 }
 
 /// What is known of a person's picture.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -128,7 +128,7 @@ pub enum CommitAvatar {
 }
 
 /// The answer for one address, as the page asked it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CommitAvatarAnswer {

@@ -29,8 +29,10 @@ rustix = { version = "1.1.6", features = ["fs"] }
 # Bundled SQLite: the app does not depend on whatever libsqlite3 the system has.
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
-# Agent session records (JSONL) and the scan-root setting.
-serde_json = "1.0.154"
+# Agent session records (JSONL) and the scan-root setting; the answers a machine serves to
+# another computer. `float_roundtrip` reads a number back as exactly the one written (the
+# timings in answers, `gitMs` and the like): without it the last digit can change on the way.
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 thiserror = "2.0.21"
 ts-rs = "12.0.1"
 # Reading the head of Codex rollouts kept as `.jsonl.zst` (see src/sessions/scan.rs): only

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::branch::{self, BaseBranch, Branch};
@@ -14,7 +14,7 @@ use crate::store::{Registration, RepositoryRecord, Store, StoreError};
 use crate::worktree::{self, Location};
 
 /// A registered repository, as the page sees it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Repository {
@@ -77,7 +77,7 @@ pub enum AddError {
 }
 
 /// What adding a folder did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum AddOutcome {
@@ -89,7 +89,7 @@ pub enum AddOutcome {
 }
 
 /// The result of adding a folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Added {
@@ -192,7 +192,7 @@ pub fn list_archived(store: &Store) -> Result<Vec<Repository>, StoreError> {
 }
 
 /// One location and its uncommitted-change counts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct LocationOverview {
@@ -205,7 +205,7 @@ pub struct LocationOverview {
 }
 
 /// What the branch list shows for one repository, read live from git.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct RepositoryOverview {

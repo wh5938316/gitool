@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::tools::{IMPORTED_VARIABLES, ManualPaths, Remembered, Tool};
@@ -185,7 +185,7 @@ pub enum Registration {
 const RECORD_COLUMNS: &str = "id, path, name, added_at, position, archived_at";
 
 /// What a person wrote about a branch.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct BranchNote {

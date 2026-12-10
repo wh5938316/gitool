@@ -217,7 +217,7 @@ impl ChangeStatus {
 }
 
 /// One changed file, without its content.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ChangedFile {
@@ -592,7 +592,7 @@ impl Default for PatchStreamOptions {
 }
 
 /// A file that was sent as its header only because it was over the size limit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct TruncatedFile {
@@ -606,7 +606,7 @@ pub struct TruncatedFile {
 }
 
 /// What a finished patch stream amounted to.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct PatchStreamSummary {

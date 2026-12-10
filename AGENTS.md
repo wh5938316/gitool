@@ -5,8 +5,8 @@
 ## 分层
 
 - `crates/gitool-core`：git、会话、存储的全部逻辑。**不能依赖 Tauri**，这样不开窗口也能测。
-- `crates/gitool-core/src/machine`：一台机器的核心（`Machine`，2026-12-09 起；以后远端机器上的助手用的也是它）。数据库、文件监听、会话索引、读到的 PR 和头像、正在跑的操作和重启要等的闸门、启动时问登录 shell，都归它。方法分三组，互相拿不到：`reads()` 不改仓库、也不改人定下和写下的东西（按 id 寻址的仓库在已归档或目录不在时一律拒绝，说的是同一句话；页面已经在看的检出按文件夹寻址；补丁只交字节，不走 JSON）；`bookkeeping()` 改登记的仓库、分支的备注、会话的手动绑定、扫描根和 git、gh 的路径；`operations()` 改仓库。一个进程只有一个 `Machine` 去问登录 shell（`EnvironmentStart::Resolve`），测试一律用 `Inherit`。
-- `src-tauri`：薄壳。只 `manage` 一个 `Machine`，命令只做参数转换和转发，值得测试的东西都放进核心 crate。剪贴板、Finder、浏览器、终端、应用更新、窗口属于“面前这台电脑”，留在外壳；这台电脑的设置（终端、自动检查更新）经 `Machine::with_store` 读写，只在四处用：`terminal_info`、`terminal_set`、`session_open` 读终端的选择、`update_auto_set`（另外 `Updates::new` 启动时用 `store::setting_in` 自己开只读连接）。别处要碰库，就给 `Machine` 加方法；`with_store` 拿到的是整个库，远端的请求绝不能走到它。
+- `crates/gitool-core/src/machine`：一台机器的核心（`Machine`，2026-12-09 起；以后远端机器上的助手用的也是它）。数据库、文件监听、会话索引、读到的 PR 和头像、正在跑的操作和重启要等的闸门、启动时问登录 shell，都归它。方法分三组，互相拿不到：`reads()` 不改仓库、也不改人定下和写下的东西（按 id 寻址的仓库在已归档或目录不在时一律拒绝，说的是同一句话；页面已经在看的检出按文件夹寻址；补丁只交字节，不走 JSON）；`bookkeeping()` 改登记的仓库、分支的备注、会话的手动绑定、扫描根和 git、gh 的路径；`operations()` 改仓库。交给别的电脑的是第四个面 `Served`（`machine/served.rs`），而且只有它：白名单里的读（检出按 key 寻址，key 是 `Location.path` 的原文，对着 `git worktree list` 逐字匹配并且要有工作区，不当路径解析；提交记录和提交之间的 diff 只按仓库 id，用登记的路径）和允许的改记录（登记、归档、恢复、删除仓库，备注，会话的手动绑定，扫描根）。它上面没有改仓库的面、工具路径、打开会话或目录、这台电脑的设置，只能由核心自己构造；给远端加能力就是给它加方法，不要把 `Machine` 或别的面交出去。一个进程只有一个 `Machine` 去问登录 shell（`EnvironmentStart::Resolve`），测试一律用 `Inherit`。
+- `src-tauri`：薄壳。只 `manage` 一个 `Machine`，命令只做参数转换和转发，值得测试的东西都放进核心 crate。剪贴板、Finder、浏览器、终端、应用更新、窗口属于“面前这台电脑”，留在外壳；这台电脑的两项设置经 `Machine` 上各自的方法读写：`terminal()`、`set_terminal()`（`terminal_info`、`terminal_set`、`session_open` 用）和 `set_auto_check()`（`update_auto_set` 用）；另外 `Updates::new` 启动时用 `store::setting_in` 自己开只读连接。`Machine` 没有通用的碰库的口子（2026-12-09 收掉的），别处要碰库，就给 `Machine` 加专门的方法。
 - `src/lib/backend.ts`：页面调后端的唯一入口，每个命令一个带类型的函数。新增或删除命令时，`src-tauri/src/lib.rs` 的 `generate_handler!` 和这里要一起改，`tests/backend-commands.test.ts` 会检查。
 - `src/lib/bindings`：`cargo test` 用 ts-rs 生成的类型，不要手改。给传到页面的 Rust 类型加 `#[derive(TS)]` 和 `#[ts(export)]`。类型名在整个工作区里必须唯一：生成的文件按类型名命名，同名的会互相覆盖（更新模块的 `Step` 就盖掉过操作模块的 `Step.ts`，所以它叫 `UpdateStep`）。
 
@@ -282,7 +282,13 @@ node bench/launch.mjs ping
   - 时序变了的地方（持锁的范围和锁序没变）：环境线程在 `Machine::start` 里起，比以前早一点；进闸门、增删和归档仓库之后同步监听名单、改工具路径之后的重读、操作的查路径和执行、会话的计数和列表，都从异步线程或分开的几个任务合进了同一个阻塞任务；`operation_run` 登记“可取消”也在阻塞任务里，所以任务被调度之前到的取消会晚一小段才起作用；`session_open` 分两次持锁（先读去向、再读终端的选择）；会话用到的 home 在 `Machine::start` 时取一次，不再每次请求都取。
   - 只有源码依据、窗口里没走过的：有操作在跑时重启答“忙”；安装失败之后重开监听；拒绝同一进程里第二个问登录 shell 的 `Machine`（只测了那个标记）；按路径的读给出的错误文字和以前逐字相同（两边是同一个 `to_string()`，没有逐条比）。`set_tool_path` 在同一进程里做不了单测（会把环境装进进程级的全局量），只靠 `tools` 自测。
   - 页面要是在 `manage(machine)` 之前就调到命令会 panic；第二轮起所有命令都是这样（`ping`、`tools_info` 和按路径的读以前不依赖托管的状态）。窗口仍然先于它建（`create_windows` 是 `setup` 的第一句）。读源码看，IPC 在主线程上收，而 `setup` 运行期间占着主线程，多半到不了；没见过，也没有证明。
-  - 按路径的读仍然接受任意文件夹（和以前的命令一样）。给远端用之前要改成按（仓库 id，检出的 key）寻址，由那一侧自己解析路径并核对；通用的 `Machine::with_store` 也要在做协议之前收成两个窄的方法。
+  - 本机的按路径的读仍然接受任意文件夹（和以前的命令一样）；交给远端的是 `Served`，按（仓库 id，检出的 key）寻址。
+- 协议和助手（远端仓库的第四步，2026-12-09 起）：
+  - A 轮（核心的准备）做完：`Served` 和按 key 找检出、通用的碰库口子收成三个方法、协议要传的 60 个回答类型加了 `Deserialize`（只动了 derive，生成的类型文件和 JSON 一字不变）。验证各一遍都通过：`pnpm check`、构建、`ping`、`ui`、`sessions-ui`、`update` 四项自测、核心在那台 Linux 服务器上的测试（472 项）和 clippy。别的自测没有在这个构建上跑过。
+  - **核心的 `serde_json` 开了 `float_roundtrip`**（读回来的小数和写出去的逐位相同；不开的话计时字段的最后一位可能变）。feature 在整个工作区合并，所以应用的二进制也带着它：解析小数慢一些、更准，输出不变。会话扫描跳过不认识的字段时不解析数字，推断不受影响；**没有量过首次扫描的时间**，哪天觉得扫描变慢先看这里（`examples/sessions.rs scan`）。
+  - “写出去、读回来、再写出去不变”的测试用的是合成仓库上真实的回答加手列的枚举取值。没有经过往返的形状：有手动绑定的会话、带图片的头像、非空的 PR、`HiddenChange`、扫描进行中的进度、有冲突的状态条目、Desktop 和 Codex 起的会话。
+  - 时序：`terminal_info` 先读选择、放开锁，再探测装了哪些终端（以前是持着锁探测）；`terminal_set` 分两次持锁（写、读）。
+  - 检出的 key 逐字匹配：worktree 被移动或 `repair` 之后旧 key 被拒，要重读概览；每个按检出的读多起一次 `git worktree list`，没有量过。
 - 截图工具、单屏和锁屏（2026-12-09）：
   - 指定目标的拍摄在窗口里验证过一轮（只有一块屏）：`--shot` 拍的设置页三张、`git-missing` 一张和整套里的同名图逐像素相同（只被依赖的段只做交接，结果等价），同样的目标拍两次逐字节相同，不带新参数的 `--only main` 文件名和张数不变。实测：只拍一张约 5 秒，设置页那三张 27 秒，`--only main` 57 秒，整套约 195 秒；时间花在走到目标之前的步骤和每张拍前的等待上（约 0.27 秒一张），拍照本身约 50 ms 一张。
   - 没在窗口里验证的：中途没启动、作废时的收尾（只有单测和不开窗口的注入）；`--shot` 加 `--language zh-Hans`；整套正常跑完时清掉旧名字。小毛病：输出里 “1 pictures” 单复数不对；没有差异时不生成 `changed/`。

@@ -76,7 +76,7 @@ impl CommitRange {
 }
 
 /// A person a commit names: its author, or someone a `Co-authored-by` trailer names.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CommitPerson {
@@ -110,7 +110,7 @@ impl CommitPerson {
 }
 
 /// One trailer of a commit's message, as git reads it (a folded value on one line).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CommitTrailer {
@@ -120,7 +120,7 @@ pub struct CommitTrailer {
 }
 
 /// One commit as a row shows it, with what its hover card needs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CommitSummary {
@@ -159,7 +159,7 @@ pub struct CommitSummary {
 
 /// What "not pushed" is measured against: where a push of the branch would go, as the push
 /// operation's preview decides it (`operations::inspect`'s `push_state`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct PushTarget {
@@ -168,7 +168,7 @@ pub struct PushTarget {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum PushTargetKind {
@@ -185,7 +185,7 @@ pub enum PushTargetKind {
 }
 
 /// A page of commits, newest first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CommitPage {
@@ -200,7 +200,7 @@ pub struct CommitPage {
 }
 
 /// One commit, for its own view: as a row has it, and its whole message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CommitDetails {

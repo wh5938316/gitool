@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 
 use notify::event::{MetadataKind, ModifyKind};
 use notify::{EventKind, PathOp, RecommendedWatcher, Watcher as _};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::git::{self, GitError};
@@ -74,7 +74,7 @@ pub struct WatchedRepository {
 }
 
 /// What changed in one repository.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct RepositoryChange {
@@ -94,7 +94,7 @@ pub struct RepositoryChange {
 }
 
 /// A checkout whose index alone changed, and the stamp of what it holds now.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct IndexOnly {
@@ -104,7 +104,7 @@ pub struct IndexOnly {
 }
 
 /// One report: everything that changed since the last.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ChangeBatch {
@@ -129,7 +129,7 @@ impl ChangeBatch {
 }
 
 /// How many changes were reported for one repository since the watcher started.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ReportedChanges {
@@ -139,7 +139,7 @@ pub struct ReportedChanges {
 }
 
 /// What the watcher is doing, for Settings and the self-test.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct WatchStatus {
@@ -169,7 +169,7 @@ pub struct WatchStatus {
 
 /// One problem the watcher met, with the paths its message names and what each one is, so
 /// that the page shortens each the way it shortens that kind of path everywhere else.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct WatchProblem {
@@ -179,7 +179,7 @@ pub struct WatchProblem {
 }
 
 /// A path in a message, and what is at it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct NamedPath {
@@ -187,7 +187,7 @@ pub struct NamedPath {
     pub kind: PathKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum PathKind {

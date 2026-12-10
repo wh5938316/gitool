@@ -61,7 +61,7 @@ pub enum SessionSource {
 }
 
 /// Where "Open session" opens a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum OpenWith {
@@ -102,7 +102,7 @@ pub struct SessionRoot {
 }
 
 /// A root as the settings page shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SessionRootStatus {
@@ -112,7 +112,7 @@ pub struct SessionRootStatus {
 }
 
 /// The roots in use.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SessionRoots {
@@ -123,7 +123,7 @@ pub struct SessionRoots {
 
 /// What one scan skipped or could not use, by kind. Counts only: never a path or anything a
 /// record said.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SkipCounts {
@@ -154,7 +154,7 @@ pub struct SkipCounts {
 }
 
 /// What a scan did with one source's roots.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SourceScan {
@@ -201,7 +201,7 @@ impl SourceScan {
 }
 
 /// What one scan did.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ScanSummary {
@@ -221,7 +221,7 @@ pub struct ScanSummary {
 }
 
 /// Where a running scan is.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ScanProgress {
@@ -234,7 +234,7 @@ pub struct ScanProgress {
 }
 
 /// The background indexer's state, for the page.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ScanStatus {
@@ -250,7 +250,7 @@ pub struct ScanStatus {
 }
 
 /// A branch a session was assigned to by hand.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SessionBinding {
@@ -260,7 +260,7 @@ pub struct SessionBinding {
 }
 
 /// One session, as a list of sessions shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SessionInfo {
@@ -306,7 +306,7 @@ pub struct SessionInfo {
 }
 
 /// One session in a group, with when it was there.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SessionEntry {
@@ -320,7 +320,7 @@ pub struct SessionEntry {
 }
 
 /// The sessions of one branch or one location.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SessionGroup {
@@ -336,7 +336,7 @@ pub struct SessionGroup {
 }
 
 /// A repository's sessions, by branch and by location.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct RepositorySessions {

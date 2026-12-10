@@ -60,7 +60,7 @@ pub const FALLBACK_DIRECTORIES: &[&str] = &[
 ];
 
 /// Where the PATH that child processes get came from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export)]
 pub enum PathSource {
@@ -109,7 +109,7 @@ impl Tool {
 }
 
 /// What is known about one tool.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ToolStatus {
@@ -161,7 +161,7 @@ impl ManualPaths {
 
 /// What the page shows about the environment: where PATH came from, its directories, and
 /// each tool.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ToolsReport {
