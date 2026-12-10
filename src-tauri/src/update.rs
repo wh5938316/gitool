@@ -14,10 +14,11 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gitool_core::guard;
+use gitool_core::machine::Machine;
 use gitool_core::store;
 use gitool_core::update::{
-    self, Event, Ineligible, Rehearsal, Replaceable, Repository, RestartAnswer, RunningOperation,
-    Target, UpdateFailReason, UpdateFailure, UpdateInfo, UpdateRelease, UpdateState, UpdateStep,
+    self, Event, Ineligible, Rehearsal, Replaceable, Repository, RestartAnswer, Target,
+    UpdateFailReason, UpdateFailure, UpdateInfo, UpdateRelease, UpdateState, UpdateStep,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
@@ -75,8 +76,6 @@ pub struct Updates {
     inner: Mutex<Inner>,
     /// Wakes the schedule when automatic checks are turned on or off.
     wake: Condvar,
-    /// The operations running now; a restart waits for none (see [`Updates::enter`]).
-    busy: Mutex<Busy>,
 }
 
 struct Inner {
@@ -91,26 +90,6 @@ struct Inner {
     /// Self-tests: what checks and downloads do instead.
     rehearsal: Rehearsal,
     rehearsed_repository: Option<Repository>,
-}
-
-#[derive(Default)]
-struct Busy {
-    next: u64,
-    running: Vec<(u64, RunningOperation)>,
-}
-
-/// An operation running, from [`Updates::enter`] until dropped.
-pub struct Running<'a> {
-    updates: &'a Updates,
-    id: u64,
-}
-
-impl Drop for Running<'_> {
-    fn drop(&mut self) {
-        locked(&self.updates.busy)
-            .running
-            .retain(|(id, _)| *id != self.id);
-    }
 }
 
 impl Updates {
@@ -144,7 +123,6 @@ impl Updates {
                 rehearsed_repository: None,
             }),
             wake: Condvar::new(),
-            busy: Mutex::new(Busy::default()),
         }
     }
 
@@ -172,17 +150,6 @@ impl Updates {
     fn step(&self, event: Event) -> bool {
         let mut inner = self.lock();
         self.advance(&mut inner, event)
-    }
-
-    /// Marks an operation that changes a repository as running until the result is dropped.
-    /// Waits while a restart is installing, which then ends the process: an operation is
-    /// never cut off halfway, and none starts under an install.
-    pub fn enter(&self, operation: RunningOperation) -> Running<'_> {
-        let mut busy = locked(&self.busy);
-        busy.next += 1;
-        let id = busy.next;
-        busy.running.push((id, operation));
-        Running { updates: self, id }
     }
 
     pub fn info(&self, version: String) -> UpdateInfo {
@@ -403,27 +370,17 @@ async fn download(app: AppHandle) {
     }
 }
 
-/// Installs the downloaded update and restarts, when nothing is running that a restart would
-/// cut off. `stop_watching` is called just before installing, `start_watching` when installing
-/// failed and the app goes on.
-pub fn restart(
-    app: &AppHandle,
-    stop_watching: impl FnOnce(),
-    start_watching: impl FnOnce(),
-) -> RestartAnswer {
+/// Installs the downloaded update and restarts, when no operation is running on `machine` that
+/// a restart would cut off. The file watcher stops just before installing and starts again when
+/// installing failed and the app goes on.
+pub fn restart(app: &AppHandle, machine: &Machine) -> RestartAnswer {
     let updates = app.state::<Updates>();
     // Held to the end: an operation asked for meanwhile waits, and never starts if the app
     // restarts.
-    let busy = locked(&updates.busy);
-    if !busy.running.is_empty() {
-        return RestartAnswer::Busy {
-            operations: busy
-                .running
-                .iter()
-                .map(|(_, operation)| *operation)
-                .collect(),
-        };
-    }
+    let held = match machine.hold_operations() {
+        Ok(held) => held,
+        Err(operations) => return RestartAnswer::Busy { operations },
+    };
     let mut inner = updates.lock();
     if !matches!(inner.state, UpdateState::Ready { .. }) {
         return RestartAnswer::NotReady;
@@ -446,13 +403,13 @@ pub fn restart(
     };
     updates.advance(&mut inner, Event::InstallStarted);
     drop(inner);
-    stop_watching();
+    held.stop_watching();
     match install(&replaceable, &found, &bytes) {
         Ok(()) => app.restart(),
         Err(error) => {
             updates.step(failure(UpdateStep::Install, &error));
-            start_watching();
-            drop(busy);
+            held.start_watching();
+            drop(held);
             RestartAnswer::Failed
         }
     }

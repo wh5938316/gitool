@@ -5,43 +5,28 @@ mod selftest;
 mod update;
 mod worker_policy;
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
-use gitool_core::avatars::{Avatars, CommitAvatarAnswer, CommitAvatarAsk};
+use gitool_core::avatars::{CommitAvatarAnswer, CommitAvatarAsk};
 use gitool_core::commits::{self, CommitDetails, CommitPage, CommitRange};
 use gitool_core::diff::{self, ChangedFile, DiffTarget, PatchStreamOptions, PatchStreamSummary};
-use gitool_core::github::{PullRequestCache, RefreshReason, RepositoryPullRequests};
-use gitool_core::operations::{
-    self, Cancel, Context, Operation, Preview, PreviewAnswer, RunEvent, RunResult, Snapshot,
-};
+use gitool_core::github::{RefreshReason, RepositoryPullRequests};
+use gitool_core::machine::{EnvironmentStart, Machine, MachineConfig};
+use gitool_core::operations::{Operation, Preview, PreviewAnswer, RunEvent, RunResult, Snapshot};
 use gitool_core::repository::{self, Added, Repository, RepositoryOverview};
 use gitool_core::sessions::{
-    self, OpenWith, RepositorySessions, ScanLimits, ScanStatus, Schedule, SessionIndexer,
-    SessionOpened, SessionRoot, SessionRoots,
+    self, OpenWith, RepositorySessions, ScanLimits, ScanStatus, Schedule, SessionOpened,
+    SessionRoot, SessionRoots,
 };
 use gitool_core::staging::{self, Uncommitted};
 use gitool_core::status::{self, LocationStatus};
 use gitool_core::store::{self, BranchNote, Store};
 use gitool_core::terminal::{self, TerminalApp, TerminalChoice};
-use gitool_core::tools::{self, Resolution, Tool, ToolsReport};
-use gitool_core::update::{
-    Rehearsal, RestartAnswer, RunningOperation, UpdateInfo, UpdateState, auto_check_value,
-};
-use gitool_core::watch::{ChangeBatch, WatchStatus, WatchedRepository, Watcher};
+use gitool_core::tools::{self, Tool, ToolsReport};
+use gitool_core::update::{Rehearsal, RestartAnswer, UpdateInfo, UpdateState, auto_check_value};
+use gitool_core::watch::{ChangeBatch, WatchStatus};
 use tauri::Manager;
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
-
-/// The first session scan waits this long, so that it does not compete with the first
-/// page load and its git calls.
-const SESSION_SCAN_AFTER_START: Duration = Duration::from_secs(3);
-/// Sessions are scanned again this long after the last scan, so that records are indexed
-/// before the agents clean them up even while the window stays in the background.
-const SESSION_SCAN_EVERY: Duration = Duration::from_secs(10 * 60);
-/// Regaining focus scans again when the last scan started at least this long ago.
-const SESSION_SCAN_ON_FOCUS: Duration = Duration::from_secs(30);
 
 /// Runs blocking work (a git process, a database query) off the async runtime's threads
 /// and turns any error into the text the page shows.
@@ -56,162 +41,10 @@ where
         .map_err(|error| error.to_string())
 }
 
-/// The database, opened on first use: a launch that never needs it (the ping
-/// self-test, for one) never creates it. And the file watcher, with the page's
-/// subscription to what it reports.
-struct AppState {
-    data_dir: PathBuf,
-    store: OnceLock<Result<Arc<Mutex<Store>>, String>>,
-    /// Whether the login shell's answer is kept for the next launch: not in a self-test's
-    /// throwaway data folder, which is deleted when it ends.
-    remembers_environment: bool,
-    /// Started once the tool environment is known (it runs git).
-    watcher: Mutex<Option<Watcher>>,
-    /// Where the watcher's batches go; replaced when the page subscribes again (a reload).
-    /// Also says whether the environment changed after startup, so that a page subscribing
-    /// after that change still hears of it.
-    subscriber: Arc<Mutex<Subscriber>>,
-    /// Scans the agents' session records in the background, on a connection of its own.
-    sessions: SessionIndexer,
-    /// Pull requests last read from GitHub, per repository; in memory only.
-    pull_requests: PullRequestCache,
-    /// What GitHub said of the pictures of commits' people, kept in a file of its own in the
-    /// data folder (never the database), read on first use.
-    avatars: Avatars,
-    /// How to stop the operations running now, by the id the page gave each run.
-    runs: Mutex<HashMap<u32, Cancel>>,
-}
-
-#[derive(Default)]
-struct Subscriber {
-    channel: Option<Channel<ChangeBatch>>,
-    environment_changed: bool,
-}
-
-impl AppState {
-    fn store(&self) -> Result<Arc<Mutex<Store>>, String> {
-        self.store
-            .get_or_init(|| {
-                Store::open(&self.data_dir)
-                    .map(|store| Arc::new(Mutex::new(store)))
-                    .map_err(|error| error.to_string())
-            })
-            .clone()
-    }
-
-    /// The database if it is open or exists on disk; never creates it. For work done in
-    /// the background at startup, which must not leave a database behind in a launch that
-    /// had no use for one.
-    fn existing_store(&self) -> Option<Arc<Mutex<Store>>> {
-        if self.store.get().is_none() && !self.data_dir.join(store::DATABASE_FILE).exists() {
-            return None;
-        }
-        self.store().ok()
-    }
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Tells the watcher which repositories are in the list (not archived); the watcher leaves
-/// out those whose folder is gone. Setting the same list again does nothing.
-fn sync_watcher(app: &tauri::AppHandle) {
-    let state = app.state::<AppState>();
-    let watcher = locked(&state.watcher);
-    let Some(watcher) = watcher.as_ref() else {
-        return;
-    };
-    let records = state
-        .existing_store()
-        .and_then(|store| locked(&store).repositories().ok())
-        .unwrap_or_default();
-    watcher.set_repositories(
-        records
-            .into_iter()
-            .filter(|record| record.archived_at.is_none())
-            .map(|record| WatchedRepository {
-                id: record.id,
-                path: record.path,
-            })
-            .collect(),
-    );
-}
-
-/// Startup work that must not hold up the window. Starts with the PATH remembered from the
-/// last launch when git runs in it, so that git calls need not wait for the login shell;
-/// asks the shell all the same, and when its answer differs, uses and remembers that and
-/// has the page read everything again. Without a usable remembered PATH, git calls made
-/// meanwhile wait for the answer (see `gitool_core::tools`). Watching starts as soon as an
-/// environment is in use.
-fn prepare_environment(app: tauri::AppHandle) {
-    let state = app.state::<AppState>();
-    // Read through a connection of its own, not the shared one: a command holding that one
-    // may be waiting for this very environment (adding a repository runs git under the lock).
-    let startup = store::startup_settings_in(&state.data_dir);
-    if let Some(environment) = startup
-        .remembered
-        .clone()
-        .and_then(|remembered| tools::provisional(remembered, startup.manual.clone()))
-    {
-        tools::install(environment);
-        start_watching(&app);
-    }
-
-    let fresh = tools::resolve_shell_environment(&tools::login_shell(), tools::SHELL_TIMEOUT);
-    let to_remember = fresh.to_remember();
-    let resolution = tools::settle(fresh, startup.manual);
-    if state.remembers_environment
-        && let Some(remembered) = to_remember
-        && startup.remembered.as_ref() != Some(&remembered)
-        && let Err(error) = store::remember_environment_in(&state.data_dir, &remembered)
-    {
-        // The error is about the database; it never holds the variables themselves.
-        eprintln!("gitool: could not remember PATH for the next launch: {error}");
-    }
-    if resolution == Resolution::Changed {
-        if let Some(watcher) = locked(&state.watcher).as_ref() {
-            watcher.retry_unreadable();
-        }
-        let mut subscriber = locked(&state.subscriber);
-        subscriber.environment_changed = true;
-        if let Some(channel) = subscriber.channel.as_ref() {
-            let _ = channel.send(ChangeBatch::environment_changed());
-        }
-    }
-    start_watching(&app);
-}
-
-/// Starts the file watcher, once: it runs git, so not before an environment is in use.
-fn start_watching(app: &tauri::AppHandle) {
-    let state = app.state::<AppState>();
-    {
-        let mut watcher = locked(&state.watcher);
-        if watcher.is_some() {
-            return;
-        }
-        let subscriber = state.subscriber.clone();
-        let started = Watcher::start(move |batch| {
-            if let Some(channel) = locked(&subscriber).channel.as_ref() {
-                let _ = channel.send(batch);
-            }
-        });
-        match started {
-            Ok(started) => *watcher = Some(started),
-            Err(error) => {
-                eprintln!("gitool: cannot watch for changes: {error}");
-                return;
-            }
-        }
-    }
-    sync_watcher(app);
-}
-
-/// Runs `sync_watcher` off the async runtime's threads (it reads the database).
-async fn sync_watcher_soon(app: tauri::AppHandle) {
-    let _ = tauri::async_runtime::spawn_blocking(move || sync_watcher(&app)).await;
+/// This machine's core (managed state): the database, the file watcher, the session indexer,
+/// what was read from GitHub, the operations running now (see `gitool_core::machine`).
+fn machine(app: &tauri::AppHandle) -> Machine {
+    app.state::<Machine>().inner().clone()
 }
 
 /// Runs `work` with the database, off the async runtime's threads.
@@ -219,14 +52,8 @@ async fn with_store<T: Send + 'static>(
     app: tauri::AppHandle,
     work: impl FnOnce(&mut Store) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    blocking(move || {
-        let store = app.state::<AppState>().store()?;
-        let mut store = store
-            .lock()
-            .map_err(|_| "the database is unusable after an earlier failure".to_owned())?;
-        work(&mut store)
-    })
-    .await
+    let machine = machine(&app);
+    blocking(move || machine.with_store(work)).await
 }
 
 #[tauri::command]
@@ -256,106 +83,38 @@ async fn repo_archived_list(app: tauri::AppHandle) -> Result<Vec<Repository>, St
 /// belongs to; restores it when it is archived.
 #[tauri::command]
 async fn repo_add(app: tauri::AppHandle, path: PathBuf) -> Result<Added, String> {
-    let added = with_store(app.clone(), move |store| {
-        repository::add(store, &path).map_err(|error| error.to_string())
-    })
-    .await?;
-    sync_watcher_soon(app).await;
-    Ok(added)
+    let machine = machine(&app);
+    blocking(move || machine.bookkeeping().add_repository(&path)).await
 }
 
 /// Takes a repository out of the list, keeping its notes. Nothing on disk changes.
 #[tauri::command]
 async fn repo_archive(app: tauri::AppHandle, id: i64) -> Result<Repository, String> {
-    let archived = with_store(app.clone(), move |store| {
-        store
-            .archive_repository(id)
-            .map(Repository::from)
-            .map_err(|error| error.to_string())
-    })
-    .await?;
-    sync_watcher_soon(app).await;
-    Ok(archived)
+    let machine = machine(&app);
+    blocking(move || machine.bookkeeping().archive_repository(id)).await
 }
 
 /// Puts an archived repository back in the list, with its notes.
 #[tauri::command]
 async fn repo_restore(app: tauri::AppHandle, id: i64) -> Result<Repository, String> {
-    let restored = with_store(app.clone(), move |store| {
-        store
-            .restore_repository(id)
-            .map(Repository::from)
-            .map_err(|error| error.to_string())
-    })
-    .await?;
-    sync_watcher_soon(app).await;
-    Ok(restored)
+    let machine = machine(&app);
+    blocking(move || machine.bookkeeping().restore_repository(id)).await
 }
 
 /// Deletes an archived repository and its notes for good; refuses one that is not
 /// archived. Nothing on disk changes.
 #[tauri::command]
 async fn repo_delete(app: tauri::AppHandle, id: i64) -> Result<(), String> {
-    with_store(app.clone(), move |store| {
-        store
-            .delete_repository(id)
-            .map_err(|error| error.to_string())
-    })
-    .await?;
-    sync_watcher_soon(app).await;
-    Ok(())
+    let machine = machine(&app);
+    blocking(move || machine.bookkeeping().delete_repository(id)).await
 }
 
 /// Locations, branches and base branch of a registered repository, read live from git.
 /// The database is only held while looking up the path, not while git runs.
 #[tauri::command]
 async fn repo_overview(app: tauri::AppHandle, id: i64) -> Result<RepositoryOverview, String> {
-    let record = with_store(app.clone(), move |store| {
-        store.repository(id).map_err(|error| error.to_string())
-    })
-    .await?;
-    blocking(move || {
-        let state = app.state::<AppState>();
-        let pulls = state.pull_requests.pulls(&record.path);
-        repository::overview_with(record.into(), pulls.as_deref())
-    })
-    .await
-}
-
-/// The path of a registered repository (its main checkout), for the operations and pull
-/// requests. Refused for one that is archived or whose folder is gone: nothing asks git or gh
-/// about those. The database is held only for the lookup, never while git or gh runs.
-async fn repository_path(app: tauri::AppHandle, id: i64) -> Result<String, String> {
-    let record = with_store(app, move |store| {
-        store.repository(id).map_err(|error| error.to_string())
-    })
-    .await?;
-    if record.archived_at.is_some() {
-        return Err(format!("{} is archived", record.name));
-    }
-    if !Path::new(&record.path).is_dir() {
-        return Err(format!("{} is missing", record.name));
-    }
-    Ok(record.path)
-}
-
-/// Where an operation runs: the repository's main checkout, or for one asked in a checkout
-/// (stage, unstage, commit) the checkout `folder` names, which must be one of the repository's
-/// own (see `operations::checkout_folder`).
-async fn operation_target(
-    app: tauri::AppHandle,
-    id: i64,
-    folder: Option<PathBuf>,
-) -> Result<String, String> {
-    let path = repository_path(app, id).await?;
-    let Some(folder) = folder else {
-        return Ok(path);
-    };
-    blocking(move || {
-        operations::checkout_folder(&Context::current(), Path::new(&path), &folder)
-            .map(|found| found.display().to_string())
-    })
-    .await
+    let machine = machine(&app);
+    blocking(move || machine.reads().overview(id)).await
 }
 
 /// What each operation would do in a repository, side by side (the actions of a branch's
@@ -366,17 +125,8 @@ async fn operation_previews(
     id: i64,
     operations: Vec<Operation>,
 ) -> Result<Vec<PreviewAnswer>, String> {
-    let path = repository_path(app.clone(), id).await?;
-    blocking(move || {
-        let pulls = app.state::<AppState>().pull_requests.pulls(&path);
-        Ok::<_, String>(operations::previews(
-            &Context::current(),
-            Path::new(&path),
-            &operations,
-            pulls.as_deref(),
-        ))
-    })
-    .await
+    let machine = machine(&app);
+    blocking(move || machine.operations().previews(id, &operations)).await
 }
 
 /// What one operation would do, to confirm (and, for a pull request, with its form). `folder`
@@ -388,15 +138,11 @@ async fn operation_preview(
     operation: Operation,
     folder: Option<PathBuf>,
 ) -> Result<Preview, String> {
-    let path = operation_target(app.clone(), id, folder).await?;
+    let machine = machine(&app);
     blocking(move || {
-        let pulls = app.state::<AppState>().pull_requests.pulls(&path);
-        operations::preview(
-            &Context::current(),
-            Path::new(&path),
-            &operation,
-            pulls.as_deref(),
-        )
+        machine
+            .operations()
+            .preview(id, &operation, folder.as_deref())
     })
     .await
 }
@@ -405,6 +151,7 @@ async fn operation_preview(
 /// refuses when the repository no longer matches it. What the commands print goes to
 /// `on_event` as it comes. `run` is the page's own number for this run, for `operation_cancel`;
 /// `folder` names the checkout of an operation asked in one (a commit), as for the preview.
+/// Until it ends, a restart into an update waits (and says for what).
 #[tauri::command]
 async fn operation_run(
     app: tauri::AppHandle,
@@ -415,30 +162,20 @@ async fn operation_run(
     on_event: Channel<RunEvent>,
     folder: Option<PathBuf>,
 ) -> Result<RunResult, String> {
-    let path = operation_target(app.clone(), id, folder).await?;
-    // Until it ends, a restart into an update waits (and says for what).
-    let updates = app.state::<update::Updates>();
-    let _running = updates.enter(RunningOperation::of(&operation));
-    let cancel = Cancel::new();
-    locked(&app.state::<AppState>().runs).insert(run, cancel.clone());
-    let handle = app.clone();
-    let result = blocking(move || {
-        let pulls = handle.state::<AppState>().pull_requests.pulls(&path);
-        Ok::<_, String>(operations::run(
-            &Context::current(),
-            Path::new(&path),
+    let machine = machine(&app);
+    blocking(move || {
+        machine.operations().run(
+            id,
+            run,
             &operation,
             &expected,
-            pulls.as_deref(),
-            &cancel,
+            folder.as_deref(),
             &mut |event| {
                 let _ = on_event.send(event);
             },
-        ))
+        )
     })
-    .await;
-    locked(&app.state::<AppState>().runs).remove(&run);
-    result
+    .await
 }
 
 /// Stages or unstages in the checkout `folder` of a repository without a confirmation: the
@@ -452,18 +189,8 @@ async fn operation_run_now(
     folder: PathBuf,
     operation: Operation,
 ) -> Result<RunResult, String> {
-    let path = operation_target(app.clone(), id, Some(folder)).await?;
-    let updates = app.state::<update::Updates>();
-    let _running = updates.enter(RunningOperation::of(&operation));
-    blocking(move || {
-        Ok::<_, String>(operations::run_now(
-            &Context::current(),
-            Path::new(&path),
-            &operation,
-            &mut |_| {},
-        ))
-    })
-    .await
+    let machine = machine(&app);
+    blocking(move || machine.operations().run_now(id, &folder, &operation)).await
 }
 
 /// The app's version and build, and where updating stands (see update.rs).
@@ -498,9 +225,8 @@ fn update_download(app: tauri::AppHandle) -> UpdateState {
 #[tauri::command]
 async fn update_restart(app: tauri::AppHandle) -> Result<RestartAnswer, String> {
     blocking(move || {
-        let stop = || drop(locked(&app.state::<AppState>().watcher).take());
-        let start = || start_watching(&app);
-        Ok::<_, String>(update::restart(&app, stop, start))
+        let machine = machine(&app);
+        Ok::<_, String>(update::restart(&app, &machine))
     })
     .await
 }
@@ -556,22 +282,14 @@ fn selftest_update_set(
 /// their end. Nothing happens when the run is over.
 #[tauri::command]
 fn operation_cancel(app: tauri::AppHandle, run: u32) {
-    if let Some(cancel) = locked(&app.state::<AppState>().runs).get(&run) {
-        cancel.cancel();
-    }
+    machine(&app).operations().cancel(run);
 }
 
 /// When the repository's remotes were last fetched (by anyone), in milliseconds since 1970.
 #[tauri::command]
 async fn repo_last_fetched(app: tauri::AppHandle, id: i64) -> Result<Option<i64>, String> {
-    let path = repository_path(app, id).await?;
-    blocking(move || {
-        Ok::<_, String>(operations::last_fetched(
-            &Context::current(),
-            Path::new(&path),
-        ))
-    })
-    .await
+    let machine = machine(&app);
+    blocking(move || machine.reads().last_fetched(id)).await
 }
 
 /// The repository's pull requests, read again with gh when `reason` calls for it (see
@@ -583,15 +301,8 @@ async fn pull_requests_refresh(
     id: i64,
     reason: RefreshReason,
 ) -> Result<RepositoryPullRequests, String> {
-    let path = repository_path(app.clone(), id).await?;
-    blocking(move || {
-        Ok::<_, String>(app.state::<AppState>().pull_requests.refresh(
-            &Context::current(),
-            Path::new(&path),
-            reason,
-        ))
-    })
-    .await
+    let machine = machine(&app);
+    blocking(move || machine.reads().refresh_pull_requests(id, reason)).await
 }
 
 /// Opens a pull request of a repository (by number, as last read) in the browser and returns
@@ -599,8 +310,8 @@ async fn pull_requests_refresh(
 /// would come up in front of whoever is at the machine) and gets the address back unopened.
 #[tauri::command]
 async fn pull_request_open(app: tauri::AppHandle, id: i64, number: u64) -> Result<String, String> {
-    let path = repository_path(app.clone(), id).await?;
-    let url = app.state::<AppState>().pull_requests.url(&path, number)?;
+    let machine = machine(&app);
+    let url = blocking(move || machine.reads().pull_request_url(id, number)).await?;
     if selftest::active() {
         return Ok(url);
     }
@@ -768,15 +479,8 @@ async fn commit_avatars(
     id: i64,
     asks: Vec<CommitAvatarAsk>,
 ) -> Result<Vec<CommitAvatarAnswer>, String> {
-    let path = repository_path(app.clone(), id).await?;
-    blocking(move || {
-        Ok::<_, String>(app.state::<AppState>().avatars.lookup(
-            &Context::current(),
-            Path::new(&path),
-            &asks,
-        ))
-    })
-    .await
+    let machine = machine(&app);
+    blocking(move || machine.reads().commit_avatars(id, &asks)).await
 }
 
 /// Where PATH came from, and which git and gh are used. Waits for the startup resolution
@@ -794,26 +498,8 @@ async fn tool_path_set(
     tool: Tool,
     path: Option<String>,
 ) -> Result<ToolsReport, String> {
-    let handle = app.clone();
-    let report = blocking(move || {
-        // Checked, stored and installed as one step: the startup resolution may be installing
-        // the login shell's answer at the same moment (see `tools::update`).
-        tools::update(|base| {
-            let (environment, stored) = tools::choose_tool_path(base, tool, path.as_deref())
-                .map_err(|error| error.to_string())?;
-            let store = handle.state::<AppState>().store()?;
-            locked(&store)
-                .set_setting(tool.setting_key(), stored.as_deref())
-                .map_err(|error| error.to_string())?;
-            Ok::<_, String>(environment)
-        })
-    })
-    .await?;
-    // Repositories the old git could not read may be readable now.
-    if let Some(watcher) = locked(&app.state::<AppState>().watcher).as_ref() {
-        watcher.retry_unreadable();
-    }
-    Ok(report)
+    let machine = machine(&app);
+    blocking(move || machine.bookkeeping().set_tool_path(tool, path.as_deref())).await
 }
 
 /// Puts `text` on the clipboard (a path shown shortened, say), whether or not the window
@@ -828,44 +514,36 @@ async fn clipboard_write(text: String) -> Result<(), String> {
 /// changed after startup, says so at once: the page may have read with the old one.
 #[tauri::command]
 fn watch_subscribe(app: tauri::AppHandle, on_change: Channel<ChangeBatch>) {
-    let state = app.state::<AppState>();
-    let mut subscriber = locked(&state.subscriber);
-    if subscriber.environment_changed {
-        let _ = on_change.send(ChangeBatch::environment_changed());
-    }
-    subscriber.channel = Some(on_change);
+    machine(&app).listen_changes(move |batch| {
+        let _ = on_change.send(batch);
+    });
 }
 
 /// What the watcher covers and has reported so far.
 #[tauri::command]
 fn watch_status(app: tauri::AppHandle) -> WatchStatus {
-    locked(&app.state::<AppState>().watcher)
-        .as_ref()
-        .map(Watcher::status)
-        .unwrap_or_default()
+    machine(&app).reads().watch_status()
 }
 
 /// Asks for a scan of the agents' session records, after the running one if any.
 #[tauri::command]
 fn session_scan(app: tauri::AppHandle) -> ScanStatus {
-    app.state::<AppState>().sessions.request()
+    machine(&app).reads().scan_sessions()
 }
 
 /// Whether a scan runs, how far it is, and what the last one did.
 #[tauri::command]
 fn session_scan_status(app: tauri::AppHandle) -> ScanStatus {
-    app.state::<AppState>().sessions.status()
+    machine(&app).reads().scan_status()
 }
 
 /// Sends the scan status to `on_status` whenever it changes (at most every 250 ms while a
 /// scan runs). A second subscription (the page reloaded) replaces the first.
 #[tauri::command]
 fn session_scan_subscribe(app: tauri::AppHandle, on_status: Channel<ScanStatus>) {
-    app.state::<AppState>()
-        .sessions
-        .set_listener(move |status| {
-            let _ = on_status.send(status.clone());
-        });
+    machine(&app).listen_scan_status(move |status| {
+        let _ = on_status.send(status.clone());
+    });
 }
 
 /// A repository's sessions by branch and location: counts only (`detailed` false, for the
@@ -1172,9 +850,9 @@ pub fn run() {
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event
-                && let Some(state) = window.try_state::<AppState>()
+                && let Some(machine) = window.try_state::<Machine>()
             {
-                state.sessions.focused();
+                machine.focused();
             }
         })
         .setup(move |app| {
@@ -1187,42 +865,26 @@ pub fn run() {
                 Some(dir) => dir,
                 None => app.path().app_data_dir()?,
             };
-            let data_dir = store::data_dir(default_dir);
-            // A self-test scans only when it asks, after pointing the roots at its own
-            // synthetic folders: the default roots are a real person's records.
-            let schedule = if selftest::active() {
-                Schedule::manual()
-            } else {
-                Schedule {
-                    first_after: Some(SESSION_SCAN_AFTER_START),
-                    every: Some(SESSION_SCAN_EVERY),
-                    on_focus: Some(SESSION_SCAN_ON_FOCUS),
-                }
-            };
-            let sessions = SessionIndexer::start(
-                data_dir.clone(),
-                sessions::home(),
-                schedule,
-                ScanLimits::default(),
-            )?;
-            app.manage(update::Updates::new(updates_configured, &data_dir));
-            app.manage(AppState {
-                avatars: Avatars::new(&data_dir),
-                data_dir,
-                store: OnceLock::new(),
-                remembers_environment,
-                watcher: Mutex::new(None),
-                subscriber: Arc::new(Mutex::new(Subscriber::default())),
-                sessions,
-                pull_requests: PullRequestCache::default(),
-                runs: Mutex::new(HashMap::new()),
-            });
-            // Before anything can run git: git calls wait for the environment from here on.
-            tools::begin_resolution();
-            let handle = app.handle().clone();
-            std::thread::Builder::new()
-                .name("gitool environment".into())
-                .spawn(move || prepare_environment(handle))?;
+            let machine = Machine::start(MachineConfig {
+                data_dir: store::data_dir(default_dir),
+                home: sessions::home(),
+                // A self-test scans only when it asks, after pointing the roots at its own
+                // synthetic folders: the default roots are a real person's records.
+                schedule: if selftest::active() {
+                    Schedule::manual()
+                } else {
+                    Schedule::standard()
+                },
+                scan_limits: ScanLimits::default(),
+                // Not remembered in a self-test's throwaway data folder, deleted when it ends.
+                environment: EnvironmentStart::Resolve {
+                    shell: tools::login_shell(),
+                    timeout: tools::SHELL_TIMEOUT,
+                    remember: remembers_environment,
+                },
+            })?;
+            app.manage(update::Updates::new(updates_configured, machine.data_dir()));
+            app.manage(machine);
             // Checks for updates by itself, in a build that updates itself (never offline).
             update::start_schedule(app.handle());
             selftest::prepare(app);

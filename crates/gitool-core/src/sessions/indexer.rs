@@ -38,7 +38,25 @@ impl Schedule {
     pub fn manual() -> Self {
         Self::default()
     }
+
+    /// The app's schedule: the first scan waits [`SCAN_AFTER_START`], so that it does not
+    /// compete with the first page load and its git calls; then a scan every [`SCAN_EVERY`],
+    /// so that records are indexed before the agents clean them up even while the window stays
+    /// in the background; and on focus when the last scan started [`SCAN_ON_FOCUS`] ago.
+    #[must_use]
+    pub fn standard() -> Self {
+        Self {
+            first_after: Some(SCAN_AFTER_START),
+            every: Some(SCAN_EVERY),
+            on_focus: Some(SCAN_ON_FOCUS),
+        }
+    }
 }
+
+/// See [`Schedule::standard`].
+const SCAN_AFTER_START: Duration = Duration::from_secs(3);
+const SCAN_EVERY: Duration = Duration::from_secs(10 * 60);
+const SCAN_ON_FOCUS: Duration = Duration::from_secs(30);
 
 /// How often a running scan reports its progress, at most.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);

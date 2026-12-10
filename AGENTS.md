@@ -5,7 +5,8 @@
 ## 分层
 
 - `crates/gitool-core`：git、会话、存储的全部逻辑。**不能依赖 Tauri**，这样不开窗口也能测。
-- `src-tauri`：薄壳。命令只做参数转换和转发，值得测试的东西都放进核心 crate。
+- `crates/gitool-core/src/machine`：一台机器的核心（`Machine`，2026-12-09 起；以后远端机器上的助手用的也是它）。数据库、文件监听、会话索引、读到的 PR 和头像、正在跑的操作和重启要等的闸门、启动时问登录 shell，都归它。方法分三组，互相拿不到：`reads()` 不改仓库、也不改人定下和写下的东西；`bookkeeping()` 改登记的仓库和 git、gh 的路径；`operations()` 改仓库。一个进程只有一个 `Machine` 去问登录 shell（`EnvironmentStart::Resolve`），测试一律用 `Inherit`。
+- `src-tauri`：薄壳。只 `manage` 一个 `Machine`，命令只做参数转换和转发，值得测试的东西都放进核心 crate。剪贴板、Finder、浏览器、终端、应用更新、窗口属于“面前这台电脑”，留在外壳；这台电脑的设置（终端、自动检查更新）经 `Machine::with_store` 读写。
 - `src/lib/backend.ts`：页面调后端的唯一入口，每个命令一个带类型的函数。新增或删除命令时，`src-tauri/src/lib.rs` 的 `generate_handler!` 和这里要一起改，`tests/backend-commands.test.ts` 会检查。
 - `src/lib/bindings`：`cargo test` 用 ts-rs 生成的类型，不要手改。给传到页面的 Rust 类型加 `#[derive(TS)]` 和 `#[ts(export)]`。类型名在整个工作区里必须唯一：生成的文件按类型名命名，同名的会互相覆盖（更新模块的 `Step` 就盖掉过操作模块的 `Step.ts`，所以它叫 `UpdateStep`）。
 
@@ -13,10 +14,10 @@
 
 - **git 一律经 `crates/gitool-core/src/git.rs` 的封装调用**。它带 `--no-optional-locks`，否则后台的 `git status` 或 `git diff` 会抢 `index.lock`，让正在提交的 agent 失败。它还给子进程带上启动时从登录 shell 解析出的 PATH（`tools.rs`），以后调 gh 也要走同样的环境，不要直接 `Command::new`（测试辅助除外；不依赖 PATH、用绝对路径调的系统程序也除外，比如 `clipboard.rs` 的 `/usr/bin/pbcopy`）。
 - **应用自己的读操作不能写仓库**：文件监听会把写入当成外部变化，自己触发自己。新增 git 调用要保持只读；`watch` 自测里有"30 秒没人动、刷新次数为 0"的检查。
-- **启动时的后台工作不能等 `AppState` 共享的数据库锁**：添加仓库会持锁跑 git，而 git 在等环境解析完成，互相等就会卡到超时。
+- **启动时的后台工作不能等 `Machine` 共享的数据库锁**：添加仓库会持锁跑 git，而 git 在等环境解析完成，互相等就会卡到超时。环境解析的步骤在 `machine/environment.rs`（先后由用假步骤的单测钉住），读启动设置、记住 PATH 都用自己开的连接；把仓库名单交给文件监听要拿共享的锁，所以它只在环境装好之后做。
 - **agent 会话目录只读**（`~/.claude`、`~/.codex`、Desktop 的 `claude-code-sessions` 等扫描根）：扫描器绝不往里写。测试、自测、样本一律用手写合成的目录树放在系统临时目录，靠可配置的扫描根指过去；自测模式下索引器不会自己扫描（`Schedule::manual()`），自测必须先 `sessionRootsSet` 再 `sessionScan`。会打开设置页的自测也要先 `sessionRootsSet`（合成目录或空数组）：设置页会查每个扫描根是否存在，而默认的扫描根是本人的目录。在真实目录上测性能只能用 `examples/sessions.rs scan`，数据库放临时目录、跑完删除，只输出汇总数字；它的输出和扫描摘要（`ScanSummary`）都只有计数，不要往里加路径、id、标题或错误原文。
 - **会话的归属不入库**：会话属于哪个仓库、分支、位置，每次查询时对着 `git worktree list` 和分支列表现算（`sessions::for_repository`），库里只存扫到的事实和手动绑定。
-- **改仓库的操作只有一个入口**：fetch、pull、push、合并、开 PR 一律经 `operations::preview`（只读）和 `operations::run`。`run` 接收预览时读到的快照，执行前重读一遍，有任何不同就拒绝。每一步的命令用 `git::step_command` 加 `prompt_free` 构造（没有终端、不等编辑器和提示），gh 一律经 `github::gh_command`。预览显示的命令和执行的命令出自同一个 `plan()`。不要在别处拼会写仓库或联网的命令，也不要加任何形式的强推。
+- **改仓库的操作只有一个入口**：fetch、pull、push、合并、开 PR 一律经 `operations::preview`（只读）和 `operations::run`。`run` 接收预览时读到的快照，执行前重读一遍，有任何不同就拒绝。每一步的命令用 `git::step_command` 加 `prompt_free` 构造（没有终端、不等编辑器和提示），gh 一律经 `github::gh_command`。预览显示的命令和执行的命令出自同一个 `plan()`。外壳里只经 `Machine::operations()` 调这两个函数。不要在别处拼会写仓库或联网的命令，也不要加任何形式的强推。
   - **保留更改并拉取**（`Operation::Pull { keep_changes }`，`operations/keep.rs`；负责人 2026-12-08 同意做成受限的形态）：普通拉取在**确定** git 会因为快进要覆盖未提交的改动而拒绝时，预览里直接拦下并给出这个选项；拿不准的一律不拦、照原来只警告，由 git 自己决定。这个选项只在预测能干净放回时提供：预览用 `merge-tree` 在系统临时目录里自己的对象库和 index 上只读地算，不写仓库。已暂存的内容和文件夹里的一样时照样提供，但带一条警告：拉取之后它们按文件夹里的样子回来，不再是已暂存的，要重新暂存（git 的 autostash 放回时不保留已暂存和未暂存的区分；负责人 2026-12-08 选的，原话“选2”）。不提供的情况逐条说明：暂存之后又改过或撤掉的内容（放回时会丢掉其中一份）、`git rm --cached` 而文件还在、`add -N` 的条目、仓库会运行 `post-merge` hook（它运行时改动是移开的状态）、未跟踪的文件挡路、两边都改了却不能按内容合并、遗留的 `MERGE_AUTOSTASH`、git 低于 2.38、仓库设了 `diff.algorithm` 而 git 低于 2.43（不带着它预测，结果可能和真正放回时不一样）。执行的命令是 `merge --ff-only --autostash <预览时的提交>`，不自己拼 stash 三步；fetch 之后上游不是预览时那个提交就停下。git 在放回冲突时退出码仍是 0，所以执行完不看退出码，读分支、`MERGE_AUTOSTASH`、新增的 stash 和未合并的条目来判断结局。不要放宽成“撞了也拉”：应用里没有解决冲突和管理 stash 的界面。
   - 暂存、取消暂存、提交也是这个入口里的操作（`Operation::Stage`、`Unstage`、`Commit`）。暂存和取消暂存在界面上不弹确认框，经 `operations::run_now`（先 preview、再用那份快照 run，所以读两遍）；提交照常先预览、确认。不要在别处写索引。
   - 页面只传位置和指纹（哪个文件、旧侧或新侧的行号），不传补丁文本。暂存的内容由核心拼出新版本（`staging/lines.rs`），用 `git hash-object -w` 和 `git update-index --index-info` 写入，不要改用补丁加 `git apply`。
@@ -29,7 +30,7 @@
   - 改仓库的命令带着检出的文件夹（`operation_preview`、`operation_run`、`operation_run_now` 的 `folder`，核心的 `checkout_folder` 核对它确实是这个仓库自己的检出）：否则在 worktree 里的暂存和提交会落到主仓库去。
   - **一次打勾之后列表只读一次**：列表和文件监听的报告各带一个暂存区的“戳”（`crates/gitool-core/src/index_stamp.rs`，对 `.git/index` 里每条记录的路径、模式、对象 id、stage 和几个标志算的哈希，不看时间和校验和）。监听报告“这个检出只有暂存区变了”而且戳和屏幕上列表的相同，页面就不再读一遍（`src/features/live/refresh.ts`）。拿不准一律照常读：同时有文件事件、refs 动了、丢了事件、戳不同或没有戳、合并和 rebase 这类进行中的标记变了（`staging/read.rs` 的 `UNDER_WAY`，监听直接引用它，不要另写一份清单）。宁可多读，不能少读。
 - **测试和自测是离线的**（`guard.rs`）：`cargo test` 和带 `GITOOL_SELFTEST` 的进程里，git 只允许 `file` 协议、不读全局和系统配置，不在临时目录下的 gh 一律不运行，改仓库的操作拒绝临时目录以外的仓库。样本放在系统临时目录，远端用本地裸仓库，gh 用 `bench/fake-gh.mjs`；每个样本仓库要自己配提交身份。不要为了让某个测试通过去放宽这道护栏，也不要查询真实仓库来了解 gh 的输出，看 `--help` 和手册。会在测试仓库里提交、之后又复制或逐文件比较这个仓库的测试，要先设 `maintenance.auto false` 和 `gc.auto 0`：否则 git 在提交之后自动打包对象，文件会在比较中途消失。
-- **扫描状态只订阅一次**：`sessionScanSubscribe` 只在 `src/features/sessions/scan-status.ts` 里调用，后端只保留一个订阅通道，第二个订阅会顶掉第一个；别处用 `onScanStatus` 或 `useScanStatus`。会话查询的键带着分支和检出的指纹（`shapeKey`），分支或 worktree 变了才重取，改文件不会。
+- **扫描状态只订阅一次**：`sessionScanSubscribe` 只在 `src/features/sessions/scan-status.ts` 里调用，后端（`Machine::listen_scan_status`；文件监听是 `Machine::listen_changes`）每种只留一个订阅位，第二个订阅会顶掉第一个；别处用 `onScanStatus` 或 `useScanStatus`。会话查询的键带着分支和检出的指纹（`shapeKey`），分支或 worktree 变了才重取，改文件不会。
 - **打开目录只认会话的 key**：`session_open_folder` 不收路径，目录在核心 crate 里按 key 解析（`sessions::session_folder`），页面因此没法让应用打开任意目录。`opener.rs` 用绝对路径调 `/usr/bin/open`，属于上面“用绝对路径调的系统程序”那一类例外。自测里它什么都不打开，只把目录交回来供检查。
 - **打开会话只认会话的 key**（菜单里的 “Open session”，点会话名也是它）：`session_open` 只收 key，去向由核心的 `sessions::opening` 按会话从哪儿起的定，页面因此没法让应用打开任意链接或运行任意命令。不要放宽 `open_url` 只认 https 的限制。
   - Claude Desktop 起的会话交给 Claude Desktop（`claude://resume?session=<id>`），Codex 的交给 Codex 应用（`codex://threads/<thread-id>`）。链接只能由 `SessionLink` 的两个构造函数生成（id 必须是 UUID），`opener::open_session_link` 只收它。另一套配置目录下的（恢复命令里带 `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 的）、id 不是 UUID 的、记录已删的拒绝。
@@ -48,7 +49,7 @@
 - **应用内更新只经 `update.rs`**（核心 `crates/gitool-core/src/update.rs` 管状态机、排程、资格；外壳 `src-tauri/src/update.rs` 调官方的 `tauri-plugin-updater`；2026-12-08，负责人的原话：“可以从app内进行更新，想magpie一样”）：
   - **只有满足全部条件的进程才联网、才安装**：编译时带着发布的仓库名（workflow 注入的 `GITOOL_RELEASE_REPOSITORY`，更新源的地址也由它拼，所以 fork 的构建更新的是 fork 自己）、配置里有公钥、可执行文件在 `*.app/Contents/MacOS/` 里、不是测试也不是自测。这几条在核心的 `eligibility` 一处判断，结果是 `Target`；外壳只拿着 `Target` 才去问、只拿着 `can_replace` 给的 `Replaceable` 才安装。**不要另开一条调插件的路**：从没有打包的二进制调插件的安装会把可执行文件所在的整个目录换掉。
   - 页面拿不到插件的命令：不给任何 `updater:*` 权限，不装插件的 npm 包，页面只经 `backend.ts` 调我们自己的命令。没有公钥的构建根本不注册插件。
-  - 只在用户点“重启以更新”时安装并重启，退出时不装。有改仓库的操作在跑时拒绝重启并说出是哪些：新的改仓库操作要在 `Updates::enter(RunningOperation)` 期间运行，否则重启不会等它。安装前停文件监听，失败就恢复。
+  - 只在用户点“重启以更新”时安装并重启，退出时不装。有改仓库的操作在跑时拒绝重启并说出是哪些：改仓库的操作只经 `Machine::operations()` 运行（它们都过核心的闸门 `machine/gate.rs`），重启经 `Machine::hold_operations()` 等它们；不要在外壳里另起改仓库的调用，否则重启不会等它。安装前停文件监听，失败就恢复：停和重开只能经 `hold_operations()` 交回的 `OperationsHeld`，也就是只在挡住了新操作的时候。
   - 换不了应用包时（被系统转移、只读卷、不可写）不下载、不安装，说明原因并给发布页（地址由核心拼，页面不能传）。这道检查在下载前和重启前各做一次。
   - 失败和“换不了”由核心给原因代码，句子由页面按语言出，不要加核心产生的英文句子。发布说明是自由文本，原样显示、不翻译。
   - 自测和截图里的“检查”“下载”是走同一个状态机演一遍（`Rehearsal`），重启在安装之前就返回，永不联网、永不安装。
@@ -61,7 +62,7 @@
   - 违反策略的事在自测里现形：自测模式注入 `src-tauri/src/selftest-csp.js`（只记被拦的东西的协议加主机和指令，不记完整地址和内容），每份报告带 `policy`，`bench/launch.mjs` 的 `findReport` 对所有 runner 统一判：有违反、没有计数、页面没带策略、IPC 不是 custom-protocol、有退回，都算 FAIL。新的自测报告一律经 `src/selftest.ts` 的 `report`（`src/bench/policy.ts` 的 `withPolicy`）交出。`ping` 里有证明监听抓得到的对照，`branches` 里有“小 diff 由 worker 上了色、主线程能编译 WebAssembly”的检查。
   - **worker 有自己的一份策略**（`src-tauri/src/worker_policy.rs` 的 `POLICY`：`default-src 'none'; script-src 'self' 'wasm-unsafe-eval'`，文字只写在这一处）：页面那份策略不会延伸到从地址加载的 worker，Tauri 又只给 HTML 加 header，所以应用送出的每个还没有策略的响应（HTML 以外的全部）都由 webview 的 `on_web_resource_request` 加上这一份。为此窗口不再由 Tauri 按配置建，而是在 `setup` 的第一句由 `worker_policy::create_windows` 照同一份配置建：新的 webview 一律经它建，否则它送出的 worker 脚本没有策略。worker 只经 `src/lib/workers.ts` 的 `startWorker` 启动（`new Worker(` 只出现在那里），入口用 `?worker&url` 引入，每个入口的第一条 import 是 `@/lib/worker-policy-watch`（高亮的 worker 为此用我们自己的入口 `src/lib/highlight-worker.ts` 包住库的那个）。worker 的策略不比页面那份宽，不加 `connect-src`、`blob:`、`data:`、`'unsafe-eval'`、`'unsafe-inline'`。这些由 `tests/csp.test.ts` 按文本查；worker 的脚本有没有带着策略，由 `findReport` 按报告里每个 worker 的 `stamped` 判。
   - `pnpm tauri dev` 下页面直接从 Vite 的开发服务器加载，Tauri 不给它任何策略（这个版本在桌面上 `devCsp` 也不生效），所以违反策略的改动只在构建出的应用里出现，要靠自测看。
-- **核心 crate 要能在 Linux 上编译、通过测试**（2026-12-09 起，给远端机器上的助手用；在 Ubuntu 24.04、git 2.43、没有 gh 的机器上验过）。负责人不让在 GitHub Actions 上跑测试，Linux 上的测试在那台 Linux 服务器上跑：只同步 git 跟踪的文件，放在数据盘上自己的临时目录里，跑完删掉。
+- **核心 crate 要能在 Linux 上编译、通过测试**（2026-12-09 起，给远端机器上的助手用；在 Ubuntu 24.04、git 2.43、没有 gh 的机器上验过）。负责人不让在 GitHub Actions 上跑测试，Linux 上的测试在那台 Linux 服务器上跑：只同步源码（`git ls-files -co --exclude-standard`：跟踪的加上新加的、没被忽略的文件），放在数据盘上自己的临时目录里（不放在那台机器放仓库的那一级目录下），跑完删掉。
   - 只有 macOS 才有的能力（在 Finder 里打开、打开链接和会话链接、剪贴板、开终端、应用内更新）在别的平台上明确拒绝，不悄悄什么都不做：`OpenError::Unsupported`、`ClipboardError::Unsupported`，更新的资格是 `NotInAppBundle`；参数检查和离线检查照常在前面做。新加调系统程序的地方照 `opener.rs` 的 `macos_only()`。
   - 只测 macOS 能力的测试用 `#[cfg(target_os = "macos")]` 并写明原因；两个平台都能测的逻辑不跳过。依赖 git 版本的测试用 `testing::git_at_least` 分两支，写明老版本上应当怎样，不跳过。
   - 测试里写完就要运行的程序（假 gh、假 git、hook、签名程序）一律用 `testing::write_executable`：Linux 不肯运行有进程开着写的文件（"Text file busy"），而本进程开着写的那一刻，别的测试线程起的子进程会带走一份描述符。
@@ -276,6 +277,12 @@ node bench/launch.mjs ping
   - **`merge-tree -X` 要 git 2.43**：仓库配置了 `diff.algorithm` 时，“保留更改并拉取”的预测给 `merge-tree` 传 `-Xdiff-algorithm=…`，git 2.38 到 2.42 不认这个参数（macOS 自带的 git 常在这个区间）。这时照旧不提供这个选项，原因现在如实说（这个仓库设了 `diff.algorithm`，带着它预测要 git 2.43，现在的 git 是几；版本读不到时另有一句）。只查了发行说明、用假 git 模拟过，没有在真的 2.38 到 2.42 上跑过。
   - Linux 上的文件监听只跑过核心的测试（22 项都过）。读代码看出来、没有测过的：大仓库逐目录登记要多久、会不会撞 `max_user_watches`；队列溢出时只来一个不带路径的事件，会当成所有仓库都丢了事件、整体刷新一次；新建的目录在登记上之前里面发生的事可能漏掉。
   - Linux 上没设 `$SHELL` 时默认的 `/bin/zsh` 多半不存在；默认的扫描根里有 macOS 上 Desktop 的那个目录（在 Linux 上不存在，无害）；终端在 Linux 上先报的是“没装”而不是“不支持”（探测不到任何终端，走不到 `launch` 的拒绝）。这几样等做助手时一起定。
+- 一台机器的核心（2026-12-09，第一轮：核心里的 `Machine` 和外壳换上它）：
+  - 验证各一遍都通过：`pnpm check`，构建，`ping`、`staging`、`tools`、`watch`、`update`、`operations`、`sessions` 七项自测（窗口在自带屏幕、不激活），核心在那台 Linux 服务器上的测试（462 项）和 clippy。60 个命令的名字、参数、同步还是异步，以及生成的类型文件、英文输出都没变。没有测滚动性能。
+  - 只碰库的命令（仓库列表、备注、会话的计数、列表、绑定、扫描根、打开，终端，自动检查更新）这一轮仍在外壳里经 `Machine::with_store` 做，第二轮再搬进三个面。
+  - 时序变了的地方（持锁的范围和锁序没变）：环境线程在 `Machine::start` 里起，比以前早一点；进闸门、增删和归档仓库之后同步监听名单、改工具路径之后的重读、操作的查路径和执行，都从异步线程或另起的任务挪进了同一个阻塞任务；`operation_run` 登记“可取消”也在阻塞任务里，所以任务被调度之前到的取消会晚一小段才起作用。
+  - 只有源码依据、窗口里没走过的：有操作在跑时重启答“忙”；安装失败之后重开监听；拒绝同一进程里第二个问登录 shell 的 `Machine`（只测了那个标记）。`set_tool_path` 在同一进程里做不了单测（会把环境装进进程级的全局量），只靠 `tools` 自测。
+  - 页面要是在 `manage(machine)` 之前就调到命令会 panic，和以前的 `AppState` 一样；窗口仍然先于它建（`create_windows` 是 `setup` 的第一句）。没见过，也没有去证明它不会发生。
 - 截图工具、单屏和锁屏（2026-12-09）：
   - 指定目标的拍摄在窗口里验证过一轮（只有一块屏）：`--shot` 拍的设置页三张、`git-missing` 一张和整套里的同名图逐像素相同（只被依赖的段只做交接，结果等价），同样的目标拍两次逐字节相同，不带新参数的 `--only main` 文件名和张数不变。实测：只拍一张约 5 秒，设置页那三张 27 秒，`--only main` 57 秒，整套约 195 秒；时间花在走到目标之前的步骤和每张拍前的等待上（约 0.27 秒一张），拍照本身约 50 ms 一张。
   - 没在窗口里验证的：中途没启动、作废时的收尾（只有单测和不开窗口的注入）；`--shot` 加 `--language zh-Hans`；整套正常跑完时清掉旧名字。小毛病：输出里 “1 pictures” 单复数不对；没有差异时不生成 `changed/`。

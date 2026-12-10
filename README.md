@@ -796,7 +796,8 @@ or a terminal staged shows ticked too.
 | Path                 | What it is                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------- |
 | `crates/gitool-core` | git, session index and storage logic. No Tauri dependency, so it is tested without a window.      |
-| `src-tauri`          | The Tauri 3 shell. Commands only forward to `gitool-core`.                                        |
+| `…/src/machine`      | One machine's core (`Machine`): database, watcher, session indexer, running operations, startup.  |
+| `src-tauri`          | The Tauri 3 shell. Commands only forward to `gitool-core`, most to the one `Machine` it manages.  |
 | `src`                | The page: React, TanStack Router (file routes in `src/routes`), Tailwind 4, shadcn/ui on Base UI. |
 | `src/lib/backend.ts` | The only place the page calls the Rust side: one typed function per command.                      |
 | `src/lib/bindings`   | TypeScript types generated from Rust by `cargo test` (ts-rs). Do not edit.                        |
