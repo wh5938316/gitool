@@ -15,10 +15,11 @@ import {
 } from "@/features/commits/queries"
 import { messageOf } from "@/features/diff/load"
 import type { DiffViewHandle } from "@/features/diff/session"
+import { type RepoRef, repoKey } from "@/features/machines/where"
 import { cn } from "@/lib/utils"
 
 type Props = {
-  repositoryId: number
+  repo: RepoRef
   plan: CommitsPlan
   /** When the repository's overview was last read: the list's key is asked again then. */
   stamp: number
@@ -48,6 +49,7 @@ function find(pages: Pages, id: string) {
 type Pages = ReturnType<typeof useCommitPages>
 
 function CommitPart({
+  repo,
   part,
   label,
   count,
@@ -59,6 +61,7 @@ function CommitPart({
   now,
   onOpen,
 }: {
+  repo: RepoRef
   part: "own" | "shared" | "all"
   label: React.ReactNode
   count?: number
@@ -103,7 +106,8 @@ function CommitPart({
           commits.map((commit) => (
             <CommitRow
               key={commit.id}
-              repo={plan.repo}
+              repo={repo}
+              folder={plan.repo}
               commit={commit}
               pushedTo={pushedTo}
               now={now}
@@ -137,7 +141,7 @@ function CommitPart({
  * which stays as it was underneath, so going back finds the same rows where they were.
  */
 export function CommitsTab({
-  repositoryId,
+  repo,
   plan,
   stamp,
   commit,
@@ -147,13 +151,13 @@ export function CommitsTab({
   now,
 }: Props) {
   const { t } = useTranslation()
-  const listKey = useCommitListKey(repositoryId, plan, stamp)
+  const listKey = useCommitListKey(repo, plan, stamp)
   const key = listKey.data
   const shared = sharedRange(plan)
-  const sharedName = `${repositoryId}\u0000${plan.branch}`
+  const sharedName = `${repoKey(repo)}\u0000${plan.branch}`
   const [showShared, setShowShared] = useState(() => sharedShown.has(sharedName))
-  const own = useCommitPages(repositoryId, plan, firstRange(plan), key)
-  const earlier = useCommitPages(repositoryId, plan, shared, key, showShared)
+  const own = useCommitPages(repo, plan, firstRange(plan), key)
+  const earlier = useCommitPages(repo, plan, shared, key, showShared)
   const open = (id: string) => {
     onCommit(id)
   }
@@ -168,11 +172,11 @@ export function CommitsTab({
   return (
     // min-w-0: in the tab's panel (a row) a long subject would otherwise widen the whole tab
     // past the window instead of being cut. The faces inside ask for pictures in this repository.
-    <AvatarScope value={repositoryId}>
+    <AvatarScope value={repo}>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-commits={plan.branch}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={commit !== undefined}>
           <PageView
-            memoryKey={`commits\u0000${repositoryId}\u0000${plan.branch}`}
+            memoryKey={`commits\u0000${repoKey(repo)}\u0000${plan.branch}`}
             // 12px in, not a page's 16: the cards start where the branch page's tabs above do (its
             // rows keep the changed-file lists' line). The widest stays 1200px, as on a page.
             className="max-w-[1224px] gap-2.5 px-3 pt-2.5"
@@ -187,6 +191,7 @@ export function CommitsTab({
             ) : (
               <>
                 <CommitPart
+                  repo={repo}
                   part={plan.base === null ? "all" : "own"}
                   label={ownLabel}
                   count={plan.ownCount ?? undefined}
@@ -206,6 +211,7 @@ export function CommitsTab({
                   (showShared ? (
                     <CommitPart
                       key="shared"
+                      repo={repo}
                       part="shared"
                       label={t("commits.list.shared", { base })}
                       pages={earlier}
@@ -242,7 +248,7 @@ export function CommitsTab({
             data-commit-view={commit}
           >
             <CommitView
-              repositoryId={repositoryId}
+              repo={repo}
               plan={plan}
               id={commit}
               known={opened?.summary}

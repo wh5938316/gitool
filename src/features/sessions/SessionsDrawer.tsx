@@ -10,6 +10,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { locationLabel } from "@/features/branches/model"
+import type { RepoRef } from "@/features/machines/where"
 import { lastPart } from "@/features/paths/short-path"
 import { type SessionTarget, sessionCount } from "@/features/sessions/model"
 import {
@@ -27,11 +28,13 @@ import type { RepositoryOverview } from "@/lib/bindings/RepositoryOverview"
  * for when the drawer opens, not before.
  */
 export function SessionsDrawer({
+  repo,
   target,
   overview,
   now,
   onClose,
 }: {
+  repo: RepoRef
   /** Whose sessions; undefined closes the drawer. */
   target: SessionTarget | undefined
   overview: RepositoryOverview
@@ -44,7 +47,7 @@ export function SessionsDrawer({
   const [shown, setShown] = useState(target)
   if (target !== undefined && targetKey(target) !== targetKey(shown)) setShown(target)
   const current = target ?? shown
-  const sessions = useTargetSessions(overview, current, target !== undefined)
+  const sessions = useTargetSessions(repo, overview, current, target !== undefined)
   const { group } = sessions
   const popup = useRef<HTMLDivElement>(null)
   const locations = useMemo(
@@ -94,6 +97,7 @@ export function SessionsDrawer({
             {/* Its dialog for moving a session is inside the drawer, so that the drawer knows
                 it as its own (nested). */}
             <TargetSessionList
+              repo={repo}
               overview={overview}
               target={current}
               sessions={sessions}
@@ -102,7 +106,7 @@ export function SessionsDrawer({
             />
           </SheetBody>
           <div className="flex min-h-12 shrink-0 items-center gap-2 border-t border-line-2 px-[18px]">
-            <AllSessionsLink overview={overview} target={current} onClick={onClose} />
+            <AllSessionsLink repo={repo} overview={overview} target={current} onClick={onClose} />
           </div>
         </SheetContent>
       )}

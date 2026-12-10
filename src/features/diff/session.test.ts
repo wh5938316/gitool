@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { isPlaceholder } from "@/features/diff/placeholder"
 import { DiffSession } from "@/features/diff/session"
-import type { DiffLoader } from "@/features/diff/source"
+import { type DiffLoader, uncommittedSource } from "@/features/diff/source"
+import { HERE, checkoutOf, machineRepo, thereFrom } from "@/features/machines/where"
 import { prepareFile } from "@/features/staging/stand-in"
 import { i18n } from "@/i18n"
+import type { RepositoryChange } from "@/lib/bindings/RepositoryChange"
 
 const PATCH = [
   "diff --git a/logo.png b/logo.png",
@@ -108,5 +110,37 @@ describe("a diff session whose files are prepared", () => {
     session.dispose()
     await i18n.changeLanguage("en")
     expect(view.updated).toHaveLength(1)
+  })
+})
+
+describe("a change reported from disk", () => {
+  // Another machine's checkout can have the very same path as one of this Mac (two Macs of
+  // one user name): only the machine the change came from tells them apart.
+  const there = thereFrom("m1", "h1")
+  const here = new DiffSession(loader().load, undefined, {
+    kind: "uncommitted",
+    repo: "/r/wt",
+    repository: "/r/main",
+  })
+  const elsewhere = new DiffSession(
+    loader().load,
+    undefined,
+    uncommittedSource(checkoutOf(machineRepo(there, 1), "/r/wt"), "/r/main")
+  )
+  const change: RepositoryChange = {
+    repositoryId: 1,
+    repositoryPath: "/r/main",
+    refs: true,
+    locations: ["/r/wt"],
+    indexOnly: [],
+  }
+
+  it("concerns only the views of the machine it came from", () => {
+    expect(here.concernedBy(change, HERE)).toBe(true)
+    expect(here.concernedBy(change, there)).toBe(false)
+    expect(elsewhere.concernedBy(change, there)).toBe(true)
+    expect(elsewhere.concernedBy(change, HERE)).toBe(false)
+    // Nor another helper of that machine (another set of data behind the same name).
+    expect(elsewhere.concernedBy(change, thereFrom("m1", "h2"))).toBe(false)
   })
 })

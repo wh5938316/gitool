@@ -5,6 +5,8 @@ import { messageOf } from "@/features/diff/load"
 import { isPlaceholder } from "@/features/diff/placeholder"
 import type { DiffSession } from "@/features/diff/session"
 import { createStore } from "@/features/diff/store"
+import * as dispatch from "@/features/machines/dispatch"
+import type { LocalCheckout } from "@/features/machines/where"
 import {
   type Drag,
   type DragEvent,
@@ -64,7 +66,6 @@ import {
 } from "@/features/staging/selection"
 import { leftOutOfRange } from "@/features/staging/sentences"
 import { t } from "@/i18n"
-import { backend } from "@/lib/backend"
 import type { FilePick } from "@/lib/bindings/FilePick"
 import type { HiddenChange } from "@/lib/bindings/HiddenChange"
 import type { Operation } from "@/lib/bindings/Operation"
@@ -312,21 +313,17 @@ export class StagingController {
   private readonly drawn = new WeakMap<FileDiffMetadata, string>()
   private readonly asking = new Set<string>()
 
-  readonly repositoryId: number
+  /** The checkout ticked in: staging is this Mac's only. */
+  readonly checkout: LocalCheckout
   readonly folder: string
   /** Whether lines can be marked and clicked (the decoration hook is there). */
   readonly lineMarks: boolean
   /** Reads the list again (its query, fetched now) and resolves with it. */
   private readonly read: () => Promise<Uncommitted>
 
-  constructor(
-    repositoryId: number,
-    folder: string,
-    read: () => Promise<Uncommitted>,
-    lineMarks: boolean
-  ) {
-    this.repositoryId = repositoryId
-    this.folder = folder
+  constructor(checkout: LocalCheckout, read: () => Promise<Uncommitted>, lineMarks: boolean) {
+    this.checkout = checkout
+    this.folder = checkout.path
     this.read = read
     this.lineMarks = lineMarks
   }
@@ -982,8 +979,8 @@ export class StagingController {
       const asked = `${key}\u0000${file.fingerprint}`
       if (known?.fingerprint === file.fingerprint || this.asking.has(asked)) continue
       this.asking.add(asked)
-      void backend
-        .stagingStagedLines(this.folder, file.path)
+      void dispatch
+        .stagedLines(this.checkout, file.path)
         .then((raw) => {
           const read = decodeFileLines(raw)
           if (read.fingerprint !== file.fingerprint) return
@@ -1280,7 +1277,7 @@ export class StagingController {
     this.counts.ticks += 1
     let result: RunResult
     try {
-      result = await backend.operationRunNow(this.repositoryId, this.folder, planned.operation)
+      result = await dispatch.operationRunNow(this.checkout, planned.operation)
     } catch (error) {
       this.counts.failed += 1
       this.fail(planned.failed(messageOf(error)))
@@ -1513,7 +1510,7 @@ export class StagingController {
 
   private async readApartNow(key: string, file: UncommittedFile) {
     try {
-      const read = decodeFileLines(await backend.stagingStagedLines(this.folder, file.path))
+      const read = decodeFileLines(await dispatch.stagedLines(this.checkout, file.path))
       if (read.fingerprint === file.fingerprint)
         this.apart.update((map) => new Map(map).set(key, read))
     } catch {

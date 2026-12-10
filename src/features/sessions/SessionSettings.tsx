@@ -29,6 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useNow } from "@/features/branches/use-now"
 import { formatBytes, formatCount } from "@/features/diff/format"
 import { messageOf } from "@/features/diff/load"
+import { HERE } from "@/features/machines/where"
 import { PathLabel } from "@/features/paths/PathLabel"
 import { SOURCE_ORDER, SOURCES, terminalName } from "@/features/sessions/model"
 import {
@@ -149,7 +150,7 @@ function ScanDetails({ last }: { last: ScanSummary }) {
 /** Whether a scan runs and how far it got, what the last one found, and Scan now. */
 function ScanRow({ status, now }: { status: ScanStatus | null; now: number }) {
   const { t } = useTranslation()
-  const scan = useScanNow()
+  const scan = useScanNow(HERE)
   const last = status?.last ?? null
   const state =
     status === null ? "unknown" : status.running ? "running" : status.pending ? "pending" : "idle"
@@ -305,7 +306,7 @@ function RootRow({
 /** A folder added by hand: which agent's it is, and where (typed, or chosen in a dialog). */
 function AddRoot({ roots }: { roots: ReadonlyArray<SessionRootStatus> }) {
   const { t } = useTranslation()
-  const set = useSetSessionRoots()
+  const set = useSetSessionRoots(HERE)
   const [source, setSource] = useState<SessionSource>("claudeCode")
   const [typed, setTyped] = useState("")
   const add = (path: string) => {
@@ -504,9 +505,9 @@ function TerminalRow() {
  */
 export function SessionSettings() {
   const { t } = useTranslation()
-  const roots = useSessionRoots()
-  const set = useSetSessionRoots()
-  const status = useScanStatus()
+  const roots = useSessionRoots(HERE)
+  const set = useSetSessionRoots(HERE)
+  const status = useScanStatus(HERE)
   const now = useNow()
   const remove = (gone: SessionRootStatus) => {
     const kept = (roots.data?.roots ?? [])

@@ -37,6 +37,7 @@ vi.mock("@/lib/backend", () => ({
 }))
 
 const { StagingController } = await import("@/features/staging/controller")
+const { checkoutOf, localRepo } = await import("@/features/machines/where")
 
 const HEAD = "a".repeat(40)
 const WORK = "b".repeat(40)
@@ -197,8 +198,7 @@ function fakeSession(header = parsed.header) {
 function controllerWith(lists: Array<Uncommitted>, header?: string) {
   const reads = { count: 0 }
   const controller = new StagingController(
-    1,
-    "/r",
+    checkoutOf(localRepo(1), "/r"),
     () => {
       const list = lists[Math.min(reads.count + 1, lists.length - 1)]
       reads.count += 1

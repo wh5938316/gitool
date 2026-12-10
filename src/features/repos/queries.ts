@@ -1,45 +1,54 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
+import * as dispatch from "@/features/machines/dispatch"
+import { type RepoRef, type Where, checkoutOf, repoKey } from "@/features/machines/where"
 import { queryKeys } from "@/features/repos/query"
-import { backend } from "@/lib/backend"
 import type { BranchNote } from "@/lib/bindings/BranchNote"
 
-export function useRepositories() {
-  return useQuery({ queryKey: queryKeys.repositories, queryFn: backend.repoList })
+export function useRepositories(where: Where) {
+  return useQuery({
+    queryKey: queryKeys.repositories(where),
+    queryFn: () => dispatch.repositories(where),
+  })
 }
 
-export function useArchivedRepositories() {
-  return useQuery({ queryKey: queryKeys.archived, queryFn: backend.repoArchivedList })
+export function useArchivedRepositories(where: Where) {
+  return useQuery({
+    queryKey: queryKeys.archived(where),
+    queryFn: () => dispatch.archivedRepositories(where),
+  })
 }
 
 /** Git state of one repository; refetched on mount and whenever the window regains focus. */
-export function useOverview(id: number) {
+export function useOverview(repo: RepoRef) {
   return useQuery({
-    queryKey: queryKeys.overview(id),
-    queryFn: () => backend.repoOverview(id),
+    queryKey: queryKeys.overview(repo),
+    queryFn: () => dispatch.overview(repo),
     // Between two refetches the old overview stays on screen; a branch list that blanks
     // out on every focus would be worse than one that is a second old.
     placeholderData: (previous) => previous,
   })
 }
 
-export function useBranchNotes(id: number) {
-  return useQuery({ queryKey: queryKeys.notes(id), queryFn: () => backend.branchNotes(id) })
+export function useBranchNotes(repo: RepoRef) {
+  return useQuery({ queryKey: queryKeys.notes(repo), queryFn: () => dispatch.branchNotes(repo) })
 }
 
-export function useLocationStatus(path: string | undefined) {
+/** The status of the checkout `path` of `repo` (none asked for while it is undefined). */
+export function useLocationStatus(repo: RepoRef, path: string | undefined) {
+  const checkout = checkoutOf(repo, path ?? "")
   return useQuery({
-    queryKey: queryKeys.locationStatus(path ?? ""),
-    queryFn: () => backend.locationStatus(path ?? ""),
+    queryKey: queryKeys.locationStatus(checkout),
+    queryFn: () => dispatch.locationStatus(checkout),
     enabled: path !== undefined,
   })
 }
 
-export function useAddRepository() {
+export function useAddRepository(where: Where) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: backend.repoAdd,
-    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.repositories }),
+    mutationFn: (path: string) => dispatch.addRepository(where, path),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.repositories(where) }),
   })
 }
 
@@ -50,10 +59,10 @@ export function useAddRepository() {
 export function useArchiveRepository() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: backend.repoArchive,
-    onSuccess: (_archived, id) => {
-      client.removeQueries({ queryKey: queryKeys.repository(id) })
-      return client.invalidateQueries({ queryKey: queryKeys.repositories })
+    mutationFn: dispatch.archiveRepository,
+    onSuccess: (_archived, repo) => {
+      client.removeQueries({ queryKey: queryKeys.repository(repo) })
+      return client.invalidateQueries({ queryKey: queryKeys.repositories(repo.where) })
     },
   })
 }
@@ -61,8 +70,9 @@ export function useArchiveRepository() {
 export function useRestoreRepository() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: backend.repoRestore,
-    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.repositories }),
+    mutationFn: dispatch.restoreRepository,
+    onSuccess: (_restored, repo) =>
+      client.invalidateQueries({ queryKey: queryKeys.repositories(repo.where) }),
   })
 }
 
@@ -70,10 +80,10 @@ export function useRestoreRepository() {
 export function useDeleteRepository() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: backend.repoDelete,
-    onSuccess: (_deleted, id) => {
-      client.removeQueries({ queryKey: queryKeys.repository(id) })
-      return client.invalidateQueries({ queryKey: queryKeys.repositories })
+    mutationFn: dispatch.deleteRepository,
+    onSuccess: (_deleted, repo) => {
+      client.removeQueries({ queryKey: queryKeys.repository(repo) })
+      return client.invalidateQueries({ queryKey: queryKeys.repositories(repo.where) })
     },
   })
 }
@@ -82,13 +92,13 @@ export function useDeleteRepository() {
  * Saves a branch's note and puts the stored result in the cache at once. Saves of one branch run
  * one after another (a shared mutation scope), so the last one asked for is the one kept.
  */
-export function useSetBranchNote(repositoryId: number, branch: string) {
+export function useSetBranchNote(repo: RepoRef, branch: string) {
   const client = useQueryClient()
-  const key = queryKeys.notes(repositoryId)
+  const key = queryKeys.notes(repo)
   return useMutation({
-    scope: { id: `note:${repositoryId}:${branch}` },
+    scope: { id: `note:${repoKey(repo)}:${branch}` },
     mutationFn: ({ description }: { description: string }) =>
-      backend.branchNoteSet(repositoryId, branch, description),
+      dispatch.setBranchNote(repo, branch, description),
     onSuccess: (saved) => {
       client.setQueryData<Array<BranchNote>>(key, (notes = []) => {
         const others = notes.filter((note) => note.branch !== branch)

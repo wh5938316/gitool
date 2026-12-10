@@ -17,6 +17,7 @@ vi.mock("@/lib/backend", () => ({
 }))
 
 const { StagingController } = await import("@/features/staging/controller")
+const { checkoutOf, localRepo } = await import("@/features/machines/where")
 
 const HEAD = "a".repeat(40)
 const WORK = "b".repeat(40)
@@ -78,7 +79,11 @@ function controllerOverRunSh() {
     itemIdOf: (asked: unknown) => (asked === fileDiff ? "diff:run.sh" : undefined),
     viewer: () => ({ getRenderedItems: () => rendered }),
   }
-  const controller = new StagingController(1, "/r", () => Promise.resolve(list), true)
+  const controller = new StagingController(
+    checkoutOf(localRepo(1), "/r"),
+    () => Promise.resolve(list),
+    true
+  )
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a stand-in with the methods the controller calls
   controller.attach(session as unknown as DiffSession)
   controller.setData(list)

@@ -1,4 +1,13 @@
-import { backend } from "@/lib/backend"
+import * as dispatch from "@/features/machines/dispatch"
+import {
+  type CheckoutRef,
+  HERE,
+  type MachineRepo,
+  type RepoRef,
+  type Where,
+  isLocal,
+  repoKey,
+} from "@/features/machines/where"
 import type { ChangedFile } from "@/lib/bindings/ChangedFile"
 import type { DiffTarget } from "@/lib/bindings/DiffTarget"
 import type { PatchStreamSummary } from "@/lib/bindings/PatchStreamSummary"
@@ -6,8 +15,15 @@ import type { PatchStreamSummary } from "@/lib/bindings/PatchStreamSummary"
 /**
  * What a diff view shows. A discriminated union so that a new kind of source is a new
  * entry here, without changing any caller of the view.
+ *
+ * As written here, a source is this Mac's and `repo` is a folder. One of another machine
+ * carries `on` (that machine's repository), and its `repo` is that machine's checkout key, never
+ * a folder here; it is made only by the functions below (`uncommittedSource`…), from a ref that
+ * says the machine.
  */
-export type DiffSource =
+export type DiffSource = (Shown & { on?: undefined }) | (Shown & { on: MachineRepo })
+
+type Shown =
   | {
       /**
        * The unstaged changes of one checkout: index versus working tree, untracked
@@ -85,23 +101,60 @@ export type DiffLoader = {
   fingerprint: () => Promise<string>
 }
 
-function loaderOf(repo: string, target: DiffTarget): DiffLoader {
+function loaderOf(on: dispatch.DiffOn, repo: string, target: DiffTarget): DiffLoader {
   return {
-    listFiles: () => backend.diffChangedFiles(repo, target),
+    listFiles: () => dispatch.changedFiles(on, repo, target),
     // With the fingerprint taken before git starts, for comparing with later.
     streamPatch: (onBatch, maxFileBytes) =>
-      backend.diffPatchStream(repo, onBatch, maxFileBytes, target, true),
-    filePatch: (path, previousPath) => backend.diffPatch(repo, path, previousPath, target),
-    fingerprint: () => backend.diffFingerprint(repo, target),
+      dispatch.patchStream(on, repo, target, onBatch, maxFileBytes, true),
+    filePatch: (path, previousPath) => dispatch.patch(on, repo, target, path, previousPath),
+    fingerprint: () => dispatch.diffFingerprint(on, repo, target),
   }
 }
 
-/** Equal for two sources exactly when they show the same changes. */
+/** Equal for two sources exactly when they show the same changes (on the same machine). */
 export function sourceKey(source: DiffSource): string {
-  if (source.kind === "branch") return `branch:${source.repo}:${source.base}...${source.branch}`
-  if (source.kind === "commit") return `commit:${source.repo}:${source.id}`
-  return `${source.kind}:${source.repo}`
+  const shown =
+    source.kind === "branch"
+      ? `branch:${source.repo}:${source.base}...${source.branch}`
+      : source.kind === "commit"
+        ? `commit:${source.repo}:${source.id}`
+        : `${source.kind}:${source.repo}`
+  return source.on === undefined ? shown : `${repoKey(source.on)}:${shown}`
 }
+
+/** The machine a source is on. */
+export const whereOf = (source: DiffSource): Where => source.on?.where ?? HERE
+
+/** `on` for a source of `repo`: none for this Mac's. */
+const onOf = (repo: RepoRef) => (isLocal(repo) ? {} : { on: repo })
+
+/**
+ * Everything not committed in one checkout (see the "uncommitted" source); `repository` is the
+ * repository's own path, as its machine lists it.
+ */
+export const uncommittedSource = (checkout: CheckoutRef, repository: string): DiffSource => ({
+  kind: "uncommitted",
+  repo: checkout.path,
+  repository,
+  ...onOf(checkout.repo),
+})
+
+/** What a branch changed since it left the base, read in `folder` (any checkout of `repo`). */
+export const branchSource = (
+  repo: RepoRef,
+  folder: string,
+  base: string,
+  branch: string
+): DiffSource => ({ kind: "branch", repo: folder, base, branch, ...onOf(repo) })
+
+/** What one commit changed, read in `folder` (any checkout of `repo`). */
+export const commitSource = (repo: RepoRef, folder: string, id: string): DiffSource => ({
+  kind: "commit",
+  repo: folder,
+  id,
+  ...onOf(repo),
+})
 
 /**
  * Whether what a source shows can change with what is on disk: a checkout's changes and a
@@ -119,7 +172,7 @@ function targetOf(source: DiffSource): DiffTarget {
 /** The target a source asks the backend for (exported for its tests). */
 export const targetFor = targetOf
 
-/** Where a source's files and patch come from: the backend, with the matching target. */
+/** Where a source's files and patch come from: its machine, with the matching target. */
 export function loaderFor(source: DiffSource): DiffLoader {
-  return loaderOf(source.repo, targetOf(source))
+  return loaderOf(source.on ?? HERE, source.repo, targetOf(source))
 }

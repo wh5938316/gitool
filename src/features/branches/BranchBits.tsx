@@ -18,6 +18,8 @@ import {
   relativeTime,
   shortId,
 } from "@/features/branches/model"
+import { branchLink } from "@/features/machines/routes"
+import type { RepoRef } from "@/features/machines/where"
 import { pullRequestState } from "@/features/operations/model"
 import { PathLabel } from "@/features/paths/PathLabel"
 import { exactTime, sessionCount } from "@/features/sessions/model"
@@ -304,14 +306,14 @@ export function BranchFacts({
  */
 export function BranchLink({
   row,
-  repositoryId,
+  repo,
   baseName,
   now,
   sessions,
   className,
 }: {
   row: BranchRow
-  repositoryId: number
+  repo: RepoRef
   baseName: string | undefined
   now: number
   sessions?: SessionGroup
@@ -325,9 +327,7 @@ export function BranchLink({
         delay={500}
         render={
           <Link
-            to="/repos/$repoId/branch"
-            params={{ repoId: String(repositoryId) }}
-            search={{ branch: branch.name }}
+            {...branchLink(repo, { branch: branch.name })}
             data-branch-link={branch.name}
             className={cn(
               "min-w-0 truncate rounded-xs font-medium tracking-[-0.005em] text-fg decoration-faint underline-offset-[3px] hover:underline",

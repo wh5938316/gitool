@@ -6,6 +6,7 @@
  * commit its face belongs to (`avatarBatcher`). Nothing here is drawn until it comes: a face
  * shows its own drawing meanwhile, and keeps it when there is no picture.
  */
+import { type RepoRef, repoKey } from "@/features/machines/where"
 import type { CommitAvatar } from "@/lib/bindings/CommitAvatar"
 import type { CommitAvatarAnswer } from "@/lib/bindings/CommitAvatarAnswer"
 import type { CommitAvatarAsk } from "@/lib/bindings/CommitAvatarAsk"
@@ -45,15 +46,13 @@ export const MOST_COMMITS = 5
 
 const NOT_ASKED: CommitAvatar = { kind: "notAsked" }
 
-type Ask = (
-  repositoryId: number,
-  asks: Array<CommitAvatarAsk>
-) => Promise<Array<CommitAvatarAnswer>>
+type Ask = (repo: RepoRef, asks: Array<CommitAvatarAsk>) => Promise<Array<CommitAvatarAnswer>>
 
 type Waiting = { commits: Array<string>; settle: Array<(avatar: CommitAvatar) => void> }
 
 /**
- * Gathers the asks of `wait` milliseconds and sends them in one call per repository (at most
+ * Gathers the asks of `wait` milliseconds and sends them in one call per repository (of a
+ * machine: by `repoKey`, as two machines both have a repository 1) (at most
  * `MOST_PER_CALL` addresses each), the commits offered for one address together. A call that
  * fails answers "could not ask": a face never waits for ever and never shows an error.
  */
@@ -62,10 +61,10 @@ export function avatarBatcher(
   wait = GATHER_MS,
   later: (run: () => void, ms: number) => unknown = setTimeout
 ) {
-  let gathered = new Map<number, Map<string, Waiting>>()
+  let gathered = new Map<string, { repo: RepoRef; people: Map<string, Waiting> }>()
   let scheduled = false
 
-  const send = (repositoryId: number, part: Array<[string, Waiting]>) => {
+  const send = (repo: RepoRef, part: Array<[string, Waiting]>) => {
     const settle = (answers: ReadonlyMap<string, CommitAvatar>) => {
       for (const [key, waiting] of part)
         for (const done of waiting.settle) done(answers.get(key) ?? NOT_ASKED)
@@ -73,7 +72,7 @@ export function avatarBatcher(
     let call: Promise<Array<CommitAvatarAnswer>>
     try {
       call = ask(
-        repositoryId,
+        repo,
         part.map(([email, waiting]) => ({ email, commits: waiting.commits }))
       )
     } catch {
@@ -96,10 +95,10 @@ export function avatarBatcher(
     scheduled = false
     const now = gathered
     gathered = new Map()
-    for (const [repositoryId, people] of now) {
+    for (const { repo, people } of now.values()) {
       const all = [...people]
       for (let at = 0; at < all.length; at += MOST_PER_CALL)
-        send(repositoryId, all.slice(at, at + MOST_PER_CALL))
+        send(repo, all.slice(at, at + MOST_PER_CALL))
     }
   }
 
@@ -108,12 +107,13 @@ export function avatarBatcher(
      * The answer for `email` (an `avatarKey`) in a repository; `commit`, when given, is one
      * that names them, on screen.
      */
-    load(repositoryId: number, email: string, commit?: string): Promise<CommitAvatar> {
+    load(repo: RepoRef, email: string, commit?: string): Promise<CommitAvatar> {
       return new Promise((resolve) => {
-        let people = gathered.get(repositoryId)
+        const name = repoKey(repo)
+        let people = gathered.get(name)?.people
         if (people === undefined) {
           people = new Map()
-          gathered.set(repositoryId, people)
+          gathered.set(name, { repo, people })
         }
         let waiting = people.get(email)
         if (waiting === undefined) {

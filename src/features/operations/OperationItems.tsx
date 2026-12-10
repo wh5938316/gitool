@@ -13,6 +13,7 @@ import {
 } from "@/components/icons"
 import { copyAndSay } from "@/components/status-pill"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import type { LocalRepo } from "@/features/machines/where"
 import {
   type MenuKind,
   isOpen,
@@ -57,7 +58,7 @@ function detailOf(answer: PreviewAnswer | undefined, pending: boolean, t: TFunct
  * with the reason on its second line, and still opens its dialog, where the whole reason is.
  */
 export function OperationItems(props: {
-  repositoryId: number
+  repo: LocalRepo
   branch: string
   /** The local branch a merge goes into (the base branch without its remote). */
   into: string | undefined
@@ -66,7 +67,7 @@ export function OperationItems(props: {
   onGitHub: boolean | undefined
 }) {
   const { t } = useTranslation()
-  const { repositoryId, branch } = props
+  const { repo, branch } = props
   // Settled when the menu opens (it is mounted only while open): pull requests read while it
   // is open, or the repository turning out not to be on GitHub, neither add nor take away an
   // item under the pointer, nor ask the actions again. The next opening shows them.
@@ -74,7 +75,7 @@ export function OperationItems(props: {
     const pull = isOpen(props.pullRequest) ? props.pullRequest : null
     return { into: props.into, open: pull, kinds: menuKinds(props.onGitHub, pull !== null) }
   })
-  const previews = useMenuPreviews(repositoryId, branch, kinds)
+  const previews = useMenuPreviews(repo, branch, kinds)
   return (
     <>
       {kinds.map((kind, index) => {
@@ -87,7 +88,7 @@ export function OperationItems(props: {
             data-available={detail.available === undefined ? "" : String(detail.available)}
             className="h-auto min-h-10 items-start py-1.5"
             onClick={() => {
-              openOperation(repositoryId, operationFor(kind, branch))
+              openOperation(repo, operationFor(kind, branch))
             }}
           >
             <Icon className={cn("mt-0.5", detail.available === false && "text-faint!")} />
@@ -112,7 +113,7 @@ export function OperationItems(props: {
           <DropdownMenuItem
             data-action="pull-request-open"
             onClick={() => {
-              void openPullRequest(repositoryId, open)
+              void openPullRequest(repo, open)
             }}
           >
             <ExternalLinkIcon />

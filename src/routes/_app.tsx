@@ -1,5 +1,6 @@
 import { Outlet, createFileRoute, useRouterState } from "@tanstack/react-router"
 
+import { HERE } from "@/features/machines/where"
 import { OperationDialog } from "@/features/operations/OperationDialog"
 import { Sidebar } from "@/features/repos/Sidebar"
 import { GitMissing } from "@/features/settings/GitMissing"
@@ -17,7 +18,7 @@ export const Route = createFileRoute("/_app")({
 })
 
 function AppShell() {
-  const tools = useTools()
+  const tools = useTools(HERE)
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   // While the environment is still being resolved, pages load as usual: their git calls
   // wait for it in the backend.

@@ -1,4 +1,5 @@
-import { backend } from "@/lib/backend"
+import * as dispatch from "@/features/machines/dispatch"
+import type { Here } from "@/features/machines/where"
 import type { SessionOpened } from "@/lib/bindings/SessionOpened"
 
 type Opener = (session: number) => Promise<SessionOpened>
@@ -6,12 +7,12 @@ type Opener = (session: number) => Promise<SessionOpened>
 let override: Opener | undefined
 
 /**
- * "Open session": opens a session where it was started, by the session's key (the backend
- * decides where, and makes the link or the terminal's command), and resolves with where it
- * went once it is handed over.
+ * "Open session": opens a session of this Mac where it was started, by the session's key (the
+ * backend decides where, and makes the link or the terminal's command), and resolves with where
+ * it went once it is handed over.
  */
-export function openSession(session: number): Promise<SessionOpened> {
-  return override?.(session) ?? backend.sessionOpen(session)
+export function openSession(here: Here, session: number): Promise<SessionOpened> {
+  return override?.(session) ?? dispatch.sessionOpen(here, session)
 }
 
 /**

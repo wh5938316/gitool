@@ -3,12 +3,13 @@ import { useTranslation } from "react-i18next"
 
 import { Textarea } from "@/components/ui/input"
 import { messageOf } from "@/features/diff/load"
+import type { RepoRef } from "@/features/machines/where"
 import { useSetBranchNote } from "@/features/repos/queries"
 import type { BranchNote } from "@/lib/bindings/BranchNote"
 import { cn } from "@/lib/utils"
 
 type EditorProps = {
-  repositoryId: number
+  repo: RepoRef
   branch: string
   note: BranchNote | undefined
   /**
@@ -30,14 +31,14 @@ const SHAPE = {
  * Escape. As many lines as people write: Enter starts another.
  */
 export function BranchDescriptionInput({
-  repositoryId,
+  repo,
   branch,
   note,
   shape = "line",
   className,
 }: EditorProps) {
   const { t } = useTranslation()
-  const save = useSetBranchNote(repositoryId, branch)
+  const save = useSetBranchNote(repo, branch)
   const stored = note?.description ?? ""
   // Undefined while not editing, so a refetched note shows as soon as it arrives.
   const [draft, setDraft] = useState<string>()

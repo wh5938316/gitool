@@ -13,9 +13,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { mergeWords, previewMessage, shortHash, unpushedWords } from "@/features/commits/model"
 import { RowPeople } from "@/features/commits/People"
 import { SubjectText } from "@/features/commits/Subject"
+import * as dispatch from "@/features/machines/dispatch"
+import type { RepoRef } from "@/features/machines/where"
 import { exactTime } from "@/features/sessions/model"
 import { TimeAgo } from "@/features/sessions/SessionBits"
-import { backend } from "@/lib/backend"
 import type { CommitSummary } from "@/lib/bindings/CommitSummary"
 import type { PushTarget } from "@/lib/bindings/PushTarget"
 import { cn } from "@/lib/utils"
@@ -131,11 +132,12 @@ function CommitCard({ commit }: { commit: CommitSummary }) {
  * in the sentences given.
  */
 function copyMessage(
-  repo: string,
+  repo: RepoRef,
+  folder: string,
   id: string,
   said: { copied: string; notCopied: string; unreadable: string }
 ) {
-  backend.commitDetails(repo, id, null).then(
+  dispatch.commitDetails(repo, folder, id, null).then(
     (details) => copyAndSay(details.message.trimEnd(), said.copied, said.notCopied),
     () => {
       announce(said.unreadable, true)
@@ -143,17 +145,27 @@ function copyMessage(
   )
 }
 
-/** The actions on a commit: never anything that changes the repository. */
-export function commitMenuItems(repo: string, commit: CommitSummary, onOpen?: () => void) {
-  return <CommitMenuItems repo={repo} commit={commit} onOpen={onOpen} />
+/**
+ * The actions on a commit of `repo` (read in `folder`, one of its checkouts, on this Mac):
+ * never anything that changes the repository.
+ */
+export function commitMenuItems(
+  repo: RepoRef,
+  folder: string,
+  commit: CommitSummary,
+  onOpen?: () => void
+) {
+  return <CommitMenuItems repo={repo} folder={folder} commit={commit} onOpen={onOpen} />
 }
 
 function CommitMenuItems({
   repo,
+  folder,
   commit,
   onOpen,
 }: {
-  repo: string
+  repo: RepoRef
+  folder: string
   commit: CommitSummary
   onOpen: (() => void) | undefined
 }) {
@@ -181,7 +193,7 @@ function CommitMenuItems({
       <DropdownMenuItem
         data-action="copy-commit-message"
         onClick={() => {
-          copyMessage(repo, commit.id, {
+          copyMessage(repo, folder, commit.id, {
             copied: t("commits.menu.messageCopied"),
             notCopied: t("commits.menu.messageNotCopied"),
             unreadable: t("commits.menu.messageUnreadable"),
@@ -212,12 +224,15 @@ function Byline({ commit, now }: { commit: CommitSummary; now: number }) {
 /** One commit in a card of the Commits tab. */
 export function CommitRow({
   repo,
+  folder,
   commit,
   pushedTo,
   now,
   onOpen,
 }: {
-  repo: string
+  repo: RepoRef
+  /** A checkout of the repository, where this Mac reads it. */
+  folder: string
   commit: CommitSummary
   pushedTo: PushTarget | null
   now: number
@@ -230,7 +245,7 @@ export function CommitRow({
   return (
     <MenuRow
       label={t("commits.row.actions", { hash: shortHash(commit.id) })}
-      items={commitMenuItems(repo, commit, open)}
+      items={commitMenuItems(repo, folder, commit, open)}
       render={
         <div
           className={cn(ROW, ROW_HEIGHT)}

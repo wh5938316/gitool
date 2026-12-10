@@ -8,6 +8,7 @@ import { checkPress, checkSelectPress, foldPress, pressRules } from "@/bench/pre
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
 import { detailDiffView } from "@/features/branches/detail-probe"
+import { localRepo } from "@/features/machines/where"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
 import { keeperOf } from "@/features/scroll/keeper"
@@ -438,7 +439,8 @@ async function run(
       () => detailDiffView.get() !== null && detailDiffView.get() !== previous
     )
     await frames()
-    if (cache === "evicted") queryClient.removeQueries({ queryKey: queryKeys.overview(id) })
+    if (cache === "evicted")
+      queryClient.removeQueries({ queryKey: queryKeys.overview(localRepo(id)) })
     // Back by the keyboard: Escape for one, ⌘[ for the other (rule 14).
     if (cache === "warm") key("Escape", document.body)
     else

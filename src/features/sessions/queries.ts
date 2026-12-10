@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
+import * as dispatch from "@/features/machines/dispatch"
+import type { RepoRef, Where } from "@/features/machines/where"
 import { queryKeys } from "@/features/repos/query"
 import { isSessionQuery, noteScanStatus } from "@/features/sessions/scan-status"
 import { backend } from "@/lib/backend"
-import type { RepositorySessions } from "@/lib/bindings/RepositorySessions"
 import type { SessionRoot } from "@/lib/bindings/SessionRoot"
 import type { TerminalApp } from "@/lib/bindings/TerminalApp"
 
@@ -14,61 +15,72 @@ import type { TerminalApp } from "@/lib/bindings/TerminalApp"
  * focus: the index changes only when a scan finishes, and focus starts one when it is due.
  */
 
-const keepPrevious = (repositoryId: number) => (previous: RepositorySessions | undefined) =>
-  previous?.repositoryId === repositoryId ? previous : undefined
+/**
+ * The last answer stands while the next is read, when it was this repository's: a key under
+ * the same repository of the same machine.
+ */
+const keepPrevious =
+  (repo: RepoRef) =>
+  <T>(previous: T | undefined, query: { queryKey: ReadonlyArray<unknown> } | undefined) => {
+    const prefix = queryKeys.sessions(repo)
+    const same = query !== undefined && prefix.every((part, at) => query.queryKey[at] === part)
+    return same ? previous : undefined
+  }
 
 /** How many sessions each branch and checkout has: cheap, for the branch list. */
-export function useSessionCounts(repositoryId: number, shape: string | undefined) {
+export function useSessionCounts(repo: RepoRef, shape: string | undefined) {
   return useQuery({
-    queryKey: queryKeys.sessionCounts(repositoryId, shape ?? ""),
-    queryFn: () => backend.sessionCounts(repositoryId),
+    queryKey: queryKeys.sessionCounts(repo, shape ?? ""),
+    queryFn: () => dispatch.sessionCounts(repo),
     enabled: shape !== undefined,
-    placeholderData: keepPrevious(repositoryId),
+    placeholderData: keepPrevious(repo),
     refetchOnWindowFocus: false,
   })
 }
 
 /** Every session of the repository with its title and resume command; asked only when shown. */
-export function useSessionList(repositoryId: number, shape: string | undefined, enabled = true) {
+export function useSessionList(repo: RepoRef, shape: string | undefined, enabled = true) {
   return useQuery({
-    queryKey: queryKeys.sessionList(repositoryId, shape ?? ""),
-    queryFn: () => backend.sessionList(repositoryId),
+    queryKey: queryKeys.sessionList(repo, shape ?? ""),
+    queryFn: () => dispatch.sessionList(repo),
     enabled: enabled && shape !== undefined,
-    placeholderData: keepPrevious(repositoryId),
+    placeholderData: keepPrevious(repo),
     refetchOnWindowFocus: false,
   })
 }
 
 /** Binds a session to a branch by hand, or (branch null) lets it be placed automatically again. */
-export function useBindSession(repositoryId: number) {
+export function useBindSession(repo: RepoRef) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: ({ session, branch }: { session: number; branch: string | null }) =>
       branch === null
-        ? backend.sessionUnbind(session)
-        : backend.sessionBind(session, repositoryId, branch),
-    // Every repository's: a session bound here leaves wherever it was listed before.
+        ? dispatch.unbindSession(repo.where, session)
+        : dispatch.bindSession(repo, session, branch),
+    // Every repository's of the machine: a session bound here leaves wherever it was listed.
     onSuccess: () =>
-      client.invalidateQueries({ predicate: (query) => isSessionQuery(query.queryKey) }),
+      client.invalidateQueries({
+        predicate: (query) => isSessionQuery(query.queryKey, repo.where),
+      }),
   })
 }
 
 /** The folders scanned for session records, and whether each exists. */
-export function useSessionRoots() {
+export function useSessionRoots(where: Where) {
   return useQuery({
-    queryKey: queryKeys.sessionRoots,
-    queryFn: backend.sessionRoots,
+    queryKey: queryKeys.sessionRoots(where),
+    queryFn: () => dispatch.sessionRoots(where),
     refetchOnWindowFocus: false,
   })
 }
 
 /** Chooses the folders (null: the defaults). Takes effect at the next scan; starts none. */
-export function useSetSessionRoots() {
+export function useSetSessionRoots(where: Where) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (roots: Array<SessionRoot> | null) => backend.sessionRootsSet(roots),
+    mutationFn: (roots: Array<SessionRoot> | null) => dispatch.setSessionRoots(where, roots),
     onSuccess: (roots) => {
-      client.setQueryData(queryKeys.sessionRoots, roots)
+      client.setQueryData(queryKeys.sessionRoots(where), roots)
     },
   })
 }
@@ -99,9 +111,11 @@ export function useSetTerminal() {
 }
 
 /** Asks for a scan now (after the running one, if any). */
-export function useScanNow() {
+export function useScanNow(where: Where) {
   return useMutation({
-    mutationFn: backend.sessionScan,
-    onSuccess: noteScanStatus,
+    mutationFn: () => dispatch.scanSessions(where),
+    onSuccess: (status) => {
+      noteScanStatus(status, where)
+    },
   })
 }

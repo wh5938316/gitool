@@ -9,6 +9,8 @@ import { announce } from "@/components/status-pill"
 import { buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { messageOf } from "@/features/diff/load"
+import { sessionsLink } from "@/features/machines/routes"
+import type { RepoRef } from "@/features/machines/where"
 import { type SessionTarget, groupFor, shapeKey } from "@/features/sessions/model"
 import { MoveSessionDialog } from "@/features/sessions/MoveSessionDialog"
 import { useBindSession, useSessionList } from "@/features/sessions/queries"
@@ -31,11 +33,12 @@ export const targetKey = (target: SessionTarget | undefined) =>
  * list: asked for only while `enabled` (the list is shown), not before.
  */
 export function useTargetSessions(
+  repo: RepoRef,
   overview: RepositoryOverview,
   target: SessionTarget | undefined,
   enabled: boolean
 ) {
-  const list = useSessionList(overview.repository.id, shapeKey(overview), enabled)
+  const list = useSessionList(repo, shapeKey(overview), enabled)
   const group = target === undefined ? undefined : groupFor(list.data, target)
   const rows = useMemo(
     () =>
@@ -61,6 +64,7 @@ export type TargetSessions = ReturnType<typeof useTargetSessions>
  * the list (so a drawer knows it as its own).
  */
 export function TargetSessionList({
+  repo,
   overview,
   target,
   sessions,
@@ -68,6 +72,7 @@ export function TargetSessionList({
   place,
   memoryKey,
 }: {
+  repo: RepoRef
   overview: RepositoryOverview
   target: SessionTarget
   sessions: TargetSessions
@@ -79,7 +84,7 @@ export function TargetSessionList({
   const { t } = useTranslation()
   const repository = overview.repository
   const { list, rows } = sessions
-  const bind = useBindSession(repository.id)
+  const bind = useBindSession(repo)
   const [moving, setMoving] = useState<SessionInfo>()
   const locations = useMemo(
     () => overview.locations.map((entry) => entry.location),
@@ -138,6 +143,7 @@ export function TargetSessionList({
       render={(row, style) => (
         <SessionRow
           key={row.key}
+          where={repo.where}
           info={row.info}
           lastAt={row.entry.lastAt}
           startedAt={row.info.startedAt}
@@ -170,7 +176,7 @@ export function TargetSessionList({
       )}
       <MoveSessionDialog
         session={moving}
-        repositoryId={repository.id}
+        repo={repo}
         branches={branches}
         now={now}
         onClose={() => setMoving(undefined)}
@@ -181,10 +187,12 @@ export function TargetSessionList({
 
 /** To the repository's Sessions page, listed the way that finds this target: by branch or by checkout. */
 export function AllSessionsLink({
+  repo,
   overview,
   target,
   onClick,
 }: {
+  repo: RepoRef
   overview: RepositoryOverview
   target: SessionTarget
   onClick?: () => void
@@ -193,9 +201,7 @@ export function AllSessionsLink({
   const repository = overview.repository
   return (
     <Link
-      to="/repos/$repoId/sessions"
-      params={{ repoId: String(repository.id) }}
-      search={{ view: target.kind === "branch" ? "branches" : "locations" }}
+      {...sessionsLink(repo, target.kind === "branch" ? "branches" : "locations")}
       className={buttonVariants({ variant: "outline" })}
       data-action="all-sessions"
       onClick={onClick}

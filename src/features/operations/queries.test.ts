@@ -1,6 +1,7 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
 
+import { localRepo } from "@/features/machines/where"
 import { queryKeys } from "@/features/repos/query"
 
 const answers: Array<unknown> = []
@@ -18,7 +19,7 @@ const read = (pulls: Array<unknown>) => ({ github: "acme/hub", pulls, problem: n
 function shownOverview(client: QueryClient, id: number, ms: number) {
   const reads = { started: 0 }
   const observer = new QueryObserver(client, {
-    queryKey: queryKeys.overview(id),
+    queryKey: queryKeys.overview(localRepo(id)),
     queryFn: async () => {
       reads.started += 1
       await new Promise((resolve) => {
@@ -37,7 +38,7 @@ describe("refreshPullRequests", () => {
     const overview = shownOverview(client, 7, 30)
     expect(overview.reads.started).toBe(1)
     answers.push(read([{ number: 1 }]))
-    await refreshPullRequests(client, 7, "opened")
+    await refreshPullRequests(client, localRepo(7), "opened")
     await vi.waitFor(() => {
       expect(overview.reads.started).toBe(2)
     })
@@ -48,7 +49,7 @@ describe("refreshPullRequests", () => {
     const client = new QueryClient()
     const overview = shownOverview(client, 8, 1)
     answers.push(read([]))
-    await refreshPullRequests(client, 8, "opened")
+    await refreshPullRequests(client, localRepo(8), "opened")
     await new Promise((resolve) => {
       setTimeout(resolve, 50)
     })

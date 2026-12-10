@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
+import * as dispatch from "@/features/machines/dispatch"
+import { HERE, type Where } from "@/features/machines/where"
 import { queryKeys } from "@/features/repos/query"
 import { t } from "@/i18n"
 import { backend } from "@/lib/backend"
@@ -21,10 +23,10 @@ export const askingAgain = (source: PathSource) =>
  * to the remembered one changes only where PATH is said to come from, which this picks up by
  * asking again every second until the shell has answered.
  */
-export function useTools() {
+export function useTools(where: Where) {
   return useQuery({
-    queryKey: queryKeys.tools,
-    queryFn: backend.toolsInfo,
+    queryKey: queryKeys.tools(where),
+    queryFn: () => dispatch.toolsReport(where),
     staleTime: Number.POSITIVE_INFINITY,
     refetchOnWindowFocus: false,
     refetchInterval: (query) => {
@@ -35,17 +37,17 @@ export function useTools() {
 }
 
 /** What the file watcher covers; refreshed every few seconds while it is shown. */
-export function useWatchStatus() {
+export function useWatchStatus(where: Where) {
   return useQuery({
-    queryKey: queryKeys.watchStatus,
-    queryFn: backend.watchStatus,
+    queryKey: queryKeys.watchStatus(where),
+    queryFn: () => dispatch.watchStatus(where),
     refetchInterval: 5000,
   })
 }
 
 /**
- * Chooses the path of a tool (null: look it up on PATH again). Everything read with git is
- * read again, since another git may answer differently.
+ * Chooses the path of a tool on this Mac (null: look it up on PATH again). Everything read
+ * with git is read again, since another git may answer differently.
  */
 export function useSetToolPath() {
   const client = useQueryClient()
@@ -53,9 +55,9 @@ export function useSetToolPath() {
     mutationFn: ({ tool, path }: { tool: Tool; path: string | null }) =>
       backend.toolPathSet(tool, path),
     onSuccess: (report) => {
-      client.setQueryData(queryKeys.tools, report)
-      void client.invalidateQueries({ queryKey: ["repository"] })
-      void client.invalidateQueries({ queryKey: ["location"] })
+      client.setQueryData(queryKeys.tools(HERE), report)
+      void client.invalidateQueries({ queryKey: queryKeys.anyRepository(HERE) })
+      void client.invalidateQueries({ queryKey: queryKeys.anyLocation(HERE) })
     },
   })
 }

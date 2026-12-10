@@ -5,6 +5,7 @@ import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
 import { leftInContent, nextFrame } from "@/bench/measure"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { HERE } from "@/features/machines/where"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { replaceOpener } from "@/features/sessions/open-folder"
 import { replaceSessionOpener } from "@/features/sessions/open-session"
@@ -275,7 +276,7 @@ const openRefused = (session: number) =>
 function cachedList(queryClient: QueryClient, repositoryId: number) {
   const queries = queryClient.getQueryCache().findAll({
     predicate: (query) =>
-      isSessionQuery(query.queryKey) &&
+      isSessionQuery(query.queryKey, HERE) &&
       query.queryKey[1] === repositoryId &&
       query.queryKey[3] === "list",
   })
@@ -1561,7 +1562,9 @@ async function bulkChecks(
   // The drawer asked for the list already: drop it, so the page's time includes asking.
   queryClient.removeQueries({
     predicate: (query) =>
-      isSessionQuery(query.queryKey) && query.queryKey[1] === big && query.queryKey[3] === "list",
+      isSessionQuery(query.queryKey, HERE) &&
+      query.queryKey[1] === big &&
+      query.queryKey[3] === "list",
   })
   from = performance.now()
   await within(

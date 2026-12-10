@@ -8,6 +8,7 @@ import { pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
 import { detailDiffView } from "@/features/branches/detail-probe"
 import type { DiffViewHandle } from "@/features/diff/session"
+import { type CheckoutRef, checkoutOf, localRepo } from "@/features/machines/where"
 import { queryKeys } from "@/features/repos/query"
 import type { StagingController } from "@/features/staging/controller"
 import { shownStaging } from "@/features/staging/UncommittedView"
@@ -88,9 +89,9 @@ function countHighlighting() {
 }
 
 /** Reads of the checkout's list: every fetch of its query, whoever asked. */
-function countListReads(client: QueryClient, folder: string) {
+function countListReads(client: QueryClient, checkout: CheckoutRef) {
   const counted = { reads: 0 }
-  const key = JSON.stringify(queryKeys.uncommitted(folder))
+  const key = JSON.stringify(queryKeys.uncommitted(checkout))
   client.getQueryCache().subscribe((event) => {
     if (
       event.type === "updated" &&
@@ -243,7 +244,7 @@ export async function runTickCheck(
   await required("the list", () => staging().data.get()?.uncommitted.files.length === args.files)
   report["loadMs"] = Math.round(performance.now() - loadStarted)
   const folder = staging().folder
-  const lists = countListReads(queryClient, folder)
+  const lists = countListReads(queryClient, checkoutOf(localRepo(id), folder))
   // Highlighting of what is in view and the watcher's first reports settle first.
   await sleep(3000)
   const scroller = view().probe.scroller()

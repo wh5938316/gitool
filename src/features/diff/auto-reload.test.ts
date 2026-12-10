@@ -75,3 +75,25 @@ describe("the uncommitted source", () => {
     expect(followsDisk(uncommitted)).toBe(true)
   })
 })
+
+// A diff view of this machine is keyed as it was before sources could be on another machine.
+describe("the keys of this machine's sources", () => {
+  it("are as they were", () => {
+    expect(sourceKey({ kind: "worktree", repo: "/r/wt" })).toBe("worktree:/r/wt")
+    expect(sourceKey({ kind: "staged", repo: "/r/wt", repository: "/r/main" })).toBe("staged:/r/wt")
+    expect(sourceKey({ kind: "uncommitted", repo: "/r/wt", repository: "/r/main" })).toBe(
+      "uncommitted:/r/wt"
+    )
+    expect(
+      sourceKey({
+        kind: "branch",
+        repo: "/r/main",
+        base: "refs/heads/main",
+        branch: "refs/heads/x",
+      })
+    ).toBe("branch:/r/main:refs/heads/main...refs/heads/x")
+    expect(sourceKey({ kind: "commit", repo: "/r/main", id: "a".repeat(40) })).toBe(
+      `commit:/r/main:${"a".repeat(40)}`
+    )
+  })
+})

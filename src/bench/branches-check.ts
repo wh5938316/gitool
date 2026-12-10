@@ -13,6 +13,7 @@ import { detailDiffView } from "@/features/branches/detail-probe"
 import type { DiffViewHandle } from "@/features/diff/session"
 import { type FileEntry, entryFor } from "@/features/diff/state"
 import { HIGHLIGHTER_OPTIONS, POOL_OPTIONS, workerErrorsSoFar } from "@/features/diff/worker-pool"
+import { localRepo } from "@/features/machines/where"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { answerFolderPicker } from "@/features/repos/folder-picker"
 import { queryKeys } from "@/features/repos/query"
@@ -593,7 +594,7 @@ async function mainPhase(
   await eventually("the hover card to close", () => card() === null, 5000)
 
   log("focus refetch")
-  const key = queryKeys.overview(repository.id)
+  const key = queryKeys.overview(localRepo(repository.id))
   const before = queryClient.getQueryState(key)?.dataUpdatedAt ?? 0
   window.dispatchEvent(new Event("blur"))
   window.dispatchEvent(new Event("focus"))
@@ -860,7 +861,7 @@ async function sessionsAndInfoTabs(
   // Read back: away to the list, the notes forgotten, then the tab again.
   await go(router, "/repos/$repoId", { repoId: String(repositoryId) })
   await required("the branch list", () => one('[data-branch-row="feat/login"]') !== null)
-  queryClient.removeQueries({ queryKey: queryKeys.notes(repositoryId) })
+  queryClient.removeQueries({ queryKey: queryKeys.notes(localRepo(repositoryId)) })
   await within(
     "the navigation to the Info tab",
     router.navigate({

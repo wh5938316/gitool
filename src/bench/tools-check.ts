@@ -5,6 +5,7 @@ import { judgeRun, trackedChecks } from "@/bench/frames"
 import { checkPathLabel } from "@/bench/paths-check"
 import { pollUntil, sleep, within } from "@/bench/wait"
 import { liveStats } from "@/features/live/refresh"
+import { HERE, localRepo } from "@/features/machines/where"
 import { queryKeys } from "@/features/repos/query"
 import { backend } from "@/lib/backend"
 import type { ToolsReport } from "@/lib/bindings/ToolsReport"
@@ -159,7 +160,7 @@ async function resolvePhase(
     withGh.gh.problem === null
   // Chosen behind the page's back (Settings' own field updates this itself): the tools are
   // kept until something changes them, so they are put in as the backend answered.
-  queryClient.setQueryData(queryKeys.tools, withGh)
+  queryClient.setQueryData(queryKeys.tools(HERE), withGh)
 
   log("the settings page")
   await within("the navigation to /settings", router.navigate({ to: "/settings" }), UI_MS)
@@ -356,7 +357,7 @@ async function rememberPhase(
     const again = await openRepository(router, args.repo)
     // Read again after the answer, not only shown from what was read before it.
     const reread = await pollUntil(() => {
-      const state = queryClient.getQueryState(queryKeys.overview(again.id))
+      const state = queryClient.getQueryState(queryKeys.overview(localRepo(again.id)))
       return state !== undefined && state.dataUpdatedAt > tookAt && state.fetchStatus === "idle"
     }, CALL_MS)
     await sleep(500)

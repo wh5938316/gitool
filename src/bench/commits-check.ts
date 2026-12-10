@@ -9,6 +9,7 @@ import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait
 import { detailDiffView } from "@/features/branches/detail-probe"
 import { READ_LIMIT_MS } from "@/features/commits/message-reader"
 import { firstPageCount } from "@/features/commits/model"
+import { localRepo } from "@/features/machines/where"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
 import { backend } from "@/lib/backend"
@@ -180,7 +181,7 @@ async function leaveBranch(router: AnyRouter, queryClient: QueryClient, id: numb
     WAIT_MS
   )
   await required("the branch list", () => one("[data-branch-row]") !== null)
-  queryClient.removeQueries({ queryKey: queryKeys.commits(id) })
+  queryClient.removeQueries({ queryKey: queryKeys.commits(localRepo(id)) })
 }
 
 async function closePopups() {
@@ -718,7 +719,8 @@ async function whatReadsAgain(
 ) {
   const view = await element("the list's view", "[data-commits] [data-page-view]")
   log("a file edited reads no page")
-  const stamp = () => queryClient.getQueryState(queryKeys.overview(id))?.dataUpdatedAt ?? 0
+  const stamp = () =>
+    queryClient.getQueryState(queryKeys.overview(localRepo(id)))?.dataUpdatedAt ?? 0
   let before = watch.calls()
   const stampBefore = stamp()
   await cue("edit-file")

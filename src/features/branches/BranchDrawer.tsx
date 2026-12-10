@@ -16,12 +16,14 @@ import {
 import { BranchFacts } from "@/features/branches/BranchBits"
 import { BranchDescriptionInput } from "@/features/branches/BranchNoteEditor"
 import type { BranchRow } from "@/features/branches/model"
+import { branchLink } from "@/features/machines/routes"
+import type { RepoRef } from "@/features/machines/where"
 import type { SessionGroup } from "@/lib/bindings/SessionGroup"
 
 type Props = {
   /** The branch to show; undefined closes the drawer. */
   row: BranchRow | undefined
-  repositoryId: number
+  repo: RepoRef
   repositoryName: string
   baseName: string | undefined
   now: number
@@ -39,7 +41,7 @@ const sameRow = (a: BranchRow, b: BranchRow | undefined) =>
  */
 export function BranchDrawer({
   row,
-  repositoryId,
+  repo,
   repositoryName,
   baseName,
   now,
@@ -79,7 +81,7 @@ export function BranchDrawer({
                   {t("branches.facts.note")}
                 </span>
                 <BranchDescriptionInput
-                  repositoryId={repositoryId}
+                  repo={repo}
                   branch={current.branch.name}
                   note={current.note}
                 />
@@ -97,9 +99,7 @@ export function BranchDrawer({
             </section>
             <section className="flex flex-wrap gap-1.5 border-t border-line-2 pt-4">
               <Link
-                to="/repos/$repoId/branch"
-                params={{ repoId: String(repositoryId) }}
-                search={{ branch: current.branch.name }}
+                {...branchLink(repo, { branch: current.branch.name })}
                 className={buttonVariants({ variant: "default" })}
                 onClick={onClose}
               >

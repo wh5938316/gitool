@@ -21,6 +21,8 @@ import {
 import { locationLabel } from "@/features/branches/model"
 import { useNow } from "@/features/branches/use-now"
 import { messageOf } from "@/features/diff/load"
+import { branchLink, branchesLink } from "@/features/machines/routes"
+import { type RepoRef, localRepo } from "@/features/machines/where"
 import { PathLabel } from "@/features/paths/PathLabel"
 import { useOverview } from "@/features/repos/queries"
 import {
@@ -49,14 +51,14 @@ import { cn } from "@/lib/utils"
 /** A group's head: the branch (to its page), the gone branch, or the checkout; count and time. */
 function GroupHead({
   item,
-  repositoryId,
+  repo,
   locations,
   now,
   style,
   first,
 }: {
   item: GroupItem
-  repositoryId: number
+  repo: RepoRef
   locations: ReadonlyArray<Location>
   now: number
   style: React.CSSProperties
@@ -87,9 +89,7 @@ function GroupHead({
       <span className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold text-fg">
         {item.group === "branch" ? (
           <Link
-            to="/repos/$repoId/branch"
-            params={{ repoId: String(repositoryId) }}
-            search={{ branch: item.groupKey }}
+            {...branchLink(repo, { branch: item.groupKey })}
             className="min-w-0 truncate rounded-xs decoration-faint underline-offset-[3px] hover:underline"
           >
             {item.groupKey}
@@ -173,11 +173,13 @@ export function RepositorySessionsPage({
   onView: (view: SessionView) => void
 }) {
   const { t } = useTranslation()
-  const overview = useOverview(repositoryId)
+  // The route's: a repository of this Mac (another machine's have no pages yet).
+  const repo = localRepo(repositoryId)
+  const overview = useOverview(repo)
   const now = useNow()
   const shape = overview.data === undefined ? undefined : shapeKey(overview.data)
-  const list = useSessionList(repositoryId, shape)
-  const bind = useBindSession(repositoryId)
+  const list = useSessionList(repo, shape)
+  const bind = useBindSession(repo)
   const [moving, setMoving] = useState<SessionInfo>()
   const items = useMemo(
     () => (list.data === undefined ? [] : listItems(list.data, view)),
@@ -204,8 +206,7 @@ export function RepositorySessionsPage({
         <Skeleton className="h-64" />
       </div>
     )
-  if (overview.isError)
-    return <RepositoryError repositoryId={repositoryId} error={overview.error} />
+  if (overview.isError) return <RepositoryError repo={repo} error={overview.error} />
   const { repository } = overview.data
   if (repository.archivedAt !== null) return <ArchivedRepository repository={repository} />
   if (repository.missing) return <MissingRepository repository={repository} />
@@ -226,7 +227,7 @@ export function RepositorySessionsPage({
       <GroupHead
         key={item.key}
         item={item}
-        repositoryId={repository.id}
+        repo={repo}
         locations={locations}
         now={now}
         style={style}
@@ -235,6 +236,7 @@ export function RepositorySessionsPage({
     ) : (
       <SessionRow
         key={item.key}
+        where={repo.where}
         info={item.info}
         lastAt={item.entry.lastAt}
         startedAt={item.info.startedAt}
@@ -285,8 +287,7 @@ export function RepositorySessionsPage({
           <TooltipTrigger
             render={
               <Link
-                to="/repos/$repoId"
-                params={{ repoId: String(repository.id) }}
+                {...branchesLink(repo)}
                 aria-label={t("sessions.page.backLabel")}
                 data-action="back"
                 data-back
@@ -303,8 +304,7 @@ export function RepositorySessionsPage({
           className="flex min-w-0 items-center gap-1.5 text-sm"
         >
           <Link
-            to="/repos/$repoId"
-            params={{ repoId: String(repository.id) }}
+            {...branchesLink(repo)}
             className="max-w-48 shrink-0 truncate rounded-xs text-muted-foreground hover:text-fg"
           >
             {repository.name}
@@ -368,7 +368,7 @@ export function RepositorySessionsPage({
       </PageView>
       <MoveSessionDialog
         session={moving}
-        repositoryId={repository.id}
+        repo={repo}
         branches={branches}
         now={now}
         onClose={() => setMoving(undefined)}

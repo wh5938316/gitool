@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/badge"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { messageOf } from "@/features/diff/load"
+import type { Here, Where } from "@/features/machines/where"
 import { copyText } from "@/features/paths/clipboard"
 import { COPIED_FOR_MS, PathLabel } from "@/features/paths/PathLabel"
 import { lastPart } from "@/features/paths/short-path"
@@ -193,8 +194,8 @@ export function SessionCount({
  * Opens a session where it was started and says so (or why not) in the status pill: the
  * terminal by the name the backend gives, since the one chosen in Settings decides.
  */
-function openAndAnnounce(session: number, target: OpenWith) {
-  openSession(session).then(
+function openAndAnnounce(here: Here, session: number, target: OpenWith) {
+  openSession(here, session).then(
     (opened) => announce(openedText(opened)),
     (error: unknown) => announce(notOpenedText(target, messageOf(error)), true)
   )
@@ -207,7 +208,7 @@ function openAndAnnounce(session: number, target: OpenWith) {
  * as a path label does. The tooltip shows the name and the command whole and says what a
  * click does; copying the command is in the menu.
  */
-function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
+function SessionTitle({ where, info, now }: { where: Where; info: SessionInfo; now: number }) {
   const { t } = useTranslation()
   const [copy, setCopy] = useState<"copied" | "failed">()
   const [open, setOpen] = useState(false)
@@ -221,7 +222,9 @@ function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
       setCopy(undefined)
     }, COPIED_FOR_MS)
   }
-  const opensWith = canOpenNow(info) ? info.opensWith : null
+  // Only this Mac's sessions open here.
+  const here = where.kind === "here" ? where : null
+  const opensWith = here !== null && canOpenNow(info) ? info.opensWith : null
   const untitled = info.title === null || info.title.trim() === ""
   // Every line the hint can say, in one cell: the tooltip is as wide as the longest of them
   // and does not change size when "Copied" replaces the hint.
@@ -262,8 +265,8 @@ function SessionTitle({ info, now }: { info: SessionInfo; now: number }) {
             untitled ? "text-fg-2" : "text-fg"
           )}
           onClick={() => {
-            if (opensWith !== null) {
-              openAndAnnounce(info.key, opensWith)
+            if (here !== null && opensWith !== null) {
+              openAndAnnounce(here, info.key, opensWith)
               return
             }
             copyText(info.resumeCommand).then(
@@ -377,11 +380,14 @@ function Flags({ info }: { info: SessionInfo }) {
  * for a terminal, its folder (`canOpenNow`).
  */
 export function SessionMenuItems({
+  where,
   info,
   now,
   onMove,
   onPutBack,
 }: {
+  /** The machine the session is on: only this Mac's open (the session, its folder) here. */
+  where: Where
   info: SessionInfo
   now: number
   onMove: () => void
@@ -390,15 +396,16 @@ export function SessionMenuItems({
   const { t } = useTranslation()
   const name = sessionName(info, now)
   const opensWith = info.opensWith
+  const here = where.kind === "here" ? where : null
   return (
     <>
-      {opensWith !== null && (
+      {here !== null && opensWith !== null && (
         <DropdownMenuItem
           data-action="open-session"
           data-opens-with={opensWith}
           disabled={!canOpenNow(info)}
           onClick={() => {
-            openAndAnnounce(info.key, opensWith)
+            openAndAnnounce(here, info.key, opensWith)
           }}
         >
           <ExternalLinkIcon />
@@ -418,11 +425,11 @@ export function SessionMenuItems({
         <TerminalIcon />
         {t("sessions.menu.copyResume")}
       </DropdownMenuItem>
-      {info.directoryExists ? (
+      {here === null ? null : info.directoryExists ? (
         <DropdownMenuItem
           data-action="open-folder"
           onClick={() => {
-            openSessionFolder(info.key).then(
+            openSessionFolder(here, info.key).then(
               (folder) => announce(t("sessions.menu.folderOpened", { folder: lastPart(folder) })),
               () => announce(t("sessions.menu.folderNotOpened", { session: name }), true)
             )
@@ -471,6 +478,7 @@ export function SessionMenuItems({
  * `aside` is a wide row's extra column (where it ran, or the branches it worked on).
  */
 export function SessionRow({
+  where,
   info,
   lastAt,
   startedAt,
@@ -484,6 +492,8 @@ export function SessionRow({
   onMove,
   onPutBack,
 }: {
+  /** The machine the session is on. */
+  where: Where
   info: SessionInfo
   /** When it was last active here (on this branch, in this checkout). */
   lastAt: number | null
@@ -500,7 +510,9 @@ export function SessionRow({
   onPutBack: () => void
 }) {
   const { t } = useTranslation()
-  const items = <SessionMenuItems info={info} now={now} onMove={onMove} onPutBack={onPutBack} />
+  const items = (
+    <SessionMenuItems where={where} info={info} now={now} onMove={onMove} onPutBack={onPutBack} />
+  )
   return (
     <MenuRow
       label={t("sessions.row.actions", { session: sessionName(info, now) })}
@@ -526,7 +538,7 @@ export function SessionRow({
     >
       <SourceMark source={info.source} />
       <div className="flex min-w-0 flex-1 flex-col justify-center">
-        <SessionTitle info={info} now={now} />
+        <SessionTitle where={where} info={info} now={now} />
         <div className="mt-px flex min-w-0 items-center gap-1.5 text-cap text-muted-foreground">
           {aside === undefined ? (
             <SessionFolder info={info} locations={locations} className="min-w-0" />

@@ -31,7 +31,9 @@ import { DiffView } from "@/features/diff/DiffView"
 import { formatCount } from "@/features/diff/format"
 import { messageOf } from "@/features/diff/load"
 import type { DiffViewHandle } from "@/features/diff/session"
-import type { DiffSource } from "@/features/diff/source"
+import { type DiffSource, branchSource, uncommittedSource } from "@/features/diff/source"
+import { branchesLink } from "@/features/machines/routes"
+import { type RepoRef, checkoutOf, localRepo, repoKey } from "@/features/machines/where"
 import { OperationItems } from "@/features/operations/OperationItems"
 import { PullRequestMark } from "@/features/operations/PullRequestMark"
 import { refreshPullRequests, usePullRequests } from "@/features/operations/queries"
@@ -105,6 +107,7 @@ const isChangeTab = (plan: TabPlan): plan is ChangeTab =>
  * commits; then, for a branch and a checkout on no branch alike, its sessions and its info.
  */
 function planTabs(
+  repo: RepoRef,
   overview: RepositoryOverview,
   branch: string | undefined,
   location: string | undefined
@@ -120,7 +123,7 @@ function planTabs(
     const repository = overview.repository.path
     tabs.push({
       tab: "uncommitted",
-      source: { kind: "uncommitted", repo: path, repository },
+      source: uncommittedSource(checkoutOf(repo, path), repository),
       folder: path,
       changes:
         counts === null
@@ -134,12 +137,12 @@ function planTabs(
     tabs.push({
       tab: "committed",
       base: base.name,
-      source: {
-        kind: "branch",
-        repo: overview.repository.path,
-        base: base.refName,
-        branch: `refs/heads/${row.branch.name}`,
-      },
+      source: branchSource(
+        repo,
+        overview.repository.path,
+        base.refName,
+        `refs/heads/${row.branch.name}`
+      ),
       changes: row.branch.againstBase.ahead,
     })
   }
@@ -166,7 +169,7 @@ function tabLabel(plan: TabPlan, t: TFunction): string {
 
 /** The top bar of the branch's page: the way back, where it is, and what acts on it. */
 function DetailTopBar({
-  repositoryId,
+  repo,
   repositoryName,
   title,
   isBase,
@@ -174,7 +177,7 @@ function DetailTopBar({
   marks,
   backHere = true,
 }: {
-  repositoryId: number
+  repo: RepoRef
   repositoryName: string
   title: string
   isBase: boolean
@@ -201,8 +204,7 @@ function DetailTopBar({
         <TooltipTrigger
           render={
             <Link
-              to="/repos/$repoId"
-              params={{ repoId: String(repositoryId) }}
+              {...branchesLink(repo)}
               aria-label={t("sessions.page.backLabel")}
               data-action="back"
               data-back={backHere ? "" : undefined}
@@ -219,8 +221,7 @@ function DetailTopBar({
         className="flex min-w-0 items-center gap-1.5 text-sm"
       >
         <Link
-          to="/repos/$repoId"
-          params={{ repoId: String(repositoryId) }}
+          {...branchesLink(repo)}
           className="max-w-48 shrink-0 truncate rounded-xs text-muted-foreground hover:text-fg"
         >
           {repositoryName}
@@ -247,16 +248,18 @@ function DetailTopBar({
  * shown (a tab's panel is in the page only while it is chosen).
  */
 function SessionsTab({
+  repo,
   overview,
   target,
   now,
 }: {
+  repo: RepoRef
   overview: RepositoryOverview
   target: SessionTarget
   now: number
 }) {
-  const sessions = useTargetSessions(overview, target, true)
-  const memoryKey = `sessions\u0000${overview.repository.id}\u0000${targetKey(target)}`
+  const sessions = useTargetSessions(repo, overview, target, true)
+  const memoryKey = `sessions\u0000${repoKey(repo)}\u0000${targetKey(target)}`
   return (
     // min-w-0: see BranchInfo.
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -267,6 +270,7 @@ function SessionsTab({
         data-branch-sessions={target.kind === "branch" ? target.branch : target.path}
       >
         <TargetSessionList
+          repo={repo}
           overview={overview}
           target={target}
           sessions={sessions}
@@ -275,7 +279,7 @@ function SessionsTab({
           memoryKey={memoryKey}
         />
         <div className="flex" data-scroll-key="sessions:all">
-          <AllSessionsLink overview={overview} target={target} />
+          <AllSessionsLink repo={repo} overview={overview} target={target} />
         </div>
       </PageView>
     </div>
@@ -297,25 +301,28 @@ export function BranchDetail({
   onCommit,
 }: Props) {
   const { t } = useTranslation()
-  const overview = useOverview(repositoryId)
+  // The route's: a repository of this Mac (another machine's have no pages yet).
+  const repo = localRepo(repositoryId)
+  const overview = useOverview(repo)
   // Only for a repository in the list whose folder is there (see `usePullRequests`).
   const pulls = usePullRequests(
-    repositoryId,
+    repo,
     overview.data !== undefined &&
       overview.data.repository.archivedAt === null &&
       !overview.data.repository.missing
   )
   const client = useQueryClient()
-  const notes = useBranchNotes(repositoryId)
+  const notes = useBranchNotes(repo)
   const colorScheme = useDocumentColorScheme()
   const now = useNow()
   const counts = useSessionCounts(
-    repositoryId,
+    repo,
     overview.data === undefined ? undefined : shapeKey(overview.data)
   )
   const plan = useMemo(
-    () => (overview.data === undefined ? undefined : planTabs(overview.data, branch, location)),
-    [overview.data, branch, location]
+    () =>
+      overview.data === undefined ? undefined : planTabs(repo, overview.data, branch, location),
+    [repo, overview.data, branch, location]
   )
   const view = useRef<DiffViewHandle | null>(null)
   // The diff's own scroller, for the scroll capsule over it.
@@ -335,11 +342,12 @@ export function BranchDetail({
 
   const entry = plan?.found.location
   const conflicted = (entry?.counts?.conflicted ?? 0) > 0
-  const status = useLocationStatus(conflicted ? entry?.location.path : undefined)
+  const status = useLocationStatus(repo, conflicted ? entry?.location.path : undefined)
   // Asked as the page opens, for the Uncommitted tab's count: the files, each once, however
   // much of it is staged (the overview's counts would take a partly staged file twice).
   const uncommittedTab = plan?.tabs.find((candidate) => candidate.tab === "uncommitted")
   const uncommitted = useUncommitted(
+    repo,
     uncommittedTab?.tab === "uncommitted" ? uncommittedTab.folder : undefined
   )
   const uncommittedCount =
@@ -369,7 +377,7 @@ export function BranchDetail({
       </div>
     )
   if (overview.isError || plan === undefined)
-    return <RepositoryError repositoryId={repositoryId} error={overview.error} />
+    return <RepositoryError repo={repo} error={overview.error} />
   const { repository } = overview.data
   if (repository.archivedAt !== null) return <ArchivedRepository repository={repository} />
   if (repository.missing) return <MissingRepository repository={repository} />
@@ -378,7 +386,7 @@ export function BranchDetail({
     return (
       <>
         <DetailTopBar
-          repositoryId={repositoryId}
+          repo={repo}
           repositoryName={repository.name}
           title={branch ?? t("branches.detail.checkout")}
           isBase={false}
@@ -410,14 +418,14 @@ export function BranchDetail({
   const sessions = sessionTarget === undefined ? undefined : groupFor(counts.data, sessionTarget)
   // No number until the counts are read (as the Uncommitted tab's); then none here is 0.
   const sessionsCount = counts.data === undefined ? null : (sessions?.count ?? 0)
-  const pageKey = `${repositoryId}\u0000${sessionTarget === undefined ? "" : targetKey(sessionTarget)}`
+  const pageKey = `${repoKey(repo)}\u0000${sessionTarget === undefined ? "" : targetKey(sessionTarget)}`
 
   const menuItems = (
     <>
       {row !== undefined && (
         <>
           <OperationItems
-            repositoryId={repositoryId}
+            repo={repo}
             branch={row.branch.name}
             into={overview.data.base?.branchName}
             pullRequest={row.branch.pullRequest}
@@ -462,14 +470,14 @@ export function BranchDetail({
   return (
     <div className="mp-view-fade flex min-h-0 flex-1 flex-col" data-state="ready">
       <DetailTopBar
-        repositoryId={repositoryId}
+        repo={repo}
         repositoryName={repository.name}
         title={title}
         isBase={row?.isBase === true}
         backHere={!(active?.tab === "commits" && commit !== undefined)}
         marks={
           row?.branch.pullRequest !== null && row?.branch.pullRequest !== undefined ? (
-            <PullRequestMark repositoryId={repositoryId} pull={row.branch.pullRequest} />
+            <PullRequestMark repo={repo} pull={row.branch.pullRequest} />
           ) : undefined
         }
         actions={
@@ -487,8 +495,8 @@ export function BranchDetail({
                       void overview.refetch()
                       void view.current?.reload()
                       // The Commits tab reads its lists and commit again, moved or not.
-                      void client.invalidateQueries({ queryKey: queryKeys.commits(repositoryId) })
-                      void refreshPullRequests(client, repositoryId, "manual")
+                      void client.invalidateQueries({ queryKey: queryKeys.commits(repo) })
+                      void refreshPullRequests(client, repo, "manual")
                     }}
                   />
                 }
@@ -561,11 +569,16 @@ export function BranchDetail({
             >
               {candidate.tab === "sessions" ? (
                 sessionTarget !== undefined && (
-                  <SessionsTab overview={overview.data} target={sessionTarget} now={now} />
+                  <SessionsTab
+                    repo={repo}
+                    overview={overview.data}
+                    target={sessionTarget}
+                    now={now}
+                  />
                 )
               ) : candidate.tab === "info" ? (
                 <BranchInfo
-                  repositoryId={repositoryId}
+                  repo={repo}
                   row={row}
                   entry={entry}
                   note={note}
@@ -577,8 +590,8 @@ export function BranchDetail({
                 <CommitsTab
                   // A branch's own: nothing read for another (its pages kept on screen while
                   // the next are read, its earlier history shown) carries over.
-                  key={`${repositoryId}\u0000${candidate.commits.branch}`}
-                  repositoryId={repositoryId}
+                  key={`${repoKey(repo)}\u0000${candidate.commits.branch}`}
+                  repo={repo}
                   plan={candidate.commits}
                   stamp={overview.dataUpdatedAt}
                   commit={commit}
@@ -592,8 +605,7 @@ export function BranchDetail({
                   <UncommittedView
                     // A checkout's own: the ticks and their queue belong to its index.
                     key={candidate.folder}
-                    repositoryId={repositoryId}
-                    folder={candidate.folder}
+                    checkout={checkoutOf(repo, candidate.folder)}
                     source={candidate.source}
                     colorScheme={colorScheme}
                     onView={onView}

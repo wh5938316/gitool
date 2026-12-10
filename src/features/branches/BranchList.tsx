@@ -37,6 +37,8 @@ import { BranchDrawer } from "@/features/branches/BranchDrawer"
 import { type BranchRow, buildBranchList, locationLabel, shortId } from "@/features/branches/model"
 import { useNow } from "@/features/branches/use-now"
 import { messageOf } from "@/features/diff/load"
+import { branchLink, sessionsLink } from "@/features/machines/routes"
+import { type RepoRef, isLocal, localRepo } from "@/features/machines/where"
 import { pushPull } from "@/features/operations/model"
 import { OperationItems } from "@/features/operations/OperationItems"
 import { PullRequestMark } from "@/features/operations/PullRequestMark"
@@ -67,7 +69,7 @@ const SESSIONS_COLUMN = "flex w-36 shrink-0 justify-end"
  */
 function BranchListRow({
   row,
-  repository,
+  repo,
   baseName,
   into,
   onGitHub,
@@ -78,7 +80,7 @@ function BranchListRow({
   onSessions,
 }: {
   row: BranchRow
-  repository: Repository
+  repo: RepoRef
   baseName: string | undefined
   /** The local branch a merge goes into. */
   into: string | undefined
@@ -100,13 +102,7 @@ function BranchListRow({
     <>
       <DropdownMenuItem
         data-action="open-branch"
-        render={
-          <Link
-            to="/repos/$repoId/branch"
-            params={{ repoId: String(repository.id) }}
-            search={{ branch: branch.name }}
-          />
-        }
+        render={<Link {...branchLink(repo, { branch: branch.name })} />}
       >
         <FileContentIcon />
         {t("branches.menu.openChanges")}
@@ -122,14 +118,19 @@ function BranchListRow({
         </DropdownMenuItem>
       )}
       <DropdownMenuSeparator />
-      <OperationItems
-        repositoryId={repository.id}
-        branch={branch.name}
-        into={into}
-        pullRequest={branch.pullRequest}
-        onGitHub={onGitHub}
-      />
-      <DropdownMenuSeparator />
+      {/* What changes a repository is this Mac's only. */}
+      {isLocal(repo) && (
+        <>
+          <OperationItems
+            repo={repo}
+            branch={branch.name}
+            into={into}
+            pullRequest={branch.pullRequest}
+            onGitHub={onGitHub}
+          />
+          <DropdownMenuSeparator />
+        </>
+      )}
       <DropdownMenuItem
         data-action="copy-branch"
         onClick={() => {
@@ -184,21 +185,15 @@ function BranchListRow({
       }
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <BranchLink
-          row={row}
-          repositoryId={repository.id}
-          baseName={baseName}
-          now={now}
-          sessions={sessions}
-        />
+        <BranchLink row={row} repo={repo} baseName={baseName} now={now} sessions={sessions} />
         {row.isBase && <Badge variant="secondary">{t("branches.row.base")}</Badge>}
         {!row.isBase && against?.merged === true && (
           <Badge variant="ok" data-against-base>
             {t("branches.row.merged")}
           </Badge>
         )}
-        {branch.pullRequest !== null && (
-          <PullRequestMark repositoryId={repository.id} pull={branch.pullRequest} />
+        {branch.pullRequest !== null && isLocal(repo) && (
+          <PullRequestMark repo={repo} pull={branch.pullRequest} />
         )}
         {apart !== null && (
           <Tooltip>
@@ -242,14 +237,14 @@ function BranchListRow({
 /** A checkout no branch row owns: a detached HEAD, a bare repository, a branch with no commits. */
 function OtherLocationRow({
   entry,
-  repository,
+  repo,
   now,
   sessions,
   showSessions,
   onSessions,
 }: {
   entry: LocationOverview
-  repository: Repository
+  repo: RepoRef
   now: number
   /** The sessions that ran in it (counts only). */
   sessions: SessionGroup | undefined
@@ -262,13 +257,7 @@ function OtherLocationRow({
     <>
       <DropdownMenuItem
         data-action="open-location"
-        render={
-          <Link
-            to="/repos/$repoId/branch"
-            params={{ repoId: String(repository.id) }}
-            search={{ location: location.path }}
-          />
-        }
+        render={<Link {...branchLink(repo, { location: location.path })} />}
       >
         <FileContentIcon />
         {t("branches.menu.openChanges")}
@@ -310,9 +299,7 @@ function OtherLocationRow({
           path={location.path}
           render={
             <Link
-              to="/repos/$repoId/branch"
-              params={{ repoId: String(repository.id) }}
-              search={{ location: location.path }}
+              {...branchLink(repo, { location: location.path })}
               className="block max-w-full truncate rounded-xs font-medium text-fg decoration-faint underline-offset-[3px] hover:underline"
             />
           }
@@ -423,10 +410,10 @@ export function ArchivedRepository({ repository }: { repository: Repository }) {
 }
 
 /** A repository page that could not be read: the top bar, and the error in one line. */
-export function RepositoryError({ repositoryId, error }: { repositoryId: number; error: unknown }) {
+export function RepositoryError({ repo, error }: { repo: RepoRef; error: unknown }) {
   const { t } = useTranslation()
   // The overview failed, so the name comes from the list.
-  const repository = useRepositories().data?.find((candidate) => candidate.id === repositoryId)
+  const repository = useRepositories(repo.where).data?.find((candidate) => candidate.id === repo.id)
   return (
     <>
       <TopBar>
@@ -452,13 +439,7 @@ export function RepositoryError({ repositoryId, error }: { repositoryId: number;
  * Sessions that are on no branch of the list, one line under it: those with no usable branch,
  * and those on branches that are gone. Each opens the repository's sessions there.
  */
-function SessionLeftovers({
-  repositoryId,
-  counts,
-}: {
-  repositoryId: number
-  counts: RepositorySessions
-}) {
+function SessionLeftovers({ repo, counts }: { repo: RepoRef; counts: RepositorySessions }) {
   const { t } = useTranslation()
   const none = counts.withoutBranch.count
   const gone = counts.goneBranches.length
@@ -473,25 +454,13 @@ function SessionLeftovers({
       <ChatBotIcon className="size-3 shrink-0" />
       <span>{t("branches.leftovers.also")}</span>
       {none > 0 && (
-        <Link
-          to="/repos/$repoId/sessions"
-          params={{ repoId: String(repositoryId) }}
-          search={{ view: "none" }}
-          className={link}
-          data-action="sessions-no-branch"
-        >
+        <Link {...sessionsLink(repo, "none")} className={link} data-action="sessions-no-branch">
           {t("branches.leftovers.noBranch", { count: none })}
         </Link>
       )}
       {none > 0 && gone > 0 && <span>·</span>}
       {gone > 0 && (
-        <Link
-          to="/repos/$repoId/sessions"
-          params={{ repoId: String(repositoryId) }}
-          search={{ view: "gone" }}
-          className={link}
-          data-action="sessions-gone"
-        >
+        <Link {...sessionsLink(repo, "gone")} className={link} data-action="sessions-gone">
           {t("branches.leftovers.gone", { count: gone })}
         </Link>
       )}
@@ -502,16 +471,18 @@ function SessionLeftovers({
 /** The branches of one repository: one row per branch, and the checkouts no row owns. */
 export function BranchList({ repositoryId }: { repositoryId: number }) {
   const { t } = useTranslation()
-  const overview = useOverview(repositoryId)
+  // The route's: a repository of this Mac (another machine's have no pages yet).
+  const repo = localRepo(repositoryId)
+  const overview = useOverview(repo)
   // Only for a repository in the list whose folder is there (see `usePullRequests`).
   const pulls = usePullRequests(
-    repositoryId,
+    repo,
     overview.data !== undefined &&
       overview.data.repository.archivedAt === null &&
       !overview.data.repository.missing
   )
   const client = useQueryClient()
-  const notes = useBranchNotes(repositoryId)
+  const notes = useBranchNotes(repo)
   const now = useNow()
   const [details, setDetails] = useState<string>()
   const [sessionsOf, setSessionsOf] = useState<SessionTarget>()
@@ -521,7 +492,7 @@ export function BranchList({ repositoryId }: { repositoryId: number }) {
     [overview.data, notes.data]
   )
   const counts = useSessionCounts(
-    repositoryId,
+    repo,
     overview.data === undefined ? undefined : shapeKey(overview.data)
   )
   const showSessions = (counts.data?.total ?? 0) > 0
@@ -541,7 +512,7 @@ export function BranchList({ repositoryId }: { repositoryId: number }) {
       </>
     )
   if (overview.isError || list === undefined)
-    return <RepositoryError repositoryId={repositoryId} error={overview.error} />
+    return <RepositoryError repo={repo} error={overview.error} />
   const { repository, base } = overview.data
   if (repository.archivedAt !== null) return <ArchivedRepository repository={repository} />
   if (repository.missing) return <MissingRepository repository={repository} />
@@ -555,15 +526,13 @@ export function BranchList({ repositoryId }: { repositoryId: number }) {
       <TopBar
         actions={
           <>
-            <FetchButton repositoryId={repository.id} />
+            <FetchButton repo={repo} />
             {counts.data !== undefined && counts.data.total > 0 && (
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <Link
-                      to="/repos/$repoId/sessions"
-                      params={{ repoId: String(repository.id) }}
-                      search={{ view: "branches" }}
+                      {...sessionsLink(repo, "branches")}
                       className={buttonVariants({ variant: "ghost", size: "sm" })}
                       data-action="open-sessions"
                       data-session-total={counts.data.total}
@@ -591,7 +560,7 @@ export function BranchList({ repositoryId }: { repositoryId: number }) {
                     disabled={overview.isFetching}
                     onClick={() => {
                       void overview.refetch()
-                      void refreshPullRequests(client, repository.id, "manual")
+                      void refreshPullRequests(client, repo, "manual")
                     }}
                   />
                 }
@@ -635,7 +604,7 @@ export function BranchList({ repositoryId }: { repositoryId: number }) {
                 <BranchListRow
                   key={row.branch.name}
                   row={row}
-                  repository={repository}
+                  repo={repo}
                   baseName={base?.name}
                   into={base?.branchName}
                   onGitHub={pulls.data === undefined ? undefined : pulls.data.github !== null}
@@ -649,9 +618,7 @@ export function BranchList({ repositoryId }: { repositoryId: number }) {
             </ul>
           </ListCard>
         )}
-        {counts.data !== undefined && (
-          <SessionLeftovers repositoryId={repository.id} counts={counts.data} />
-        )}
+        {counts.data !== undefined && <SessionLeftovers repo={repo} counts={counts.data} />}
         {list.otherLocations.length > 0 && (
           <>
             <SectionHead
@@ -667,7 +634,7 @@ export function BranchList({ repositoryId }: { repositoryId: number }) {
                   <OtherLocationRow
                     key={entry.location.path}
                     entry={entry}
-                    repository={repository}
+                    repo={repo}
                     now={now}
                     sessions={groupFor(counts.data, {
                       kind: "location",
@@ -686,7 +653,7 @@ export function BranchList({ repositoryId }: { repositoryId: number }) {
       </PageView>
       <BranchDrawer
         row={list.rows.find((row) => row.branch.name === details)}
-        repositoryId={repository.id}
+        repo={repo}
         repositoryName={repository.name}
         baseName={base?.name}
         now={now}
@@ -694,6 +661,7 @@ export function BranchList({ repositoryId }: { repositoryId: number }) {
         onClose={() => setDetails(undefined)}
       />
       <SessionsDrawer
+        repo={repo}
         target={sessionsOf}
         overview={overview.data}
         now={now}

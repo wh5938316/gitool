@@ -22,6 +22,8 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { messageOf } from "@/features/diff/load"
+import { branchesLink } from "@/features/machines/routes"
+import { HERE, localRepo } from "@/features/machines/where"
 import { TextWithPaths } from "@/features/paths/PathLabel"
 import { pickRepositoryFolder } from "@/features/repos/folder-picker"
 import { NAV_HIGHLIGHT, useNavHighlight } from "@/features/repos/nav-highlight"
@@ -46,11 +48,12 @@ type Notice =
 
 /** Adds a repository through the folder picker and says how it went. */
 function useAddFlow() {
-  const add = useAddRepository()
+  // A folder of this Mac, chosen in its picker.
+  const add = useAddRepository(HERE)
   const navigate = useNavigate()
   const [notice, setNotice] = useState<Notice>()
   const start = async () => {
-    const path = await pickRepositoryFolder()
+    const path = await pickRepositoryFolder(HERE)
     if (path === null) return
     setNotice(undefined)
     add.mutate(path, {
@@ -59,7 +62,7 @@ function useAddFlow() {
           setNotice({ kind: "info", outcome: "alreadyListed", name: repository.name })
         if (outcome === "restored")
           setNotice({ kind: "info", outcome: "restored", name: repository.name })
-        void navigate({ to: "/repos/$repoId", params: { repoId: String(repository.id) } })
+        void navigate(branchesLink(localRepo(repository.id)))
       },
       onError: (error) => {
         setNotice({ kind: "error", text: messageOf(error), paths: [path] })
@@ -141,15 +144,15 @@ const SIDE_LINK =
 /** The repositories in the list, adding them, and the ways to the archive and Settings. */
 export function Sidebar() {
   const { t } = useTranslation()
-  const repositories = useRepositories()
-  const archived = useArchivedRepositories()
+  const repositories = useRepositories(HERE)
+  const archived = useArchivedRepositories(HERE)
   const flow = useAddFlow()
   const archive = useArchiveRepository()
   const navigate = useNavigate()
   const params = useParams({ strict: false })
   // Archiving can be undone from the archive, so it needs no confirmation.
   const archiveRepository = (repository: Repository) => {
-    archive.mutate(repository.id, {
+    archive.mutate(localRepo(repository.id), {
       onSuccess: () => {
         if (params.repoId === String(repository.id)) void navigate({ to: "/" })
       },
@@ -236,7 +239,7 @@ export function Sidebar() {
               <RepositoryItem
                 key={repository.id}
                 repository={repository}
-                archiving={archive.isPending && archive.variables === repository.id}
+                archiving={archive.isPending && archive.variables === localRepo(repository.id)}
                 onArchive={() => archiveRepository(repository)}
               />
             ))}
@@ -327,8 +330,7 @@ function RepositoryItem({
       {/* No tooltip with the path (the owner, 2026-12-08: "左侧仓库列表不需要tooltip"): the
           row's menu has "Copy path". */}
       <Link
-        to="/repos/$repoId"
-        params={{ repoId: String(repository.id) }}
+        {...branchesLink(localRepo(repository.id))}
         className={SIDE_LINK}
         activeOptions={{ includeSearch: false }}
       >

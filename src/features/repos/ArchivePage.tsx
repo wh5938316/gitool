@@ -39,6 +39,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { relativeTime } from "@/features/branches/model"
 import { useNow } from "@/features/branches/use-now"
 import { messageOf } from "@/features/diff/load"
+import { branchesLink } from "@/features/machines/routes"
+import { HERE, localRepo } from "@/features/machines/where"
 import { PathLabel } from "@/features/paths/PathLabel"
 import {
   useArchivedRepositories,
@@ -53,16 +55,17 @@ import type { Repository } from "@/lib/bindings/Repository"
  */
 export function ArchivePage() {
   const { t } = useTranslation()
-  const archived = useArchivedRepositories()
+  const archived = useArchivedRepositories(HERE)
   const restore = useRestoreRepository()
   const navigate = useNavigate()
   const now = useNow()
   const [deleting, setDeleting] = useState<Repository>()
 
   const restoreRepository = (repository: Repository) => {
-    restore.mutate(repository.id, {
+    const repo = localRepo(repository.id)
+    restore.mutate(repo, {
       onSuccess: () => {
-        void navigate({ to: "/repos/$repoId", params: { repoId: String(repository.id) } })
+        void navigate(branchesLink(repo))
       },
     })
   }
@@ -251,7 +254,7 @@ function DeleteDialog({
             disabled={remove.isPending}
             onClick={() => {
               if (repository === undefined) return
-              remove.mutate(repository.id, { onSuccess: onClose })
+              remove.mutate(localRepo(repository.id), { onSuccess: onClose })
             }}
           >
             {t("repos.delete.confirm")}

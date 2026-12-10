@@ -12,6 +12,7 @@ import {
 } from "@/bench/hold-still"
 import { hover, key as pressKey, leave, press, rightClick } from "@/bench/pointer"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { localRepo } from "@/features/machines/where"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
 import { backend } from "@/lib/backend"
@@ -645,10 +646,10 @@ async function hubPhase(
 
   log("hub: pull requests are not read again on every refresh")
   const readAt = () =>
-    queryClient.getQueryData<RepositoryPullRequests>(queryKeys.pullRequests(hub))?.readAt
+    queryClient.getQueryData<RepositoryPullRequests>(queryKeys.pullRequests(localRepo(hub)))?.readAt
   const firstRead = readAt()
   for (let round = 0; round < 3; round += 1) {
-    await queryClient.refetchQueries({ queryKey: queryKeys.overview(hub) })
+    await queryClient.refetchQueries({ queryKey: queryKeys.overview(localRepo(hub)) })
     window.dispatchEvent(new Event("focus"))
     await sleep(300)
   }

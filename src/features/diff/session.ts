@@ -12,7 +12,7 @@ import { type Load, type LoadTimings, messageOf, startLoad } from "@/features/di
 import { type PatchFile, parsePatch, toDiffItem } from "@/features/diff/patch"
 import { withoutPlaceholderLine } from "@/features/diff/placeholder"
 import { type ShownItem, planReload } from "@/features/diff/reload"
-import { type DiffLoader, type DiffSource, followsDisk } from "@/features/diff/source"
+import { type DiffLoader, type DiffSource, followsDisk, whereOf } from "@/features/diff/source"
 import {
   type DiffState,
   entryFor,
@@ -29,6 +29,7 @@ import {
 } from "@/features/diff/state"
 import { createStore } from "@/features/diff/store"
 import { fileAtTop } from "@/features/diff/top-file"
+import { HERE, type Where, whereKey } from "@/features/machines/where"
 import { i18n, t } from "@/i18n"
 import type { RepositoryChange } from "@/lib/bindings/RepositoryChange"
 
@@ -257,9 +258,17 @@ export class DiffSession {
     this.autoTimer = undefined
   }
 
-  /** Whether a change the file watcher reported can concern what this view shows. */
-  concernedBy(change: RepositoryChange): boolean {
-    return this.source !== undefined && affectedBy(this.source, change)
+  /**
+   * Whether a change the file watcher of the machine `where` reported can concern what this
+   * view shows: never one of another machine, whatever its paths.
+   */
+  concernedBy(change: RepositoryChange, where: Where): boolean {
+    return this.source !== undefined && this.isOn(where) && affectedBy(this.source, change)
+  }
+
+  /** Whether what this view shows is on the machine `where` (one without a source is here). */
+  isOn(where: Where): boolean {
+    return whereKey(this.source === undefined ? HERE : whereOf(this.source)) === whereKey(where)
   }
 
   /**

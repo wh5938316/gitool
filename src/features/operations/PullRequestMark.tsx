@@ -7,6 +7,7 @@ import {
   CodePullRequestIcon,
 } from "@/components/icons"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import type { LocalRepo } from "@/features/machines/where"
 import { pullRequestState } from "@/features/operations/model"
 import { openPullRequest } from "@/features/operations/runner"
 import type { PullRequest } from "@/lib/bindings/PullRequest"
@@ -23,13 +24,7 @@ const ICONS = {
  * A branch's pull request as a small mark after its name: its number, its state as an icon
  * and in words on hover with its title; a click opens it on GitHub.
  */
-export function PullRequestMark({
-  repositoryId,
-  pull,
-}: {
-  repositoryId: number
-  pull: PullRequest
-}) {
+export function PullRequestMark({ repo, pull }: { repo: LocalRepo; pull: PullRequest }) {
   const { t } = useTranslation()
   const Icon = ICONS[pull.state]
   return (
@@ -45,7 +40,7 @@ export function PullRequestMark({
               state: pullRequestState(pull),
             })}
             onClick={() => {
-              void openPullRequest(repositoryId, pull)
+              void openPullRequest(repo, pull)
             }}
             className={cn(
               "mp-press flex h-5 shrink-0 items-center gap-1 rounded-md px-1 text-cap tabular-nums hover:bg-pill",

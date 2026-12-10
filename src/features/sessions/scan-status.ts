@@ -1,6 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query"
 
-import { createStore, useStore } from "@/features/diff/store"
+import { type Store, createStore, useStore } from "@/features/diff/store"
+import * as dispatch from "@/features/machines/dispatch"
+import { HERE, type Where, whereKey } from "@/features/machines/where"
+import { queryKeys } from "@/features/repos/query"
 import { backend } from "@/lib/backend"
 import type { ScanStatus } from "@/lib/bindings/ScanStatus"
 
@@ -17,14 +20,46 @@ let client: QueryClient | undefined
 /** Scans finished, as last heard (the backend counts from its start). */
 let completed: number | undefined
 
-/** Whether a query key is one of the session queries (`["repository", id, "sessions", …]`). */
-export const isSessionQuery = (key: ReadonlyArray<unknown>) =>
-  key[0] === "repository" && key[2] === "sessions"
+/** Another machine's scans: where each stands, from its events (features/machines/events.ts). */
+const elsewhere = new Map<string, { store: Store<ScanStatus | null>; completed?: number }>()
+const elsewhereOf = (where: Where) => {
+  const key = whereKey(where)
+  let entry = elsewhere.get(key)
+  if (entry === undefined) {
+    entry = { store: createStore<ScanStatus | null>(null) }
+    elsewhere.set(key, entry)
+  }
+  return entry
+}
 
-/** Takes a status from the subscription, or the answer to a command (Scan now). */
-export function noteScanStatus(status: ScanStatus): void {
+/**
+ * Whether a query key is one of the session queries of the machine `where`
+ * (`["repository", id, "sessions", …]`, behind the machine for another one).
+ */
+export function isSessionQuery(key: ReadonlyArray<unknown>, where: Where): boolean {
+  const prefix = queryKeys.anyRepository(where)
+  const at = prefix.length - 1
+  return prefix.every((part, index) => key[index] === part) && key[at + 2] === "sessions"
+}
+
+/**
+ * Takes a status from a subscription (this Mac's, or another machine's events), or the answer
+ * to a command (Scan now).
+ */
+export function noteScanStatus(status: ScanStatus, where: Where): void {
+  if (where.kind === "there") {
+    const entry = elsewhereOf(where)
+    if (entry.completed !== undefined && status.completed > entry.completed)
+      void client?.invalidateQueries({
+        predicate: (query) => isSessionQuery(query.queryKey, where),
+      })
+    if (entry.completed !== undefined && status.completed < entry.completed) return
+    entry.completed = status.completed
+    entry.store.set(status)
+    return
+  }
   if (completed !== undefined && status.completed > completed)
-    void client?.invalidateQueries({ predicate: (query) => isSessionQuery(query.queryKey) })
+    void client?.invalidateQueries({ predicate: (query) => isSessionQuery(query.queryKey, HERE) })
   // An answer that crossed a newer status on its way does not take it back.
   if (completed !== undefined && status.completed < completed) return
   completed = status.completed
@@ -40,12 +75,12 @@ export function startScanStatus(queryClient: QueryClient): void {
   void backend
     .sessionScanSubscribe((status) => {
       heard = true
-      noteScanStatus(status)
+      noteScanStatus(status, HERE)
     })
     // Where it stands now; a status the subscription brought meanwhile is newer.
-    .then(() => backend.sessionScanStatus())
+    .then(() => dispatch.scanStatus(HERE))
     .then((status) => {
-      if (!heard) noteScanStatus(status)
+      if (!heard) noteScanStatus(status, HERE)
     })
     .catch((error: unknown) => {
       // oxlint-disable-next-line no-console -- the page has no other log; the self-test forwards warnings to stderr
@@ -53,7 +88,7 @@ export function startScanStatus(queryClient: QueryClient): void {
     })
 }
 
-/** Calls `listener` with every status from now on; returns how to stop. */
+/** Calls `listener` with every status of this Mac's scans from now on; returns how to stop. */
 export function onScanStatus(listener: (status: ScanStatus) => void): () => void {
   listeners.add(listener)
   return () => {
@@ -61,6 +96,6 @@ export function onScanStatus(listener: (status: ScanStatus) => void): () => void
   }
 }
 
-export function useScanStatus(): ScanStatus | null {
-  return useStore(current)
+export function useScanStatus(where: Where): ScanStatus | null {
+  return useStore(where.kind === "here" ? current : elsewhereOf(where).store)
 }

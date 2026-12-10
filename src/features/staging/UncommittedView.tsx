@@ -12,6 +12,7 @@ import { messageOf } from "@/features/diff/load"
 import type { DiffViewHandle } from "@/features/diff/session"
 import type { DiffSource } from "@/features/diff/source"
 import { useStore } from "@/features/diff/store"
+import type { LocalCheckout } from "@/features/machines/where"
 import { openOperation } from "@/features/operations/runner"
 import { StagingController } from "@/features/staging/controller"
 import { MARK_CSS, installLineMarks } from "@/features/staging/line-marks"
@@ -49,7 +50,11 @@ function CommitBar({
       data-action="commit"
       disabled={!canCommit}
       onClick={() => {
-        openOperation(controller.repositoryId, { kind: "commit", message: null }, controller.folder)
+        openOperation(
+          controller.checkout.repo,
+          { kind: "commit", message: null },
+          controller.folder
+        )
       }}
     >
       {t("staging.bar.commit")}
@@ -147,29 +152,24 @@ function CommitBar({
  * the diff itself never reloads for it.
  */
 export function UncommittedView({
-  repositoryId,
-  folder,
+  checkout,
   source,
   colorScheme,
   onView,
 }: {
-  repositoryId: number
-  folder: string
+  /** The checkout, of this Mac: another machine's is only looked at (a plain `DiffView`). */
+  checkout: LocalCheckout
   source: DiffSource
   colorScheme: "light" | "dark"
   onView: Ref<DiffViewHandle>
 }) {
   const client = useQueryClient()
   const { i18n } = useTranslation()
-  const query = useUncommitted(folder)
+  const folder = checkout.path
+  const query = useUncommitted(checkout.repo, folder)
   const [controller] = useState(
     () =>
-      new StagingController(
-        repositoryId,
-        folder,
-        () => readUncommitted(client, folder),
-        installLineMarks()
-      )
+      new StagingController(checkout, () => readUncommitted(client, checkout), installLineMarks())
   )
   useEffect(() => {
     if (query.data !== undefined) controller.setData(query.data)

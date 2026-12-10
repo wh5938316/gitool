@@ -3,6 +3,8 @@ import type { QueryClient } from "@tanstack/react-query"
 import { announce } from "@/components/status-pill"
 import { messageOf } from "@/features/diff/load"
 import { createStore } from "@/features/diff/store"
+import * as dispatch from "@/features/machines/dispatch"
+import type { LocalRepo } from "@/features/machines/where"
 import { type StepOutput, addEvent, canConfirm, forLookingAgain } from "@/features/operations/model"
 import { afterOperation } from "@/features/operations/queries"
 import { t } from "@/i18n"
@@ -20,7 +22,8 @@ const FORM_PREVIEW_MS = 400
 export type OperationDialog = {
   /** A new number for every dialog opened, so answers for an older one are dropped. */
   key: number
-  repositoryId: number
+  /** The repository; operations run only in this Mac's. */
+  repo: LocalRepo
   /** The checkout an operation asked in one runs in (a commit); null for the others. */
   folder: string | null
   operation: Operation
@@ -43,7 +46,7 @@ export type OperationDialog = {
 
 export const operationDialog = createStore<OperationDialog | null>(null)
 
-/** Fetches running now: run number by repository. */
+/** Fetches running now: run number by repository (this Mac's, by id). */
 export const fetching = createStore<ReadonlyMap<number, number>>(new Map())
 
 let nextKey = 0
@@ -77,13 +80,13 @@ function forRun(state: OperationDialog): Operation {
 
 async function readPreview(
   key: number,
-  repositoryId: number,
+  repo: LocalRepo,
   operation: Operation,
   folder: string | null
 ) {
   patch(key, { reading: true })
   try {
-    const preview = await backend.operationPreview(repositoryId, operation, folder ?? undefined)
+    const preview = await dispatch.operationPreview(repo, operation, folder ?? undefined)
     const current = operationDialog.get()
     patch(key, {
       preview,
@@ -102,12 +105,12 @@ async function readPreview(
  * Opens the confirmation dialog for `operation` and reads its preview. `folder` names the
  * checkout of an operation asked in one (a commit).
  */
-export function openOperation(repositoryId: number, operation: Operation, folder?: string) {
+export function openOperation(repo: LocalRepo, operation: Operation, folder?: string) {
   nextKey += 1
   const key = nextKey
   operationDialog.set({
     key,
-    repositoryId,
+    repo,
     folder: folder ?? null,
     operation,
     message: folder === undefined ? "" : (commitDrafts.get(folder) ?? ""),
@@ -121,7 +124,7 @@ export function openOperation(repositoryId: number, operation: Operation, folder
     steps: [],
     result: null,
   })
-  void readPreview(key, repositoryId, operation, folder ?? null)
+  void readPreview(key, repo, operation, folder ?? null)
 }
 
 /** The commit message changed: kept as the checkout's draft; nothing is read again. */
@@ -139,12 +142,7 @@ export function editForm(form: PullRequestForm) {
   patch(current.key, { form })
   clearTimeout(formTimer)
   formTimer = setTimeout(() => {
-    void readPreview(
-      current.key,
-      current.repositoryId,
-      withForm(current.operation, form),
-      current.folder
-    )
+    void readPreview(current.key, current.repo, withForm(current.operation, form), current.folder)
   }, FORM_PREVIEW_MS)
 }
 
@@ -154,12 +152,7 @@ export function lookAgain() {
   if (current === null || current.phase === "running") return
   const operation = forLookingAgain(current.operation)
   patch(current.key, { phase: "preview", operation, result: null, steps: [], run: null })
-  void readPreview(
-    current.key,
-    current.repositoryId,
-    withForm(operation, current.form),
-    current.folder
-  )
+  void readPreview(current.key, current.repo, withForm(operation, current.form), current.folder)
 }
 
 /** Closes the dialog; never while a run is going (it would be left with nobody to report to). */
@@ -197,13 +190,13 @@ async function confirmOperation(client: QueryClient) {
   clearTimeout(formTimer)
   nextRun += 1
   const run = nextRun
-  const { key, repositoryId } = current
+  const { key, repo } = current
   patch(key, { phase: "running", run, steps: [], result: null, cancelling: false })
   let steps: Array<StepOutput> = []
   let result: RunResult
   try {
-    result = await backend.operationRun(
-      repositoryId,
+    result = await dispatch.operationRun(
+      repo,
       run,
       forRun(current),
       current.preview.expected,
@@ -217,7 +210,7 @@ async function confirmOperation(client: QueryClient) {
     patch(key, { phase: "ended", previewError: messageOf(error), run: null })
     return
   }
-  void afterOperation(client, repositoryId)
+  void afterOperation(client, repo)
   // A commit made (even one whose post-commit hook failed afterwards) uses up its message.
   if (current.folder !== null && result.commit !== null) commitDrafts.delete(current.folder)
   if (result.outcome.kind === "done") {
@@ -247,30 +240,24 @@ export async function confirmKeepingChanges(client: QueryClient) {
  * Fetches every remote of a repository at once, without asking. Done: says so below. When it
  * cannot run or fails, the dialog opens with what git said.
  */
-export async function fetchNow(client: QueryClient, repositoryId: number) {
-  if (fetching.get().has(repositoryId)) return
+export async function fetchNow(client: QueryClient, repo: LocalRepo) {
+  if (fetching.get().has(repo.id)) return
   nextRun += 1
   const run = nextRun
   const operation: Operation = { kind: "fetch" }
-  fetching.update((map) => new Map(map).set(repositoryId, run))
+  fetching.update((map) => new Map(map).set(repo.id, run))
   let steps: Array<StepOutput> = []
   let preview: Preview | null = null
   try {
-    preview = await backend.operationPreview(repositoryId, operation)
+    preview = await dispatch.operationPreview(repo, operation)
     if (preview.blockers.length > 0) {
       announce(t("operations.fetch.notFetched", { reason: preview.blockers[0] ?? "" }), true)
       return
     }
-    const result = await backend.operationRun(
-      repositoryId,
-      run,
-      operation,
-      preview.expected,
-      (event) => {
-        steps = addEvent(steps, event)
-      }
-    )
-    void afterOperation(client, repositoryId)
+    const result = await dispatch.operationRun(repo, run, operation, preview.expected, (event) => {
+      steps = addEvent(steps, event)
+    })
+    void afterOperation(client, repo)
     if (result.outcome.kind === "done") {
       announce(result.message.replace(/\.$/, ""))
       return
@@ -282,7 +269,7 @@ export async function fetchNow(client: QueryClient, repositoryId: number) {
     nextKey += 1
     operationDialog.set({
       key: nextKey,
-      repositoryId,
+      repo,
       folder: null,
       operation,
       message: "",
@@ -301,15 +288,15 @@ export async function fetchNow(client: QueryClient, repositoryId: number) {
   } finally {
     fetching.update((map) => {
       const next = new Map(map)
-      next.delete(repositoryId)
+      next.delete(repo.id)
       return next
     })
   }
 }
 
 /** Stops a fetch running in a repository. */
-export function cancelFetch(repositoryId: number) {
-  const run = fetching.get().get(repositoryId)
+export function cancelFetch(repo: LocalRepo) {
+  const run = fetching.get().get(repo.id)
   if (run !== undefined) void backend.operationCancel(run)
 }
 
@@ -318,9 +305,9 @@ export function cancelFetch(repositoryId: number) {
  * beside the mark that calls it: what it says is read in the interface's language outside a
  * component.
  */
-export async function openPullRequest(repositoryId: number, pull: PullRequest) {
+export async function openPullRequest(repo: LocalRepo, pull: PullRequest) {
   try {
-    await backend.pullRequestOpen(repositoryId, pull.number)
+    await dispatch.pullRequestOpen(repo, pull.number)
     announce(t("operations.pullRequest.opened", { number: pull.number }))
   } catch (error) {
     announce(

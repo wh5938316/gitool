@@ -10,8 +10,9 @@ import {
   firstPageCount,
   nextPage,
 } from "@/features/commits/model"
+import * as dispatch from "@/features/machines/dispatch"
+import { type RepoRef, localRepo, repoKey } from "@/features/machines/where"
 import { queryKeys } from "@/features/repos/query"
-import { backend } from "@/lib/backend"
 import type { CommitRange } from "@/lib/bindings/CommitRange"
 
 /**
@@ -23,13 +24,13 @@ import type { CommitRange } from "@/lib/bindings/CommitRange"
  * the tab while nothing moved (the pages never go stale by themselves).
  */
 
-/** How many commits each part last showed, by repository, branch and part. */
+/** How many commits each part last showed, by repository (of a machine), branch and part. */
 const shownDepth = new Map<string, number>()
 
-export function useCommitListKey(repositoryId: number, plan: CommitsPlan, stamp: number) {
+export function useCommitListKey(repo: RepoRef, plan: CommitsPlan, stamp: number) {
   return useQuery({
-    queryKey: queryKeys.commitListKey(repositoryId, plan.branch, plan.base, stamp),
-    queryFn: () => backend.commitListKey(plan.repo, plan.branch, plan.base),
+    queryKey: queryKeys.commitListKey(repo, plan.branch, plan.base, stamp),
+    queryFn: () => dispatch.commitListKey(repo, plan.repo, plan.branch, plan.base),
     // The last key stands while the next is asked: the pages stay as they are meanwhile.
     placeholderData: keepPreviousData,
     staleTime: Number.POSITIVE_INFINITY,
@@ -43,16 +44,16 @@ export function useCommitListKey(repositoryId: number, plan: CommitsPlan, stamp:
  * reader's place is still there; the old pages stay on screen until it answers.
  */
 export function useCommitPages(
-  repositoryId: number,
+  repo: RepoRef,
   plan: CommitsPlan,
   range: CommitRange | null,
   listKey: string | undefined,
   enabled = true
 ) {
-  const depth = `${repositoryId}\u0000${plan.branch}\u0000${range?.kind ?? ""}`
+  const depth = `${repoKey(repo)}\u0000${plan.branch}\u0000${range?.kind ?? ""}`
   const query = useInfiniteQuery({
     queryKey: queryKeys.commitPages(
-      repositoryId,
+      repo,
       range?.kind ?? "none",
       plan.branch,
       plan.base,
@@ -60,7 +61,7 @@ export function useCommitPages(
     ),
     queryFn: ({ pageParam }) => {
       if (range === null) throw new Error("no commits to list")
-      return backend.commitPage(plan.repo, range, pageParam.skip, pageParam.count)
+      return dispatch.commitPage(repo, plan.repo, range, pageParam.skip, pageParam.count)
     },
     initialPageParam: {
       skip: 0,
@@ -81,18 +82,14 @@ export function useCommitPages(
 
 /** One commit with its whole message, for its own view; marked against the branch. */
 export function useCommitDetails(
-  repositoryId: number,
+  repo: RepoRef,
   plan: CommitsPlan,
   id: string | undefined,
   listKey: string | undefined
 ) {
   return useQuery({
-    queryKey: queryKeys.commitDetails(
-      repositoryId,
-      id ?? "",
-      `${plan.branch}\u0000${listKey ?? ""}`
-    ),
-    queryFn: () => backend.commitDetails(plan.repo, id ?? "", plan.branch),
+    queryKey: queryKeys.commitDetails(repo, id ?? "", `${plan.branch}\u0000${listKey ?? ""}`),
+    queryFn: () => dispatch.commitDetails(repo, plan.repo, id ?? "", plan.branch),
     enabled: id !== undefined,
     placeholderData: (previous) =>
       previous?.summary.id.startsWith(id ?? "\u0000") ? previous : undefined,
@@ -113,10 +110,13 @@ export function placeholderRows(expected: number | null): number {
  * The repository whose commits' faces are inside: their pictures are asked for in it. Without
  * one around, a face is drawn without asking.
  */
-export const AvatarScope = createContext<number | null>(null)
+export const AvatarScope = createContext<RepoRef | null>(null)
 
 /** Asks of one moment go together; through `backend` at the time of the call (self-tests wrap it). */
-const avatars = avatarBatcher((repositoryId, asks) => backend.commitAvatars(repositoryId, asks))
+const avatars = avatarBatcher((repo, asks) => dispatch.commitAvatars(repo, asks))
+
+/** The key of a face's picture outside any repository: never asked, as before machines. */
+const NO_SCOPE = localRepo(-1)
 
 /** How long a person's answer is kept once no face shows them. */
 const AVATAR_KEPT_MS = 30 * 60_000
@@ -128,12 +128,12 @@ const AVATAR_KEPT_MS = 30 * 60_000
  * asks again only when the last answer was "could not ask" (`answerStaleTime`).
  */
 export function useCommitAvatar(email: string, commit: string | undefined) {
-  const repositoryId = useContext(AvatarScope)
+  const repo = useContext(AvatarScope)
   const key = avatarKey(email)
   const query = useQuery({
-    queryKey: queryKeys.commitAvatar(repositoryId ?? -1, key ?? ""),
-    queryFn: () => avatars.load(repositoryId ?? -1, key ?? "", commit),
-    enabled: repositoryId !== null && key !== null,
+    queryKey: queryKeys.commitAvatar(repo ?? NO_SCOPE, key ?? ""),
+    queryFn: () => avatars.load(repo ?? NO_SCOPE, key ?? "", commit),
+    enabled: repo !== null && key !== null,
     staleTime: (asked) => answerStaleTime(asked.state.data),
     gcTime: AVATAR_KEPT_MS,
     retry: false,

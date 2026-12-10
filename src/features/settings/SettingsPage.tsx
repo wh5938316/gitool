@@ -18,6 +18,7 @@ import {
   usePreferences,
 } from "@/features/appearance/preferences"
 import { messageOf } from "@/features/diff/load"
+import { HERE } from "@/features/machines/where"
 import { PathLabel, TextWithPaths } from "@/features/paths/PathLabel"
 import type { PathForm } from "@/features/paths/short-path"
 import { SessionSettings } from "@/features/sessions/SessionSettings"
@@ -287,7 +288,7 @@ function ToolRow({ tool, status }: { tool: Tool; status: ToolStatus }) {
 
 function Watching() {
   const { t } = useTranslation()
-  const status = useWatchStatus()
+  const status = useWatchStatus(HERE)
   if (status.data === undefined) return null
   const { repositories, folders, unwatched, errors } = status.data
   return (
@@ -440,7 +441,7 @@ function Appearance() {
  */
 export function SettingsPage() {
   const { t } = useTranslation()
-  const tools = useTools()
+  const tools = useTools(HERE)
   return (
     <>
       <TopBar>

@@ -4,6 +4,7 @@ import { ListCard, PageView, SectionHead } from "@/components/page"
 import { ChangesFact, FACTS_GRID, Fact, BranchFacts, Where } from "@/features/branches/BranchBits"
 import { BranchDescriptionInput } from "@/features/branches/BranchNoteEditor"
 import { type BranchRow, shortId } from "@/features/branches/model"
+import type { RepoRef } from "@/features/machines/where"
 import type { BranchNote } from "@/lib/bindings/BranchNote"
 import type { LocationOverview } from "@/lib/bindings/LocationOverview"
 
@@ -18,7 +19,7 @@ import type { LocationOverview } from "@/lib/bindings/LocationOverview"
  * Nothing is read for it: all of it is in the overview and the notes the page already has.
  */
 export function BranchInfo({
-  repositoryId,
+  repo,
   row,
   entry,
   note,
@@ -26,7 +27,7 @@ export function BranchInfo({
   now,
   memoryKey,
 }: {
-  repositoryId: number
+  repo: RepoRef
   /** The branch; undefined for a checkout on no branch. */
   row: BranchRow | undefined
   /** The checkout the page is about (the branch's, when it is checked out). */
@@ -65,7 +66,7 @@ export function BranchInfo({
               <SectionHead label={t("branches.facts.note")} />
               {/* The text box is the box: no card around it. */}
               <BranchDescriptionInput
-                repositoryId={repositoryId}
+                repo={repo}
                 branch={row.branch.name}
                 note={note}
                 shape="box"

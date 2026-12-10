@@ -22,6 +22,7 @@ import { runUpdateCheck } from "@/bench/update-check"
 import { type WatchArgs, runWatchCheck } from "@/bench/watch-check"
 import { type WheelArgs, runWheelCheck } from "@/bench/wheel-check"
 import { keepPreferencesInMemory } from "@/features/appearance/preferences"
+import { subscribed as machineEventsSubscribed } from "@/features/machines/events"
 import { backend } from "@/lib/backend"
 
 const PING_ROUNDS = 6
@@ -49,6 +50,8 @@ async function pingCheck(): Promise<Record<string, unknown>> {
   const checks = {
     ...control.checks,
     machineListIsEmpty: machines.machines.length === 0 && machines.skipped === 0,
+    // The page root's subscription to the other machines' events took.
+    machineEventsSubscribed: await machineEventsSubscribed,
   }
   const failed = Object.entries(checks)
     .filter(([, ok]) => !ok)

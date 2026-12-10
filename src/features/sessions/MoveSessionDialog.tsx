@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { messageOf } from "@/features/diff/load"
+import type { RepoRef } from "@/features/machines/where"
 import { sessionName } from "@/features/sessions/model"
 import { useBindSession } from "@/features/sessions/queries"
 import type { SessionInfo } from "@/lib/bindings/SessionInfo"
@@ -28,21 +29,21 @@ const SHOWN = 80
  */
 export function MoveSessionDialog({
   session,
-  repositoryId,
+  repo,
   branches,
   now,
   onClose,
 }: {
   /** The session to move; undefined closes the dialog. */
   session: SessionInfo | undefined
-  repositoryId: number
+  repo: RepoRef
   /** The repository's branches, in the branch list's order. */
   branches: ReadonlyArray<string>
   now: number
   onClose: () => void
 }) {
   const { t } = useTranslation()
-  const bind = useBindSession(repositoryId)
+  const bind = useBindSession(repo)
   const [typed, setTyped] = useState("")
   // The last session shown stays while the dialog fades out.
   const [shown, setShown] = useState(session)

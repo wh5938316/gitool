@@ -1,7 +1,8 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query"
 
+import * as dispatch from "@/features/machines/dispatch"
+import { type CheckoutRef, type RepoRef, checkoutOf } from "@/features/machines/where"
 import { queryKeys } from "@/features/repos/query"
-import { backend } from "@/lib/backend"
 
 /**
  * A checkout's uncommitted changes and what of them is staged. Read when the branch page opens
@@ -9,10 +10,11 @@ import { backend } from "@/lib/backend"
  * controller asks), and when the file watcher reports a change to the checkout or to the
  * repository's refs (features/live/refresh.ts). The answer on screen stays while it is read again.
  */
-export function useUncommitted(folder: string | undefined) {
+export function useUncommitted(repo: RepoRef, folder: string | undefined) {
+  const checkout = checkoutOf(repo, folder ?? "")
   return useQuery({
-    queryKey: queryKeys.uncommitted(folder ?? ""),
-    queryFn: () => backend.stagingUncommitted(folder ?? ""),
+    queryKey: queryKeys.uncommitted(checkout),
+    queryFn: () => dispatch.uncommitted(checkout),
     enabled: folder !== undefined,
   })
 }
@@ -23,14 +25,14 @@ export function useUncommitted(folder: string | undefined) {
  * started before the tick and would bring the fingerprints from before it. That one is waited
  * for, then a new one is made; `fetchQuery` alone would join it.
  */
-export async function readUncommitted(client: QueryClient, folder: string) {
-  const queryKey = queryKeys.uncommitted(folder)
+export async function readUncommitted(client: QueryClient, checkout: CheckoutRef) {
+  const queryKey = queryKeys.uncommitted(checkout)
   const query = client.getQueryCache().find({ queryKey, exact: true })
   if (query?.state.fetchStatus === "fetching")
     await client.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
   return client.fetchQuery({
     queryKey,
-    queryFn: () => backend.stagingUncommitted(folder),
+    queryFn: () => dispatch.uncommitted(checkout),
     staleTime: 0,
   })
 }

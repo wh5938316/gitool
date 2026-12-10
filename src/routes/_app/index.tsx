@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next"
 
 import { BookBookmarkIcon, CursorRaysIcon } from "@/components/icons"
 import { EmptyState } from "@/components/page"
+import { HERE } from "@/features/machines/where"
 import { useRepositories } from "@/features/repos/queries"
 import { AddRepositoryButton } from "@/features/repos/Sidebar"
 
@@ -12,7 +13,7 @@ export const Route = createFileRoute("/_app/")({
 
 function Home() {
   const { t } = useTranslation()
-  const repositories = useRepositories()
+  const repositories = useRepositories(HERE)
   const empty = repositories.data?.length === 0
   return (
     <div className="mp-view flex flex-1 flex-col items-center justify-center p-8" data-state="home">

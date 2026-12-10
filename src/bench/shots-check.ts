@@ -16,6 +16,7 @@ import {
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
 import { detailDiffView } from "@/features/branches/detail-probe"
+import { HERE, localRepo } from "@/features/machines/where"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { queryKeys } from "@/features/repos/query"
 import { replaceSessionOpener } from "@/features/sessions/open-session"
@@ -1130,7 +1131,7 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     await element("the defaults", '[data-session-roots="defaults"]')
     await snap("settings", "sessions-defaults")
     await backend.sessionRootsSet(sample.roots)
-    await queryClient.invalidateQueries({ queryKey: queryKeys.sessionRoots })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.sessionRoots(HERE) })
     if (!(await inUse())) throw new Error("the sample's folders are not in use again")
   }
 }
@@ -1268,8 +1269,12 @@ async function operationsPhase(router: AnyRouter, queryClient: QueryClient, args
         WAIT_MS
       ))
     ) {
-      const read = queryClient.getQueryData<RepositoryPullRequests>(queryKeys.pullRequests(hub))
-      const overview = queryClient.getQueryData<RepositoryOverview>(queryKeys.overview(hub))
+      const read = queryClient.getQueryData<RepositoryPullRequests>(
+        queryKeys.pullRequests(localRepo(hub))
+      )
+      const overview = queryClient.getQueryData<RepositoryOverview>(
+        queryKeys.overview(localRepo(hub))
+      )
       throw new Error(
         `no pull request marks: read ${JSON.stringify(read === undefined ? null : { github: read.github, pulls: read.pulls.length, problem: read.problem })}, overview ${JSON.stringify(overview?.branches.map((branch) => [branch.name, branch.pullRequest?.number ?? null]))}`
       )
@@ -1405,13 +1410,13 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
     .id
   // Added behind the page's back: the sidebar lists it once its list is read again (choosing gh
   // first takes long enough for the sidebar's first read to come back without it).
-  await queryClient.invalidateQueries({ queryKey: queryKeys.repositories })
+  await queryClient.invalidateQueries({ queryKey: queryKeys.repositories(HERE) })
   const ledger = sample.ledger
   for (const next of ["light", "dark"] as const) {
     await drawIn(next)
     // Each scheme reads the lists afresh. The earlier history, once asked for, stays shown for
     // the rest of the launch, so the dark pictures have it under the branch's own commits.
-    queryClient.removeQueries({ queryKey: queryKeys.commits(repo) })
+    queryClient.removeQueries({ queryKey: queryKeys.commits(localRepo(repo)) })
     log(`${scheme}: a branch's commits, with both marks`)
     await commitsOf(router, repo, ledger.branch, "own")
     await snapCommits("list")
@@ -1464,7 +1469,7 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
     log(`${scheme}: while it is read`)
     await go(router, "/repos/$repoId", { repoId: String(repo) })
     await element("the branch list", branchRow("main"))
-    queryClient.removeQueries({ queryKey: queryKeys.commits(repo) })
+    queryClient.removeQueries({ queryKey: queryKeys.commits(localRepo(repo)) })
     let held = watchCommitReads(true)
     try {
       await go(
@@ -1481,7 +1486,7 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
     }
     await go(router, "/repos/$repoId", { repoId: String(repo) })
     await element("the branch list", branchRow("main"))
-    queryClient.removeQueries({ queryKey: queryKeys.commits(repo) })
+    queryClient.removeQueries({ queryKey: queryKeys.commits(localRepo(repo)) })
     held = watchCommitReads(true)
     try {
       await commitsOf(router, repo, sample.noUpstream.branch, "own", sample.mainTip)
@@ -1588,7 +1593,7 @@ async function stagingPhase(router: AnyRouter, queryClient: QueryClient, args: S
     const repo = (await within("adding the sample", backend.repoAdd(sample.app), WAIT_MS))
       .repository.id
     // Added behind the page's back: the sidebar lists it once its list is read again.
-    await queryClient.invalidateQueries({ queryKey: queryKeys.repositories })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.repositories(HERE) })
     log(`${scheme}: the Uncommitted list`)
     await uncommittedOf(router, repo, { branch: "main" })
     await sleep(600)

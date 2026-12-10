@@ -7,6 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { relativeTime } from "@/features/branches/model"
 import { useNow } from "@/features/branches/use-now"
 import { useStoreSelector } from "@/features/diff/store"
+import type { LocalRepo } from "@/features/machines/where"
 import { runningLabel, verb } from "@/features/operations/model"
 import { useLastFetched } from "@/features/operations/queries"
 import { cancelFetch, fetchNow, fetching } from "@/features/operations/runner"
@@ -20,11 +21,11 @@ const FETCH: Operation = { kind: "fetch" }
  * Fetch, in a repository's top bar: runs at once (no confirmation), says when the remotes
  * were last fetched on hover, and stops the fetch when clicked while it runs.
  */
-export function FetchButton({ repositoryId }: { repositoryId: number }) {
+export function FetchButton({ repo }: { repo: LocalRepo }) {
   const { t } = useTranslation()
   const client = useQueryClient()
-  const running = useStoreSelector(fetching, (map) => map.has(repositoryId))
-  const last = useLastFetched(repositoryId)
+  const running = useStoreSelector(fetching, (map) => map.has(repo.id))
+  const last = useLastFetched(repo)
   const now = useNow()
   const lastFetched = last.data ?? null
   return (
@@ -39,8 +40,8 @@ export function FetchButton({ repositoryId }: { repositoryId: number }) {
             data-fetching={running}
             data-last-fetched={lastFetched ?? ""}
             onClick={() => {
-              if (running) cancelFetch(repositoryId)
-              else void fetchNow(client, repositoryId)
+              if (running) cancelFetch(repo)
+              else void fetchNow(client, repo)
             }}
           />
         }

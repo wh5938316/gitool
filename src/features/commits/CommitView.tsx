@@ -18,6 +18,8 @@ import { SubjectText } from "@/features/commits/Subject"
 import { DiffView } from "@/features/diff/DiffView"
 import { messageOf } from "@/features/diff/load"
 import type { DiffViewHandle } from "@/features/diff/session"
+import { commitSource } from "@/features/diff/source"
+import type { RepoRef } from "@/features/machines/where"
 import { ScrollEnds } from "@/features/scroll/ScrollEnds"
 import { exactTime } from "@/features/sessions/model"
 import { TimeAgo } from "@/features/sessions/SessionBits"
@@ -27,7 +29,7 @@ import type { CommitTrailer } from "@/lib/bindings/CommitTrailer"
 import type { PushTarget } from "@/lib/bindings/PushTarget"
 
 type Props = {
-  repositoryId: number
+  repo: RepoRef
   plan: CommitsPlan
   id: string
   /** The commit as its list row has it, when it is in the list: shown at once. */
@@ -169,7 +171,7 @@ function Byline({ commit, now }: { commit: CommitSummary; now: number }) {
  * while the commit is read, so nothing moves when it does.
  */
 export function CommitView({
-  repositoryId,
+  repo,
   plan,
   id,
   known,
@@ -181,7 +183,7 @@ export function CommitView({
   now,
 }: Props) {
   const { t } = useTranslation()
-  const details = useCommitDetails(repositoryId, plan, id, listKey)
+  const details = useCommitDetails(repo, plan, id, listKey)
   const summary = known ?? details.data?.summary
   const target = known === undefined ? (details.data?.pushedTo ?? null) : pushedTo
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
@@ -248,7 +250,7 @@ export function CommitView({
               <HashButton id={summary.id} />
               <RowMenuButton
                 label={t("commits.row.actions", { hash: summary.id.slice(0, 7) })}
-                items={commitMenuItems(plan.repo, summary)}
+                items={commitMenuItems(repo, plan.repo, summary)}
                 alwaysShown
               />
             </>
@@ -275,7 +277,7 @@ export function CommitView({
         <DiffView
           ref={viewRef}
           // The id as asked for, never the one read back: the view would start over.
-          source={{ kind: "commit", repo: plan.repo, id }}
+          source={commitSource(repo, plan.repo, id)}
           colorScheme={colorScheme}
           className="flex-1"
         />
