@@ -616,12 +616,41 @@ impl Client {
         let (id, receiver) =
             self.start("subscribe", &super::requests::Subscribe { topic }, false)?;
         Ok(Subscription {
-            client: self,
+            client: Holder::Borrowed(self),
             id,
             topic,
             receiver,
             ended: false,
         })
+    }
+
+    /// As [`Client::subscribe`], for a subscription that lives on its own thread: it keeps the
+    /// client alive. The helper registers a subscription as it reads the request, before any
+    /// request sent after it, so a read asked after this returns sees what the subscription
+    /// will report from then on.
+    ///
+    /// # Errors
+    /// The connection ended.
+    pub fn subscribe_owned(
+        self: &Arc<Self>,
+        topic: Topic,
+    ) -> Result<OwnedSubscription, ClientError> {
+        let (id, receiver) =
+            self.start("subscribe", &super::requests::Subscribe { topic }, false)?;
+        Ok(Subscription {
+            client: Holder::Owned(Arc::clone(self)),
+            id,
+            topic,
+            receiver,
+            ended: false,
+        })
+    }
+
+    /// Ends the connection now, for every holder of this client: what is waiting ends with
+    /// [`ClientError::Gone`], and the helper sees its input end. Waits for it as
+    /// [`Client::close`] does; later calls do nothing.
+    pub fn hang_up(&self) {
+        self.shut();
     }
 
     /// Closes the connection: the helper sees its input end and leaves. Waits for it (at most a
@@ -659,9 +688,29 @@ impl Drop for Client {
     }
 }
 
+/// How a subscription holds its client.
+enum Holder<'a> {
+    Borrowed(&'a Client),
+    Owned(Arc<Client>),
+}
+
+impl std::ops::Deref for Holder<'_> {
+    type Target = Client;
+
+    fn deref(&self) -> &Client {
+        match self {
+            Self::Borrowed(client) => client,
+            Self::Owned(client) => client,
+        }
+    }
+}
+
+/// A subscription that holds its client ([`Client::subscribe_owned`]).
+pub type OwnedSubscription = Subscription<'static>;
+
 /// A subscription of a [`Client`].
 pub struct Subscription<'a> {
-    client: &'a Client,
+    client: Holder<'a>,
     id: u32,
     topic: Topic,
     receiver: mpsc::Receiver<Incoming>,

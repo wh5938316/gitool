@@ -793,17 +793,17 @@ or a terminal staged shows ticked too.
 
 ## Layout
 
-| Path                 | What it is                                                                                        |
-| -------------------- | ------------------------------------------------------------------------------------------------- |
-| `crates/gitool-core` | git, session index and storage logic. No Tauri dependency, so it is tested without a window.      |
-| `…/src/machine`      | One machine's core (`Machine`): reads, bookkeeping, operations; database, watcher, startup.       |
-| `…/src/remote`       | Serving a machine to another computer: the protocol, its server and client, the helper's startup. |
-| `…/src/bin`          | `gitool-helper`, the helper program another computer starts (`connect`, `serve`, `stop`, …).      |
-| `src-tauri`          | The Tauri 3 shell. Commands forward to the one `Machine`; it keeps this computer's own things.    |
-| `src`                | The page: React, TanStack Router (file routes in `src/routes`), Tailwind 4, shadcn/ui on Base UI. |
-| `src/lib/backend.ts` | The only place the page calls the Rust side: one typed function per command.                      |
-| `src/lib/bindings`   | TypeScript types generated from Rust by `cargo test` (ts-rs). Do not edit.                        |
-| `bench`              | Sample generators, the diff benchmark and the self-test runners.                                  |
+| Path                 | What it is                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `crates/gitool-core` | git, session index and storage logic. No Tauri dependency, so it is tested without a window.                                         |
+| `…/src/machine`      | One machine's core (`Machine`): reads, bookkeeping, operations; database, watcher, startup.                                          |
+| `…/src/remote`       | Serving a machine to another computer: the protocol, its server and client, the helper's startup; the app's links to other machines. |
+| `…/src/bin`          | `gitool-helper`, the helper program another computer starts (`connect`, `serve`, `stop`, …).                                         |
+| `src-tauri`          | The Tauri 3 shell. Commands forward to the one `Machine`; it keeps this computer's own things.                                       |
+| `src`                | The page: React, TanStack Router (file routes in `src/routes`), Tailwind 4, shadcn/ui on Base UI.                                    |
+| `src/lib/backend.ts` | The only place the page calls the Rust side: one typed function per command.                                                         |
+| `src/lib/bindings`   | TypeScript types generated from Rust by `cargo test` (ts-rs). Do not edit.                                                           |
+| `bench`              | Sample generators, the diff benchmark and the self-test runners.                                                                     |
 
 Everything gitool keeps and runs on the machine where the repositories are is one value,
 `Machine` (`crates/gitool-core/src/machine`): the database, the watcher and the one listener of
@@ -867,10 +867,29 @@ Do not run any command but `version` by hand: tests start the helper with an emp
 environment, `GITOOL_SELFTEST` and a temporary data folder (`crates/gitool-core/tests/common`;
 `helper_process.rs` for `serve`, `daemon_process.rs` for the resident helper;
 `GITOOL_HELPER_BIN` points them at another build), and put every resident helper they started
-away. The app does not use it yet, and releases do not ship it. To build it:
+away. Releases do not ship it yet. To build it:
 `cargo build --release -p gitool-core --bin gitool-helper` for this Mac, and
 `cargo zigbuild --release -p gitool-core --bin gitool-helper --target x86_64-unknown-linux-musl`
 for a static Linux one (with zig and cargo-zigbuild installed).
+
+The app reaches other machines through their helpers (`remote/links.rs`; the page has no screen
+for them yet). The list of machines is a setting of the computer in front of the person
+(`machines.list`, read and written through `Machine::other_machines` and
+`update_other_machines`, never served): each has an id made up by the app, a name, an ssh target
+(a host, maybe with a user, as typed after `ssh`) and the helper's folder (`~/…` or `/…`;
+provisionally `~/.local/share/gitool-helper`). At start every machine connects in the
+background, one thread each: `/usr/bin/ssh` with fixed options (`BatchMode=yes`, so it never
+asks; the person's own configuration and agent otherwise) runs `'<folder>/gitool-helper'
+connect` there (`remote/ssh.rs`, the only place that builds it; the target and folder are
+checked so that nothing in them is read as an option or by a shell). A link subscribes to the
+helper's topics, pings it every minute, and after a connection ends tries again after 2, 5, 15,
+30, then every 60 seconds, unless the person has something to fix first (an unknown host key, a
+refused login, no helper there, a helper too old). The page asks through the shell's
+`machine_*` commands (`src-tauri/src/machines.rs`), naming the machine and the helper it read
+from there; what it may ask is `MachineAsk` (`remote/page.rs`), the protocol's requests without
+`ping`, `focused`, `subscribe`, `shutdown` and `stagedLines`. In tests and self-tests ssh is
+never started: a self-test reaches helpers its runner set up (`GITOOL_SELFTEST_HELPER`,
+`GITOOL_SELFTEST_MACHINES`), and `tests/links_process.rs` the resident helper of a test folder.
 
 ## Requirements
 

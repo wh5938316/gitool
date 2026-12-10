@@ -57,14 +57,14 @@ fn shape(value: &impl serde::Serialize) -> Value {
     value
 }
 
-struct Setup {
-    scratch: Scratch,
-    machine: Machine,
-    served: Served,
-    hub: Hub,
+pub(super) struct Setup {
+    pub(super) scratch: Scratch,
+    pub(super) machine: Machine,
+    pub(super) served: Served,
+    pub(super) hub: Hub,
 }
 
-fn setup() -> Setup {
+pub(super) fn setup() -> Setup {
     let scratch = scratch();
     let machine = Machine::start(MachineConfig {
         data_dir: scratch.path.join("data"),

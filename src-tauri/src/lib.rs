@@ -4,11 +4,13 @@
 //! updating the app, the windows and the self-tests. Where a session or a pull request opens
 //! is looked up by the machine from a key; only the opening is done here.
 
+mod machines;
 mod selftest;
 mod update;
 mod worker_policy;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gitool_core::avatars::{CommitAvatarAnswer, CommitAvatarAsk};
 use gitool_core::commits::{self, CommitDetails, CommitPage, CommitRange};
@@ -831,6 +833,15 @@ pub fn run() {
             update_auto_set,
             update_open_release_page,
             selftest_update_set,
+            machines::machine_list,
+            machines::machine_add,
+            machines::machine_edit,
+            machines::machine_remove,
+            machines::machine_retry,
+            machines::machine_subscribe,
+            machines::machine_ask,
+            machines::machine_patch,
+            machines::machine_patch_stream,
             selftest::selftest_config,
             selftest::selftest_report,
             selftest::selftest_log,
@@ -838,10 +849,13 @@ pub fn run() {
             selftest::selftest_snapshot,
         ])
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Focused(true) = event
-                && let Some(machine) = window.try_state::<Machine>()
-            {
-                machine.focused();
+            if let tauri::WindowEvent::Focused(true) = event {
+                if let Some(machine) = window.try_state::<Machine>() {
+                    machine.focused();
+                }
+                if let Some(machines) = window.try_state::<Arc<machines::Machines>>() {
+                    machines.links.focused();
+                }
             }
         })
         .setup(move |app| {
@@ -873,12 +887,23 @@ pub fn run() {
                 },
             })?;
             app.manage(update::Updates::new(updates_configured, machine.data_dir()));
+            // The other machines connect in the background from now on.
+            app.manage(machines::start(machine.data_dir()));
             app.manage(machine);
             // Checks for updates by itself, in a build that updates itself (never offline).
             update::start_schedule(app.handle());
             selftest::prepare(app);
             Ok(())
         })
-        .run(context)
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            // Leaving (a restart for an update too): every helper sees its input end, rather
+            // than its connection dropped when the process is gone.
+            if let tauri::RunEvent::Exit = event
+                && let Some(machines) = app.try_state::<Arc<machines::Machines>>()
+            {
+                machines.links.close_all();
+            }
+        });
 }

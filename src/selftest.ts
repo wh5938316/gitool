@@ -44,16 +44,22 @@ async function pingCheck(): Promise<Record<string, unknown>> {
   }
   // The proof that the policy's violations are seen at all (otherwise "none" says nothing).
   const control = await policyControl()
-  const failed = Object.entries(control.checks)
+  // A self-test's data folder is new: no other machine is listed, and none is reached.
+  const machines = await backend.machineList()
+  const checks = {
+    ...control.checks,
+    machineListIsEmpty: machines.machines.length === 0 && machines.skipped === 0,
+  }
+  const failed = Object.entries(checks)
     .filter(([, ok]) => !ok)
     .map(([name]) => name)
   return {
     check: "ping",
     pingMs,
     visibility: document.visibilityState,
-    checks: control.checks,
+    checks,
     policyControl: control.facts,
-    ...(failed.length > 0 ? { error: `the policy control failed: ${failed.join(", ")}` } : {}),
+    ...(failed.length > 0 ? { error: `the ping checks failed: ${failed.join(", ")}` } : {}),
   }
 }
 

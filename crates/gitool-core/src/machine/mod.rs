@@ -50,6 +50,7 @@ use std::time::Duration;
 use crate::avatars::Avatars;
 use crate::github::PullRequestCache;
 use crate::process::Cancel;
+use crate::remote::listed;
 use crate::sessions::{ScanLimits, ScanStatus, Schedule, SessionIndexer};
 use crate::store::{self, Store};
 use crate::terminal::{self, TerminalApp};
@@ -105,9 +106,11 @@ type ChangeSink = Box<dyn Fn(ChangeBatch) + Send + Sync>;
 type RecordSink = Box<dyn Fn(RecordsChanged) + Send + Sync>;
 
 /// Which kind of record a change touched (see [`Machine::listen_records`]): whoever shows them
-/// reads that kind again. Not exported to the page (only another computer reads it).
+/// reads that kind again. The page sees it in another machine's events
+/// ([`crate::remote::page::MachineHappening::Records`]), never [`RecordKind::Other`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub enum RecordKind {
     /// Registered, archived, restored or deleted repositories.
     Repositories,
@@ -345,6 +348,68 @@ impl Machine {
                 .set_setting(update::AUTO_CHECK_SETTING, update::auto_check_value(on))
                 .map_err(|error| error.to_string())
         })
+    }
+
+    /// The other machines the app reaches: a setting of the computer in front of the person,
+    /// like [`Machine::terminal`] (never served to another computer).
+    ///
+    /// # Errors
+    /// Fails when the database cannot be opened or read.
+    pub fn other_machines(&self) -> Result<listed::Listed, String> {
+        self.inner.with_store(|store| {
+            let value = store
+                .setting(listed::MACHINES_SETTING)
+                .map_err(|error| error.to_string())?;
+            Ok(listed::read(value.as_deref()))
+        })
+    }
+
+    /// Changes the list of other machines with `change` and writes it, in one hold of the
+    /// database; answers what `change` did and the list as it is now. Entries that could not be
+    /// read are left out of what is written. A list written by a newer app is left as it is.
+    ///
+    /// # Errors
+    /// What `change` refused, or the database could not be read or written.
+    pub fn update_other_machines<T>(
+        &self,
+        change: impl FnOnce(&mut Vec<listed::MachineEntry>) -> Result<T, listed::MachineChangeError>,
+    ) -> Result<(T, listed::Listed), listed::MachineChangeError> {
+        let mut refused = None;
+        let done = self.inner.with_store(|store| {
+            let value = store
+                .setting(listed::MACHINES_SETTING)
+                .map_err(|error| error.to_string())?;
+            if value.as_deref().is_some_and(listed::newer) {
+                return Err(
+                    "the list of machines was written by a newer version of the app".into(),
+                );
+            }
+            let mut list = listed::read(value.as_deref());
+            match change(&mut list.machines) {
+                Ok(done) => {
+                    store
+                        .set_setting(
+                            listed::MACHINES_SETTING,
+                            Some(&listed::write(&list.machines)),
+                        )
+                        .map_err(|error| error.to_string())?;
+                    list.skipped = 0;
+                    Ok(Some((done, list)))
+                }
+                Err(error) => {
+                    refused = Some(error);
+                    Ok(None)
+                }
+            }
+        });
+        match (done, refused) {
+            (_, Some(error)) => Err(error),
+            (Ok(Some(done)), None) => Ok(done),
+            (Ok(None), None) => Err(listed::MachineChangeError::Store {
+                message: "nothing was changed".into(),
+            }),
+            (Err(message), None) => Err(listed::MachineChangeError::Store { message }),
+        }
     }
 }
 

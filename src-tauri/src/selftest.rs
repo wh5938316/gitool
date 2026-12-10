@@ -370,6 +370,52 @@ mod snapshot {
     }
 }
 
+/// Names the helper (`gitool-helper`, by an absolute path) a self-test's machines are reached
+/// with: one of this build, which the runner built.
+const HELPER_ENV: &str = "GITOOL_SELFTEST_HELPER";
+/// The machines the runner set up, as JSON: `{"home": <folder>, "machines": {<target>:
+/// <data folder> | null}}`, every folder a temporary one; `null`: no helper there.
+const MACHINES_ENV: &str = "GITOOL_SELFTEST_MACHINES";
+
+#[derive(serde::Deserialize)]
+struct SetUpMachines {
+    home: std::path::PathBuf,
+    machines: std::collections::BTreeMap<String, Option<std::path::PathBuf>>,
+}
+
+/// In a self-test whose runner set up machines (`GITOOL_SELFTEST_HELPER`): what reaches them,
+/// helpers started as tests start them. `None` otherwise, a normal launch always.
+pub fn helper_connector() -> Option<Result<gitool_core::remote::links::HelperConnector, String>> {
+    use gitool_core::remote::links::{HelperConnector, HelperPlace};
+    if !active() {
+        return None;
+    }
+    let program = std::env::var_os(HELPER_ENV)?;
+    let set_up = std::env::var(MACHINES_ENV)
+        .map_err(|_| format!("{MACHINES_ENV} is not set"))
+        .and_then(|text| {
+            serde_json::from_str::<SetUpMachines>(&text)
+                .map_err(|error| format!("{MACHINES_ENV}: {error}"))
+        });
+    Some(set_up.and_then(|set_up| {
+        let machines = set_up
+            .machines
+            .into_iter()
+            .map(|(target, data)| {
+                let place = data.map_or(HelperPlace::Missing, HelperPlace::Data);
+                (target, place)
+            })
+            .collect();
+        HelperConnector::new(
+            std::path::Path::new(&program),
+            &set_up.home,
+            &std::env::temp_dir(),
+            std::env::var_os("PATH").unwrap_or_default(),
+            machines,
+        )
+    }))
+}
+
 /// In self-test mode, the database lives in a fresh temporary directory unless
 /// `GITOOL_DATA_DIR` names one, so that no self-test ever reads or writes a real one.
 pub fn data_dir() -> Option<std::path::PathBuf> {

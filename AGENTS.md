@@ -6,8 +6,8 @@
 
 - `crates/gitool-core`：git、会话、存储的全部逻辑。**不能依赖 Tauri**，这样不开窗口也能测。
 - `crates/gitool-core/src/machine`：一台机器的核心（`Machine`，2026-12-09 起；以后远端机器上的助手用的也是它）。数据库、文件监听、会话索引、读到的 PR 和头像、正在跑的操作和重启要等的闸门、启动时问登录 shell，都归它。方法分三组，互相拿不到：`reads()` 不改仓库、也不改人定下和写下的东西（按 id 寻址的仓库在已归档或目录不在时一律拒绝，说的是同一句话；页面已经在看的检出按文件夹寻址；补丁只交字节，不走 JSON）；`bookkeeping()` 改登记的仓库、分支的备注、会话的手动绑定、扫描根和 git、gh 的路径；`operations()` 改仓库。交给别的电脑的是第四个面 `Served`（`machine/served.rs`），而且只有它：白名单里的读（检出按 key 寻址，key 是 `Location.path` 的原文，对着 `git worktree list` 逐字匹配并且要有工作区，不当路径解析，拿到的是 `Checkout`，只有工作区的读；提交记录和提交之间的 diff 只按仓库 id，用登记的路径，拿到的是 `RepositoryFolder`，只有历史的读）和允许的改记录（登记、归档、恢复、删除仓库，备注，会话的手动绑定，扫描根）。它上面没有改仓库的面、工具路径、打开会话或目录、这台电脑的设置，只能由核心自己构造；给远端加能力就是给它加方法，不要把 `Machine` 或别的面交出去。一个进程只有一个 `Machine` 去问登录 shell（`EnvironmentStart::Resolve`），测试一律用 `Inherit`。
-- `crates/gitool-core/src/remote` 和 `crates/gitool-core/src/bin/gitool-helper.rs`：别的电脑怎么用一台机器的核心（2026-12-10 起；规矩见下面“远端机器上的助手”）。协议的帧、消息、上限、请求的白名单、服务端、客户端、助手的启动、常驻进程（管连接的 `daemon.rs`，`daemon`、`connect`、`stop` 三个子命令的 `resident.rs`）、日志文件（`log.rs`）、socket 和 pid 文件的位置（`place.rs`）都在 `remote` 里，可执行文件只解析参数。应用现在还不用它，发布也不带它。
-- `src-tauri`：薄壳。只 `manage` 一个 `Machine`，命令只做参数转换和转发，值得测试的东西都放进核心 crate。剪贴板、Finder、浏览器、终端、应用更新、窗口属于“面前这台电脑”，留在外壳；这台电脑的两项设置经 `Machine` 上各自的方法读写：`terminal()`、`set_terminal()`（`terminal_info`、`terminal_set`、`session_open` 用）和 `set_auto_check()`（`update_auto_set` 用）；另外 `Updates::new` 启动时用 `store::setting_in` 自己开只读连接。`Machine` 没有通用的碰库的口子（2026-12-09 收掉的），别处要碰库，就给 `Machine` 加专门的方法。
+- `crates/gitool-core/src/remote` 和 `crates/gitool-core/src/bin/gitool-helper.rs`：别的电脑怎么用一台机器的核心（2026-12-10 起；规矩见下面“远端机器上的助手”）。协议的帧、消息、上限、请求的白名单、服务端、客户端、助手的启动、常驻进程（管连接的 `daemon.rs`，`daemon`、`connect`、`stop` 三个子命令的 `resident.rs`）、日志文件（`log.rs`）、socket 和 pid 文件的位置（`place.rs`）都在 `remote` 里，可执行文件只解析参数。应用这一侧也在这里：ssh 的命令行（`ssh.rs`）、机器的名单（`listed.rs`）、连接和它们的状态（`links.rs`）、页面能问的请求（`page.rs`），规矩见下面“应用连别的机器”。页面还没有远端的界面，发布也还不带助手。
+- `src-tauri`：薄壳。`manage` 的是一个 `Machine`、应用更新的 `Updates`、别的机器的连接（`machines.rs` 里包着核心的 `Links`），命令只做参数转换和转发，值得测试的东西都放进核心 crate。本机的命令在 `lib.rs`，远端的 9 个 `machine_*` 命令在 `machines.rs`，后者不碰本机的 `reads()`、`bookkeeping()`、`operations()`。剪贴板、Finder、浏览器、终端、应用更新、窗口属于“面前这台电脑”，留在外壳；这台电脑的两项设置经 `Machine` 上各自的方法读写：`terminal()`、`set_terminal()`（`terminal_info`、`terminal_set`、`session_open` 用）和 `set_auto_check()`（`update_auto_set` 用）；另外 `Updates::new` 启动时用 `store::setting_in` 自己开只读连接。`Machine` 没有通用的碰库的口子（2026-12-09 收掉的），别处要碰库，就给 `Machine` 加专门的方法。
 - `src/lib/backend.ts`：页面调后端的唯一入口，每个命令一个带类型的函数。新增或删除命令时，`src-tauri/src/lib.rs` 的 `generate_handler!` 和这里要一起改，`tests/backend-commands.test.ts` 会检查。
 - `src/lib/bindings`：`cargo test` 用 ts-rs 生成的类型，不要手改。给传到页面的 Rust 类型加 `#[derive(TS)]` 和 `#[ts(export)]`。类型名在整个工作区里必须唯一：生成的文件按类型名命名，同名的会互相覆盖（更新模块的 `Step` 就盖掉过操作模块的 `Step.ts`，所以它叫 `UpdateStep`）。
 
@@ -82,6 +82,16 @@
   - **不绕开 git 的 `safe.directory`**：git 拒绝不属于当前用户的仓库，登记远端仓库时这道拒绝照旧生效；任何地方都不设 `safe.directory`，不加 `-c safe.directory=…`。
   - 不为它加第三方依赖（现在一个没加，只给已有的 rustix 开了 `stdio`、`process`，Linux 上另开 `net`，用 `SO_PEERCRED` 验对端是同一个用户）；不处理信号（被杀也不坏：库是 WAL，别的文件都是写临时文件再改名）；助手的版本就是工作区的版本，版本号仍是那五处。
   - 负责人 2026-12-10 同意了为测试把本机编出来的 Linux 版助手放进那台 Linux 服务器 `/home` 下的临时目录、跑完连目录一起删掉。在那两台机器上安装助手、留下任何文件或后台进程，仍然要另问。
+- **应用连别的机器**（核心的 `remote/ssh.rs`、`links.rs`、`listed.rs`、`page.rs`，外壳的 `machines.rs`；2026-12-10，方案在 `docs/requirements.md`）：
+  - **ssh 的命令行只在 `remote/ssh.rs` 拼**：写死的 `/usr/bin/ssh`、固定的一组选项（`OPTIONS`，其中 `BatchMode=yes`：不问密码、口令和主机密钥）、`--`、目标、一条远端命令。参数是数组，不经本机的 shell。页面能定的只有目标（`SshTarget::parse`：只许 `A-Za-z0-9._-:@`，不以 `-` 开头，最多一个 `@`）和助手的目录（`HelperDir::parse`：`~/…` 或 `/…`，拒绝单引号、反斜杠、`!`、控制字符、`..`）；远端命令是单引号包住的助手路径加动词，第一个字节永远是 `'`。名单是从库里读的，所以连接前再查一遍。不加 `StrictHostKeyChecking=accept-new` 之类替人接受主机密钥的选项，不存密码，不读 `~/.ssh`。
+  - **ssh 一次都不在测试、自测、命令行里运行**（`-V`、`-G` 也不）：离线模式下 `SshConnector::open` 什么都不起（单测用会留痕迹的假程序钉住）。要查 ssh 的行为只看 `man ssh`、`man ssh_config`。去那台 Linux 服务器跑核心的测试是另一回事，照旧。
+  - **自测里的机器是 runner 给的**：自测模式下外壳用 `HelperConnector` 代替 ssh，它只在离线模式下能构造，程序必须是绝对路径、文件名正好是 `gitool-helper`（`GITOOL_SELFTEST_HELPER`），数据目录只能是 `GITOOL_SELFTEST_MACHINES` 里列的；页面只能挑名单里的名字，指定不了程序和参数。收尾照“远端机器上的助手”里的三层办法，跑完查残留。
+  - **页面能问的远端请求只有 `remote/page.rs` 的 `MachineAsk`**（加上补丁的两种）：是协议白名单的子集，没有 `ping`、`focused`、`subscribe`、`shutdown`、`stagedLines`（核心的 `NOT_FOR_THE_PAGE`）。`tests/machine-asks.test.ts` 按文本查这份名单和协议的对得上、`machines.rs` 和 `page.rs` 里没有那几种请求、`machines.rs` 不碰本机的三个面。给页面加远端的能力就是给 `MachineAsk` 加一种，先想清楚它是不是只读或只改记录。
+  - **每个远端命令带着机器的 id 和页面读数据时那个助手的身份**（`MachineAt`；身份是助手数据目录里的随机标识）：对不上就拒绝（`helperChanged`），页面要丢掉这台机器的数据重读。仓库 id 和会话 key 是每台机器各自的，同名用户的两台 Mac 连路径都会一样；不要加只带仓库 id、不带机器的远端入口。
+  - **来自远端的东西是不可信的输入**：回答先解析回核心的类型、头像地址再验一遍，才交给页面；远端的恢复命令、目录只用来显示，不进脚本、不当命令复制、不交给本机的打开逻辑。
+  - **不打印、不记录**连接的目标、主机名、用户名和 ssh 的 stderr；ssh 说的最后一行（去掉控制字符、截到 300 字）只随连接的状态交给页面。连接为什么断了由核心给原因代码（`LinkProblem`），句子由页面出。
+  - **机器的名单是面前这台电脑的设置**：存在设置表的 `machines.list`（JSON，带版本），只经 `Machine::other_machines()`、`update_other_machines()` 读写，启动时外壳用 `store::setting_in` 自己开连接读；不进 `Served`，不加表、不加迁移。远端仓库的登记只在远端的库里，本机不缓存远端的数据。
+  - 一台机器只有一条连接（重连前先挂断旧的），订阅事件、心跳都在这一条上；`machine_subscribe` 和别的订阅一样只有一个位。
 - **大数据不走 JSON**：补丁这类内容用 `tauri::ipc::Response`（原始字节）或 `Channel` 流式传。
 - **依赖版本现查**：`npm view <包> version`、`cargo info <crate>`。Tauri 相关包锁精确版本，其余用最新稳定版。
 - **大 diff 的滚动测试默认不跑**：基准（`bench/run.mjs`）、`bench/wheel-selftest.mjs`、`bench/line-marks-selftest.mjs` 都会在侧屏开窗口滚动大 diff。负责人 2026-12-07 的原话：“后面不需要再进行大规模diff滚动测试了，不是已经过了嘛，再反复测试也没有意义，还在侧屏晃的我不舒服”。下面的具体做法是主会话据这句话定的，负责人没有逐条确认。改了 diff 的加载、渲染或滚动、认为确实可能变慢时，不要自己跑：在汇报里写明为什么想跑，由主会话去问负责人，同意了才跑一遍；没跑就在汇报里写“没有测滚动性能”。命令在 `README.md`。基准同时检查代码是否真的上了色：只看帧率会被"什么都没画"的配置骗。
@@ -321,6 +331,17 @@ node bench/launch.mjs ping
   - 还没定、留到做应用一侧和安装时再定的三处：8 条连接都在用、又没有 2 分钟以上没动静的那条时，`stop` 自己也连不进去（被拒，69），忙的助手停不下来；常驻进程中途死掉时 `connect` 以 0 退出；助手已经持锁但还没开始听的那一瞬间，`stop` 会说“没有助手在跑”并以 0 结束。卡死（活着、拿着锁、不回答）的常驻进程现在没有办法从应用里恢复。
   - 只有源码依据、没有被测试执行过的：**不在离线模式的常驻进程一次没跑过**（会问登录 shell、不会空闲自退）；锁被一个正在退出的助手占着时 `connect` 重新拉起的那条路；真的常驻进程轮转日志之后标准输出跟到新文件；退出时 6 秒的上限（没有“卡住的客户端”的进程级测试）；Linux 上关掉别的用户的连接（服务器上是 root 在跑）；macOS 上常驻进程的描述符和环境（Linux 上有 `/proc` 的检查）；等许可时“正在道别”这个条件没有被单独证明。**macOS 上从 ssh 会话里起的常驻进程在会话结束之后活不活、隐私授权和钥匙串怎么算，都没有验证过**，要在 Mac mini 上试（要负责人同意）。
   - 进日志文件的不只是我们自己写的行：panic 的文字和继承了标准错误的子进程的输出也会进去，不受“不记路径”管；核心里子进程的标准错误读下来都是管道、空设备或被收走的，没有逐个核实。启动被拒时的原因写在标准错误里（由 `connect` 转出来），里面带着数据目录的路径，不进日志文件。
+- 应用连别的机器（远端仓库的第六步，2026-12-10 起）：
+  - A 轮（连接和命令，页面不变）做完：ssh 的命令行、机器的名单、连接的状态机和重连、页面能问的 31 种请求、外壳的 9 个命令。验证各一遍都通过：`pnpm check`（最终那一遍；前两遍之后各加过东西）；核心在那台 Linux 服务器上的测试（557 项，另有真起助手的几组）和 clippy；应用构建；`ping`（多了一项：机器的名单是空的）。协议没动，形状指纹不变。两台机器上跑完都没有残留的助手和 ssh 进程。没有测滚动性能，没有拍截图。
+  - **真的 ssh 一次都没运行过**：起 ssh、那组选项的实际效果、按 ssh 的英文原话和退出码归类（主机密钥、登录失败、助手不在），都只在单测里用合成的数据测过。和负责人的 ssh 配置合不合（复用的主连接、配置里的 `RemoteCommand` 和端口转发、跳板）要到真机试用才知道。
+  - **外壳的 `machines.rs` 除了 `machine_list` 都没被任何运行执行过**（其余 8 个命令、自测用的 `HelperConnector` 起进程那条路、退出时的收尾、窗口获得焦点时通知各台机器），要到做界面那一轮的自测才第一次跑。
+  - 引号的测试在本机跑过 sh、bash、zsh、csh、tcsh，服务器上是 sh、bash；fish 两台机器上都没有，一次没测到。远端登录 shell 不是这几种（比如 nushell）时单引号可能失效，会被报成“助手不在”。
+  - 家目录下的助手路径是相对路径（`./…`），靠的是 sshd 在家目录里执行命令；远端 shell 的启动文件要是 `cd` 走了就找不到助手。默认目录是暂定的，做安装那一步一起定。
+  - ssh 继承应用进程的环境，只另外换上登录 shell 的 PATH。在 shell 配置里设 `SSH_AUTH_SOCK` 的人（比如 1Password 的 agent）从 Finder 启动应用时 ssh 拿不到它，会报登录失败；在 ssh 配置里写 `IdentityAgent` 的不受影响。负责人这台 Mac 上 shell 里的和系统给应用的是同一个（2026-12-10 查的，只比了是不是同一个、没有读配置），所以没有改。
+  - 应用一启动就连名单里的机器；用每次都要人点确认的密钥 agent 时会一启动就弹框（负责人知道，选的是启动时连）。
+  - 连接没有请求级的时限：半死的连接要等心跳（60 秒一次、限 15 秒）才被收掉，这期间读一直转圈。时间来自远端的时钟，两边时钟不一致时相对时间不准。
+  - 名单里读不出的条目在下一次改名单时被丢掉；比现在更新的版本写的名单拒绝修改，这时的说明还是核心的英文句子，做界面时改成原因代码。两台机器连到同一个助手时，后连上的那台不自动重试。
+  - `bindSession` 在真助手上只走到核心拒绝为止（合成的机器上没有会话）。
 - 截图工具、单屏和锁屏（2026-12-09）：
   - 指定目标的拍摄在窗口里验证过一轮（只有一块屏）：`--shot` 拍的设置页三张、`git-missing` 一张和整套里的同名图逐像素相同（只被依赖的段只做交接，结果等价），同样的目标拍两次逐字节相同，不带新参数的 `--only main` 文件名和张数不变。实测：只拍一张约 5 秒，设置页那三张 27 秒，`--only main` 57 秒，整套约 195 秒；时间花在走到目标之前的步骤和每张拍前的等待上（约 0.27 秒一张），拍照本身约 50 ms 一张。
   - 没在窗口里验证的：中途没启动、作废时的收尾（只有单测和不开窗口的注入）；`--shot` 加 `--language zh-Hans`；整套正常跑完时清掉旧名字。小毛病：输出里 “1 pictures” 单复数不对；没有差异时不生成 `changed/`。

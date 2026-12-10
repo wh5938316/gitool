@@ -12,6 +12,13 @@ import type { CommitPage } from "@/lib/bindings/CommitPage"
 import type { CommitRange } from "@/lib/bindings/CommitRange"
 import type { DiffTarget } from "@/lib/bindings/DiffTarget"
 import type { LocationStatus } from "@/lib/bindings/LocationStatus"
+import type { MachineAsk } from "@/lib/bindings/MachineAsk"
+import type { MachineAt } from "@/lib/bindings/MachineAt"
+import type { MachineEntry } from "@/lib/bindings/MachineEntry"
+import type { MachineEvent } from "@/lib/bindings/MachineEvent"
+import type { MachineList } from "@/lib/bindings/MachineList"
+import type { MachinePatchAsk } from "@/lib/bindings/MachinePatchAsk"
+import type { MachinePatchStreamAsk } from "@/lib/bindings/MachinePatchStreamAsk"
 import type { Operation } from "@/lib/bindings/Operation"
 import type { PatchStreamSummary } from "@/lib/bindings/PatchStreamSummary"
 import type { Preview } from "@/lib/bindings/Preview"
@@ -409,6 +416,72 @@ export const backend = {
       rehearsal: change.rehearsal ?? null,
       repository: change.repository ?? null,
     }),
+
+  /** The other machines of the list, each with its connection's state, in the list's order. */
+  machineList: () => invoke<MachineList>("machine_list"),
+
+  /**
+   * Adds a machine: `target` as one would type it after `ssh`, the helper's folder as
+   * `~/…` or `/…` (the default when empty). It connects at once. Rejects with a
+   * `MachineChangeError`.
+   */
+  machineAdd: (target: string, name?: string | null, helperDir?: string | null) =>
+    invoke<MachineEntry>("machine_add", {
+      target,
+      name: name ?? null,
+      helperDir: helperDir ?? null,
+    }),
+
+  /**
+   * Changes a machine; a new target or folder connects it anew, a new name alone does not.
+   * Rejects with a `MachineChangeError`.
+   */
+  machineEdit: (id: string, target: string, name?: string | null, helperDir?: string | null) =>
+    invoke<MachineEntry>("machine_edit", {
+      id,
+      target,
+      name: name ?? null,
+      helperDir: helperDir ?? null,
+    }),
+
+  /** Takes a machine out of the list. Rejects with a `MachineChangeError`. */
+  machineRemove: (id: string) => invoke<null>("machine_remove", { id }),
+
+  /** Tries a machine that is down again now. Rejects with a `MachineFailure`. */
+  machineRetry: (id: string) => invoke<null>("machine_retry", { id }),
+
+  /**
+   * Calls `onEvent` with what happens on and to every other machine from now on. One
+   * subscription per page: a second replaces the first.
+   */
+  machineSubscribe: (onEvent: (event: MachineEvent) => void) => {
+    const channel = new Channel<MachineEvent>()
+    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- a Tauri Channel is not an EventTarget
+    channel.onmessage = onEvent
+    return invoke<null>("machine_subscribe", { onEvent: channel })
+  },
+
+  /**
+   * Asks the helper `at` names; the answer is what the app's own command of that kind gives
+   * (`T` is the caller's to name). Rejects with a `MachineFailure`.
+   */
+  machineAsk: <T>(at: MachineAt, ask: MachineAsk) => invoke<T>("machine_ask", { at, ask }),
+
+  /** One file's patch (or the whole patch) on another machine, as raw bytes. */
+  machinePatch: (at: MachineAt, ask: MachinePatchAsk) =>
+    invoke<ArrayBuffer>("machine_patch", { at, ask }),
+
+  /** As `diffPatchStream`, on another machine. */
+  machinePatchStream: (
+    at: MachineAt,
+    ask: MachinePatchStreamAsk,
+    onBatch: (bytes: ArrayBuffer) => void
+  ) => {
+    const channel = new Channel<ArrayBuffer>()
+    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- a Tauri Channel is not an EventTarget
+    channel.onmessage = onBatch
+    return invoke<PatchStreamSummary>("machine_patch_stream", { at, ask, onBatch: channel })
+  },
 
   /** The native folder picker (the dialog plugin, not a command of ours). Null: cancelled. */
   pickFolder: (title: string) => open({ directory: true, multiple: false, title }),

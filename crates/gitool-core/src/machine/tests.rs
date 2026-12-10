@@ -94,6 +94,49 @@ fn the_two_settings_of_the_computer_in_front_are_kept_each_by_its_own_method() {
 }
 
 #[test]
+fn the_list_of_other_machines_is_kept_as_one_setting_read_alike_at_start_and_later() {
+    use crate::remote::listed::{self, MachineChangeError, MachineForm};
+    let scratch = scratch();
+    let machine = start(&scratch);
+    assert_eq!(machine.other_machines().unwrap(), listed::Listed::default());
+    let form = MachineForm {
+        target: "me@alpha".into(),
+        name: Some("alpha".into()),
+        helper_dir: Some("/data/helper".into()),
+    };
+    let (added, now) = machine
+        .update_other_machines(|list| listed::add(list, &form))
+        .unwrap();
+    assert_eq!(now.machines, std::slice::from_ref(&added));
+    // As the app reads it later, and as the shell reads it at start (a connection of its own).
+    assert_eq!(machine.other_machines().unwrap(), now);
+    let at_start = || store::setting_in(machine.data_dir(), listed::MACHINES_SETTING);
+    assert_eq!(listed::read(at_start().as_deref()), now);
+    // A refused change writes nothing.
+    let stored = at_start();
+    let refused = machine.update_other_machines(|list| listed::add(list, &form));
+    assert!(matches!(refused, Err(MachineChangeError::Form { .. })));
+    assert_eq!(at_start(), stored);
+    // A list a newer app wrote is not written over.
+    let newer = r#"{"version":2,"machines":[{"id":"m-0123456789ab","more":true}]}"#;
+    machine
+        .inner
+        .with_store(|store| {
+            store
+                .set_setting(listed::MACHINES_SETTING, Some(newer))
+                .map_err(|error| error.to_string())
+        })
+        .unwrap();
+    let over = machine.update_other_machines(|list| listed::remove(list, &added.id));
+    assert!(
+        matches!(over, Err(MachineChangeError::Store { .. })),
+        "{over:?}"
+    );
+    assert_eq!(at_start().as_deref(), Some(newer));
+    assert_eq!(machine.other_machines().unwrap().machines, []);
+}
+
+#[test]
 fn the_watcher_follows_the_list_of_repositories() {
     let scratch = scratch();
     let repo = repo_with_commit(&scratch);
