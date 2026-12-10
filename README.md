@@ -796,12 +796,35 @@ or a terminal staged shows ticked too.
 | Path                 | What it is                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------- |
 | `crates/gitool-core` | git, session index and storage logic. No Tauri dependency, so it is tested without a window.      |
-| `…/src/machine`      | One machine's core (`Machine`): database, watcher, session indexer, running operations, startup.  |
-| `src-tauri`          | The Tauri 3 shell. Commands only forward to `gitool-core`, most to the one `Machine` it manages.  |
+| `…/src/machine`      | One machine's core (`Machine`): reads, bookkeeping, operations; database, watcher, startup.       |
+| `src-tauri`          | The Tauri 3 shell. Commands forward to the one `Machine`; it keeps this computer's own things.    |
 | `src`                | The page: React, TanStack Router (file routes in `src/routes`), Tailwind 4, shadcn/ui on Base UI. |
 | `src/lib/backend.ts` | The only place the page calls the Rust side: one typed function per command.                      |
 | `src/lib/bindings`   | TypeScript types generated from Rust by `cargo test` (ts-rs). Do not edit.                        |
 | `bench`              | Sample generators, the diff benchmark and the self-test runners.                                  |
+
+Everything gitool keeps and runs on the machine where the repositories are is one value,
+`Machine` (`crates/gitool-core/src/machine`): the database, the watcher and the one listener of
+its reports, the session indexer, what was read from GitHub, the operations running now with
+the gate a restart into an update holds, and the startup that asks the login shell for PATH.
+The shell manages one and forwards its commands to it. Its methods come in three groups, each a
+type of its own that leads to neither of the others:
+
+- `reads()` changes no repository and nothing a person chose or wrote. A registered repository
+  is named by its id (refused, in the same words everywhere, when it is archived or its folder
+  is gone); what the page reads of a checkout it already shows is named by that checkout's
+  folder. Patches come back as bytes, never as JSON.
+- `bookkeeping()` changes what a person chose or wrote: the list of repositories, notes on
+  branches, sessions placed on a branch by hand, the folders scanned for sessions, the git and
+  gh paths.
+- `operations()` changes repositories, every run through the gate.
+
+What belongs to the computer in front of the person stays in the shell: the clipboard, opening
+Finder, a browser, a session's app or a terminal (where to is looked up by the machine from a
+session's key or a pull request's number, never taken from the page), updating the app, the
+windows and the self-tests. That computer's two settings (the terminal, automatic update
+checks) are kept in the same database, through `Machine::with_store`. A helper on another
+machine is to run the same `Machine` there.
 
 ## Requirements
 

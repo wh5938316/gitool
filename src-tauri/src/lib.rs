@@ -1,5 +1,8 @@
-//! The Tauri shell. Commands here only forward to `gitool-core`; anything worth testing
-//! lives there.
+//! The Tauri shell. Commands here only forward to `gitool-core`, nearly all of them to the one
+//! `Machine` it manages; anything worth testing lives there. What belongs to the computer in
+//! front of the person stays here: the clipboard, opening Finder, a browser or a terminal,
+//! updating the app, the windows and the self-tests. Where a session or a pull request opens
+//! is looked up by the machine from a key; only the opening is done here.
 
 mod selftest;
 mod update;
@@ -9,17 +12,17 @@ use std::path::{Path, PathBuf};
 
 use gitool_core::avatars::{CommitAvatarAnswer, CommitAvatarAsk};
 use gitool_core::commits::{self, CommitDetails, CommitPage, CommitRange};
-use gitool_core::diff::{self, ChangedFile, DiffTarget, PatchStreamOptions, PatchStreamSummary};
+use gitool_core::diff::{ChangedFile, DiffTarget, PatchStreamOptions, PatchStreamSummary};
 use gitool_core::github::{RefreshReason, RepositoryPullRequests};
 use gitool_core::machine::{EnvironmentStart, Machine, MachineConfig};
 use gitool_core::operations::{Operation, Preview, PreviewAnswer, RunEvent, RunResult, Snapshot};
-use gitool_core::repository::{self, Added, Repository, RepositoryOverview};
+use gitool_core::repository::{Added, Repository, RepositoryOverview};
 use gitool_core::sessions::{
     self, OpenWith, RepositorySessions, ScanLimits, ScanStatus, Schedule, SessionOpened,
     SessionRoot, SessionRoots,
 };
-use gitool_core::staging::{self, Uncommitted};
-use gitool_core::status::{self, LocationStatus};
+use gitool_core::staging::Uncommitted;
+use gitool_core::status::LocationStatus;
 use gitool_core::store::{self, BranchNote, Store};
 use gitool_core::terminal::{self, TerminalApp, TerminalChoice};
 use gitool_core::tools::{self, Tool, ToolsReport};
@@ -47,7 +50,8 @@ fn machine(app: &tauri::AppHandle) -> Machine {
     app.state::<Machine>().inner().clone()
 }
 
-/// Runs `work` with the database, off the async runtime's threads.
+/// Runs `work` with the database, off the async runtime's threads: only for the settings of
+/// the computer in front of the person kept there (the terminal, automatic update checks).
 async fn with_store<T: Send + 'static>(
     app: tauri::AppHandle,
     work: impl FnOnce(&mut Store) -> Result<T, String> + Send + 'static,
@@ -57,26 +61,22 @@ async fn with_store<T: Send + 'static>(
 }
 
 #[tauri::command]
-fn ping(message: String) -> String {
-    gitool_core::ping(&message)
+fn ping(app: tauri::AppHandle, message: String) -> String {
+    machine(&app).reads().ping(&message)
 }
 
 /// The repositories in the list (not archived), in sidebar order.
 #[tauri::command]
 async fn repo_list(app: tauri::AppHandle) -> Result<Vec<Repository>, String> {
-    with_store(app, |store| {
-        repository::list(store).map_err(|error| error.to_string())
-    })
-    .await
+    let machine = machine(&app);
+    blocking(move || machine.reads().repositories()).await
 }
 
 /// The archived repositories, most recently archived first.
 #[tauri::command]
 async fn repo_archived_list(app: tauri::AppHandle) -> Result<Vec<Repository>, String> {
-    with_store(app, |store| {
-        repository::list_archived(store).map_err(|error| error.to_string())
-    })
-    .await
+    let machine = machine(&app);
+    blocking(move || machine.reads().archived_repositories()).await
 }
 
 /// Registers the repository that `path` (any of its checkouts, or a folder inside one)
@@ -322,24 +322,31 @@ async fn pull_request_open(app: tauri::AppHandle, id: i64, number: u64) -> Resul
 /// untracked files included) and what of each is staged, line by line where it can be told.
 /// Reads only.
 #[tauri::command]
-async fn staging_uncommitted(repo: PathBuf) -> Result<Uncommitted, String> {
-    blocking(move || staging::uncommitted(&repo)).await
+async fn staging_uncommitted(app: tauri::AppHandle, repo: PathBuf) -> Result<Uncommitted, String> {
+    let machine = machine(&app);
+    blocking(move || machine.reads().uncommitted(&repo)).await
 }
 
 /// Every staged line of one file of the checkout at `repo`, for a file with more runs of them
 /// than `staging_uncommitted` carries, in its compact form (`FileLines::to_bytes`), as raw
 /// bytes. Reads only.
 #[tauri::command]
-async fn staging_staged_lines(repo: PathBuf, path: String) -> Result<Response, String> {
-    blocking(move || staging::staged_lines(&repo, &path))
+async fn staging_staged_lines(
+    app: tauri::AppHandle,
+    repo: PathBuf,
+    path: String,
+) -> Result<Response, String> {
+    let machine = machine(&app);
+    blocking(move || machine.reads().staged_lines(&repo, &path))
         .await
-        .map(|lines| Response::new(lines.to_bytes()))
+        .map(Response::new)
 }
 
 /// Staged, unstaged, untracked and conflicted files of the checkout at `path`.
 #[tauri::command]
-async fn location_status(path: PathBuf) -> Result<LocationStatus, String> {
-    blocking(move || status::location_status(&path)).await
+async fn location_status(app: tauri::AppHandle, path: PathBuf) -> Result<LocationStatus, String> {
+    let machine = machine(&app);
+    blocking(move || machine.reads().location_status(&path)).await
 }
 
 /// The notes people wrote on the branches of one repository.
@@ -348,12 +355,8 @@ async fn branch_notes(
     app: tauri::AppHandle,
     repository_id: i64,
 ) -> Result<Vec<BranchNote>, String> {
-    with_store(app, move |store| {
-        store
-            .branch_notes(repository_id)
-            .map_err(|error| error.to_string())
-    })
-    .await
+    let machine = machine(&app);
+    blocking(move || machine.reads().branch_notes(repository_id)).await
 }
 
 /// Saves the note on a branch; an empty one clears it.
@@ -364,10 +367,11 @@ async fn branch_note_set(
     branch: String,
     description: String,
 ) -> Result<Option<BranchNote>, String> {
-    with_store(app, move |store| {
-        store
+    let machine = machine(&app);
+    blocking(move || {
+        machine
+            .bookkeeping()
             .set_branch_note(repository_id, &branch, &description)
-            .map_err(|error| error.to_string())
     })
     .await
 }
@@ -375,10 +379,17 @@ async fn branch_note_set(
 /// The files `target` changes (unstaged when absent), without their content.
 #[tauri::command]
 async fn diff_changed_files(
+    app: tauri::AppHandle,
     repo: PathBuf,
     target: Option<DiffTarget>,
 ) -> Result<Vec<ChangedFile>, String> {
-    blocking(move || diff::list_changes(&repo, &target.unwrap_or_default())).await
+    let machine = machine(&app);
+    blocking(move || {
+        machine
+            .reads()
+            .changed_files(&repo, &target.unwrap_or_default())
+    })
+    .await
 }
 
 /// The patch for the whole target or one path, as raw bytes: a large patch must not
@@ -386,13 +397,15 @@ async fn diff_changed_files(
 /// renamed file with where it came from.
 #[tauri::command]
 async fn diff_patch(
+    app: tauri::AppHandle,
     repo: PathBuf,
     path: Option<String>,
     previous_path: Option<String>,
     target: Option<DiffTarget>,
 ) -> Result<Response, String> {
+    let machine = machine(&app);
     blocking(move || {
-        diff::patch(
+        machine.reads().patch(
             &repo,
             &target.unwrap_or_default(),
             path.as_deref(),
@@ -408,23 +421,27 @@ async fn diff_patch(
 /// `fingerprint`, the summary carries the target's fingerprint, taken before git started.
 #[tauri::command]
 async fn diff_patch_stream(
+    app: tauri::AppHandle,
     repo: PathBuf,
     max_file_bytes: Option<usize>,
     on_batch: Channel<InvokeResponseBody>,
     target: Option<DiffTarget>,
     fingerprint: Option<bool>,
 ) -> Result<PatchStreamSummary, String> {
+    let machine = machine(&app);
     blocking(move || {
         let options = PatchStreamOptions {
             max_file_bytes,
             fingerprint: fingerprint.unwrap_or(false),
             ..PatchStreamOptions::default()
         };
-        diff::stream_patch(&repo, &target.unwrap_or_default(), options, |batch| {
-            on_batch
-                .send(InvokeResponseBody::Raw(batch.to_vec()))
-                .is_ok()
-        })
+        machine
+            .reads()
+            .stream_patch(&repo, &target.unwrap_or_default(), options, |batch| {
+                on_batch
+                    .send(InvokeResponseBody::Raw(batch.to_vec()))
+                    .is_ok()
+            })
     })
     .await
 }
@@ -432,41 +449,72 @@ async fn diff_patch_stream(
 /// A short text that changes when the patch of `target` (unstaged when absent) may have,
 /// so that a diff on screen reloads only when its content moved.
 #[tauri::command]
-async fn diff_fingerprint(repo: PathBuf, target: Option<DiffTarget>) -> Result<String, String> {
-    blocking(move || diff::fingerprint(&repo, &target.unwrap_or_default())).await
+async fn diff_fingerprint(
+    app: tauri::AppHandle,
+    repo: PathBuf,
+    target: Option<DiffTarget>,
+) -> Result<String, String> {
+    let machine = machine(&app);
+    blocking(move || {
+        machine
+            .reads()
+            .diff_fingerprint(&repo, &target.unwrap_or_default())
+    })
+    .await
 }
 
 /// A page of a branch's commits (its own, the history it shares with the base, or a branch's
 /// whole history), newest first, each marked when its push target does not have it.
 #[tauri::command]
 async fn commit_page(
+    app: tauri::AppHandle,
     repo: PathBuf,
     range: CommitRange,
     skip: u32,
     count: Option<u32>,
 ) -> Result<CommitPage, String> {
-    blocking(move || commits::page(&repo, &range, skip, count.unwrap_or(commits::PAGE_SIZE))).await
+    let machine = machine(&app);
+    blocking(move || {
+        machine
+            .reads()
+            .commit_page(&repo, &range, skip, count.unwrap_or(commits::PAGE_SIZE))
+    })
+    .await
 }
 
 /// A short text that changes when a list of `branch`'s commits may have (its tip, the base's,
 /// its push target's), and never because a file was edited.
 #[tauri::command]
 async fn commit_list_key(
+    app: tauri::AppHandle,
     repo: PathBuf,
     branch: String,
     base: Option<String>,
 ) -> Result<String, String> {
-    blocking(move || commits::list_key(&repo, &branch, base.as_deref())).await
+    let machine = machine(&app);
+    blocking(move || {
+        machine
+            .reads()
+            .commit_list_key(&repo, &branch, base.as_deref())
+    })
+    .await
 }
 
 /// One commit with its whole message, marked against `branch`'s push target when given.
 #[tauri::command]
 async fn commit_details(
+    app: tauri::AppHandle,
     repo: PathBuf,
     id: String,
     branch: Option<String>,
 ) -> Result<CommitDetails, String> {
-    blocking(move || commits::details(&repo, &id, branch.as_deref())).await
+    let machine = machine(&app);
+    blocking(move || {
+        machine
+            .reads()
+            .commit_details(&repo, &id, branch.as_deref())
+    })
+    .await
 }
 
 /// The pictures of commits' people in a repository, by address: asks GitHub (with gh, by
@@ -486,8 +534,9 @@ async fn commit_avatars(
 /// Where PATH came from, and which git and gh are used. Waits for the startup resolution
 /// only when no remembered PATH could be started with.
 #[tauri::command]
-async fn tools_info() -> Result<ToolsReport, String> {
-    blocking(|| Ok::<_, String>(tools::report())).await
+async fn tools_info(app: tauri::AppHandle) -> Result<ToolsReport, String> {
+    let machine = machine(&app);
+    blocking(move || Ok::<_, String>(machine.reads().tools_report())).await
 }
 
 /// Uses `path` for `tool` from now on, after checking that it is that tool; `None` looks
@@ -546,43 +595,6 @@ fn session_scan_subscribe(app: tauri::AppHandle, on_status: Channel<ScanStatus>)
     });
 }
 
-/// A repository's sessions by branch and location: counts only (`detailed` false, for the
-/// branch list) or every session with its resume command. git (worktrees, branches) runs
-/// without the database lock, as for the overview.
-async fn repository_sessions(
-    app: tauri::AppHandle,
-    repository_id: i64,
-    detailed: bool,
-) -> Result<RepositorySessions, String> {
-    let (record, others) = with_store(app.clone(), move |store| {
-        let record = store
-            .repository(repository_id)
-            .map_err(|error| error.to_string())?;
-        let others: Vec<String> = store
-            .repositories()
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .filter(|other| other.id != repository_id)
-            .map(|other| other.path)
-            .collect();
-        Ok((record, others))
-    })
-    .await?;
-    let repository = Repository::from(record);
-    if repository.missing || repository.archived_at.is_some() {
-        return Ok(RepositorySessions::empty(repository_id));
-    }
-    let shape = blocking(move || {
-        sessions::read_shape(repository_id, &PathBuf::from(&repository.path), &others)
-    })
-    .await?;
-    with_store(app, move |store| {
-        sessions::for_repository(store, &shape, &sessions::home(), detailed)
-            .map_err(|error| error.to_string())
-    })
-    .await
-}
-
 /// How many sessions each branch and location of a repository has. Quick enough for every
 /// refresh of the branch list.
 #[tauri::command]
@@ -590,7 +602,8 @@ async fn session_counts(
     app: tauri::AppHandle,
     repository_id: i64,
 ) -> Result<RepositorySessions, String> {
-    repository_sessions(app, repository_id, false).await
+    let machine = machine(&app);
+    blocking(move || machine.reads().session_counts(repository_id)).await
 }
 
 /// A repository's sessions, each with its title, times and resume command, by branch and
@@ -600,7 +613,8 @@ async fn session_list(
     app: tauri::AppHandle,
     repository_id: i64,
 ) -> Result<RepositorySessions, String> {
-    repository_sessions(app, repository_id, true).await
+    let machine = machine(&app);
+    blocking(move || machine.reads().session_list(repository_id)).await
 }
 
 /// Assigns a session to a branch by hand; it then appears there and nowhere else.
@@ -611,8 +625,11 @@ async fn session_bind(
     repository_id: i64,
     branch: String,
 ) -> Result<(), String> {
-    with_store(app, move |store| {
-        sessions::bind(store, session, repository_id, &branch).map_err(|error| error.to_string())
+    let machine = machine(&app);
+    blocking(move || {
+        machine
+            .bookkeeping()
+            .bind_session(session, repository_id, &branch)
     })
     .await
 }
@@ -620,29 +637,22 @@ async fn session_bind(
 /// Lets a session be placed by its directories and branches again.
 #[tauri::command]
 async fn session_unbind(app: tauri::AppHandle, session: i64) -> Result<(), String> {
-    with_store(app, move |store| {
-        sessions::unbind(store, session).map_err(|error| error.to_string())
-    })
-    .await
+    let machine = machine(&app);
+    blocking(move || machine.bookkeeping().unbind_session(session)).await
 }
 
 /// Opens a session's folder in Finder and says which folder it was. The page names the
-/// session, never a path: the folder is the one its list shows, looked up in the core. A
+/// session, never a path: the folder is the one its list shows, looked up by the machine. A
 /// self-test never opens anything (a Finder window would come up in front of whoever is at
 /// the machine): it gets the folder back unopened, to check what would have been opened.
 #[tauri::command]
 async fn session_open_folder(app: tauri::AppHandle, session: i64) -> Result<String, String> {
-    let folder = with_store(app, move |store| {
-        sessions::session_folder(store, session).map_err(|error| error.to_string())
-    })
-    .await?;
+    let machine = machine(&app);
+    let folder = blocking(move || machine.reads().session_folder(session)).await?;
     if selftest::active() {
         return Ok(folder);
     }
-    blocking(move || {
-        gitool_core::opener::open_folder(std::path::Path::new(&folder)).map(|()| folder)
-    })
-    .await
+    blocking(move || gitool_core::opener::open_folder(Path::new(&folder)).map(|()| folder)).await
 }
 
 /// Which terminals are installed: looked for in their places on this disk, or, in a self-test,
@@ -664,11 +674,13 @@ fn installed_terminals() -> terminal::Installed {
 /// of whoever is at the machine): it gets the link or the command back, to check.
 #[tauri::command]
 async fn session_open(app: tauri::AppHandle, session: i64) -> Result<SessionOpened, String> {
-    let (opening, chosen) = with_store(app, move |store| {
-        let opening = sessions::opening(store, session, &sessions::home())
-            .map_err(|error| error.to_string())?;
-        let chosen = terminal::chosen(store).map_err(|error| error.to_string())?;
-        Ok((opening, chosen))
+    let machine = machine(&app);
+    let (opening, chosen) = blocking(move || {
+        let opening = machine.reads().session_opening(session)?;
+        // The terminal chosen is this computer's setting, not the machine's.
+        let chosen = machine
+            .with_store(|store| terminal::chosen(store).map_err(|error| error.to_string()))?;
+        Ok::<_, String>((opening, chosen))
     })
     .await?;
     match opening {
@@ -724,17 +736,11 @@ async fn terminal_set(
     .await
 }
 
-fn describe_roots(store: &Store) -> Result<SessionRoots, String> {
-    let variable = |name: &str| std::env::var(name).ok();
-    let (roots, custom) =
-        sessions::roots(store, &sessions::home(), &variable).map_err(|error| error.to_string())?;
-    Ok(sessions::describe(roots, custom))
-}
-
 /// The folders scanned for session records, and whether they exist.
 #[tauri::command]
 async fn session_roots(app: tauri::AppHandle) -> Result<SessionRoots, String> {
-    with_store(app, |store| describe_roots(store)).await
+    let machine = machine(&app);
+    blocking(move || machine.reads().session_roots()).await
 }
 
 /// Chooses the folders scanned for session records; `None` goes back to the defaults. Takes
@@ -744,11 +750,8 @@ async fn session_roots_set(
     app: tauri::AppHandle,
     roots: Option<Vec<SessionRoot>>,
 ) -> Result<SessionRoots, String> {
-    with_store(app, move |store| {
-        sessions::set_roots(store, roots).map_err(|error| error.to_string())?;
-        describe_roots(store)
-    })
-    .await
+    let machine = machine(&app);
+    blocking(move || machine.bookkeeping().set_session_roots(roots)).await
 }
 
 /// Starts the app.

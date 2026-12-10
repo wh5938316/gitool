@@ -1,11 +1,15 @@
 //! What changes what a person chose or wrote on a machine, never a repository: which
-//! repositories are in the list, and which git and gh to run.
+//! repositories are in the list, the notes on branches, which session belongs to which branch
+//! when placed by hand, where session records are looked for, and which git and gh to run.
 
 use std::path::Path;
 
 use crate::repository::{self, Added, Repository};
+use crate::sessions::{self, SessionRoot, SessionRoots};
+use crate::store::BranchNote;
 use crate::tools::{self, Tool, ToolsReport};
 
+use super::reads::describe_roots;
 use super::{Inner, locked};
 
 /// See the module comment. Holds no way to the machine's other methods.
@@ -98,5 +102,64 @@ impl<'a> Bookkeeping<'a> {
         // Repositories the old git could not read may be readable now.
         self.inner.retry_unreadable();
         Ok(report)
+    }
+
+    /// Saves the note on a branch; an empty one clears it.
+    ///
+    /// # Errors
+    /// Fails when the database cannot be written.
+    pub fn set_branch_note(
+        self,
+        repository_id: i64,
+        branch: &str,
+        description: &str,
+    ) -> Result<Option<BranchNote>, String> {
+        self.inner.with_store(|store| {
+            store
+                .set_branch_note(repository_id, branch, description)
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    /// Assigns a session to a branch by hand; it then appears there and nowhere else.
+    ///
+    /// # Errors
+    /// Fails for an unknown session or repository, an empty branch name, or when the database
+    /// cannot be written.
+    pub fn bind_session(
+        self,
+        session: i64,
+        repository_id: i64,
+        branch: &str,
+    ) -> Result<(), String> {
+        self.inner.with_store(|store| {
+            sessions::bind(store, session, repository_id, branch).map_err(|error| error.to_string())
+        })
+    }
+
+    /// Lets a session be placed by its directories and branches again.
+    ///
+    /// # Errors
+    /// Fails when the database cannot be written.
+    pub fn unbind_session(self, session: i64) -> Result<(), String> {
+        self.inner
+            .with_store(|store| sessions::unbind(store, session).map_err(|error| error.to_string()))
+    }
+
+    /// Chooses the folders scanned for session records; `None` goes back to the defaults.
+    /// Takes effect at the next scan. Answers the roots now in use, as
+    /// [`super::Reads::session_roots`] does.
+    ///
+    /// # Errors
+    /// Fails, changing nothing, for a folder that is not an absolute path, or when the database
+    /// cannot be written.
+    pub fn set_session_roots(
+        self,
+        roots: Option<Vec<SessionRoot>>,
+    ) -> Result<SessionRoots, String> {
+        self.inner.with_store(|store| {
+            sessions::set_roots(store, roots).map_err(|error| error.to_string())?;
+            describe_roots(store, &self.inner.home)
+        })
     }
 }

@@ -105,6 +105,9 @@ struct Changes {
 
 struct Inner {
     data_dir: PathBuf,
+    /// Where the default session roots are looked for, and what resume commands are written
+    /// against (`sessions::home()` for the app).
+    home: PathBuf,
     /// Opened on first use: a start that never needs it (the ping self-test, for one) never
     /// creates it.
     store: OnceLock<Result<Arc<Mutex<Store>>, String>>,
@@ -154,7 +157,7 @@ impl Machine {
         }
         let sessions = SessionIndexer::start(
             config.data_dir.clone(),
-            config.home,
+            config.home.clone(),
             config.schedule,
             config.scan_limits,
         )?;
@@ -162,6 +165,7 @@ impl Machine {
             inner: Arc::new(Inner {
                 avatars: Avatars::new(&config.data_dir),
                 data_dir: config.data_dir,
+                home: config.home,
                 store: OnceLock::new(),
                 watcher: Mutex::new(None),
                 changes: Arc::new(Mutex::new(Changes::default())),
