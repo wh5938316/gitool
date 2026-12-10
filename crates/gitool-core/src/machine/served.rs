@@ -33,13 +33,6 @@ impl Served {
     /// Only this crate serves a machine (the helper's startup): whoever holds the machine itself
     /// holds every face, and must not pass it on.
     #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the helper's startup, the next part of this step, is its first user"
-        )
-    )]
     pub(crate) fn new(machine: Machine) -> Self {
         Self { machine }
     }
@@ -207,9 +200,9 @@ impl Served {
     ///
     /// # Errors
     /// Fails when the repository is not registered, is archived or its folder is gone.
-    pub fn repository_folder(&self, repository: i64) -> Result<Checkout, String> {
+    pub fn repository_folder(&self, repository: i64) -> Result<RepositoryFolder, String> {
         let path = self.machine.inner.repository_path(repository)?;
-        Ok(Checkout {
+        Ok(RepositoryFolder {
             folder: PathBuf::from(path),
         })
     }
@@ -315,12 +308,88 @@ fn last_part(path: &str) -> String {
     )
 }
 
-/// A folder [`Served`] found to read in: a checkout named by its key, or a repository's
-/// registered folder. Only [`Served`] makes one. The reads are those of [`super::Reads`] that
-/// take a folder, on this one.
+/// A checkout [`Served`] found by its key, to read its working tree in. Only [`Served`] makes
+/// one. The reads are those of [`super::Reads`] that take a checkout's folder; a diff between
+/// commits is not read here (see [`RepositoryFolder`]), so that the two cannot be mixed up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checkout {
     folder: PathBuf,
+}
+
+/// The registered folder of a repository, which [`Served`] found by its id, to read commits and
+/// the diffs between them in. Only [`Served`] makes one. A diff of a working tree is not read
+/// here: that needs a [`Checkout`], named by its key, even for the main checkout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryFolder {
+    folder: PathBuf,
+}
+
+/// Refuses a diff of the other kind than a folder reads.
+fn diff_of(target: &DiffTarget, work_tree: bool) -> Result<(), String> {
+    let of_work_tree = matches!(
+        target,
+        DiffTarget::Unstaged | DiffTarget::Staged | DiffTarget::Uncommitted
+    );
+    match (of_work_tree, work_tree) {
+        (true, true) | (false, false) => Ok(()),
+        (true, false) => Err("a diff of the working tree is read in a checkout".to_owned()),
+        (false, true) => {
+            Err("a diff between commits is read in the repository's folder".to_owned())
+        }
+    }
+}
+
+/// The four diff reads, on a folder that reads diffs of one kind.
+macro_rules! diff_reads {
+    ($work_tree:literal) => {
+        /// See [`super::Reads::changed_files`].
+        ///
+        /// # Errors
+        /// As there, and a target of the other kind.
+        pub fn changed_files(&self, target: &DiffTarget) -> Result<Vec<ChangedFile>, String> {
+            diff_of(target, $work_tree)?;
+            diff::list_changes(&self.folder, target).map_err(|error| error.to_string())
+        }
+
+        /// See [`super::Reads::patch`].
+        ///
+        /// # Errors
+        /// As there, and a target of the other kind.
+        pub fn patch(
+            &self,
+            target: &DiffTarget,
+            path: Option<&str>,
+            previous_path: Option<&str>,
+        ) -> Result<Vec<u8>, String> {
+            diff_of(target, $work_tree)?;
+            diff::patch(&self.folder, target, path, previous_path)
+                .map_err(|error| error.to_string())
+        }
+
+        /// See [`super::Reads::stream_patch`].
+        ///
+        /// # Errors
+        /// As there, and a target of the other kind.
+        pub fn stream_patch(
+            &self,
+            target: &DiffTarget,
+            options: PatchStreamOptions,
+            on_batch: impl FnMut(&[u8]) -> bool,
+        ) -> Result<PatchStreamSummary, String> {
+            diff_of(target, $work_tree)?;
+            diff::stream_patch(&self.folder, target, options, on_batch)
+                .map_err(|error| error.to_string())
+        }
+
+        /// See [`super::Reads::diff_fingerprint`].
+        ///
+        /// # Errors
+        /// As there, and a target of the other kind.
+        pub fn diff_fingerprint(&self, target: &DiffTarget) -> Result<String, String> {
+            diff_of(target, $work_tree)?;
+            diff::fingerprint(&self.folder, target).map_err(|error| error.to_string())
+        }
+    };
 }
 
 impl Checkout {
@@ -356,47 +425,14 @@ impl Checkout {
             .map_err(|error| error.to_string())
     }
 
-    /// See [`super::Reads::changed_files`].
-    ///
-    /// # Errors
-    /// As there.
-    pub fn changed_files(&self, target: &DiffTarget) -> Result<Vec<ChangedFile>, String> {
-        diff::list_changes(&self.folder, target).map_err(|error| error.to_string())
-    }
+    diff_reads!(true);
+}
 
-    /// See [`super::Reads::patch`].
-    ///
-    /// # Errors
-    /// As there.
-    pub fn patch(
-        &self,
-        target: &DiffTarget,
-        path: Option<&str>,
-        previous_path: Option<&str>,
-    ) -> Result<Vec<u8>, String> {
-        diff::patch(&self.folder, target, path, previous_path).map_err(|error| error.to_string())
-    }
-
-    /// See [`super::Reads::stream_patch`].
-    ///
-    /// # Errors
-    /// As there.
-    pub fn stream_patch(
-        &self,
-        target: &DiffTarget,
-        options: PatchStreamOptions,
-        on_batch: impl FnMut(&[u8]) -> bool,
-    ) -> Result<PatchStreamSummary, String> {
-        diff::stream_patch(&self.folder, target, options, on_batch)
-            .map_err(|error| error.to_string())
-    }
-
-    /// See [`super::Reads::diff_fingerprint`].
-    ///
-    /// # Errors
-    /// As there.
-    pub fn diff_fingerprint(&self, target: &DiffTarget) -> Result<String, String> {
-        diff::fingerprint(&self.folder, target).map_err(|error| error.to_string())
+impl RepositoryFolder {
+    /// The folder read in.
+    #[must_use]
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     /// See [`super::Reads::commit_page`].
@@ -427,4 +463,6 @@ impl Checkout {
     pub fn commit_details(&self, id: &str, branch: Option<&str>) -> Result<CommitDetails, String> {
         commits::details(&self.folder, id, branch).map_err(|error| error.to_string())
     }
+
+    diff_reads!(false);
 }

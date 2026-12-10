@@ -797,6 +797,8 @@ or a terminal staged shows ticked too.
 | -------------------- | ------------------------------------------------------------------------------------------------- |
 | `crates/gitool-core` | git, session index and storage logic. No Tauri dependency, so it is tested without a window.      |
 | `…/src/machine`      | One machine's core (`Machine`): reads, bookkeeping, operations; database, watcher, startup.       |
+| `…/src/remote`       | Serving a machine to another computer: the protocol, its server and client, the helper's startup. |
+| `…/src/bin`          | `gitool-helper`, the helper program another computer starts (`serve`, `version`).                 |
 | `src-tauri`          | The Tauri 3 shell. Commands forward to the one `Machine`; it keeps this computer's own things.    |
 | `src`                | The page: React, TanStack Router (file routes in `src/routes`), Tailwind 4, shadcn/ui on Base UI. |
 | `src/lib/backend.ts` | The only place the page calls the Rust side: one typed function per command.                      |
@@ -824,10 +826,29 @@ Finder, a browser, a session's app or a terminal (where to is looked up by the m
 session's key or a pull request's number, never taken from the page), updating the app, the
 windows and the self-tests. That computer's two settings (the terminal, automatic update
 checks) are kept in the same database, each behind methods of its own (`Machine::terminal`,
-`set_terminal`, `set_auto_check`); nothing else reaches the database from outside the machine.
-A helper on another machine is to run the same `Machine` there, handing on only `Served`: some
-of the reads, with a checkout named by its key (its path exactly as git lists it) instead of a
-folder, and some of the bookkeeping, with nothing that changes a repository.
+`set_terminal`, `set_auto_check`). Besides the machine's own connections, only the update
+check opens the database from outside it: at startup, read-only, on a connection of its own
+(`store::setting_in`), so as not to wait for the machine's lock.
+The helper on another machine (`gitool-helper`, below) runs the same `Machine` there, handing
+on only `Served`: some of the reads, with a checkout named by its key (its path exactly as git
+lists it) instead of a folder, and some of the bookkeeping, with nothing that changes a
+repository.
+
+The helper (`gitool-helper`, a program of the core crate, so it has the crate's version)
+serves one machine to gitool on another computer. `gitool-helper serve [--data-dir <dir>]`
+speaks the protocol of `crates/gitool-core/src/remote` on stdin and stdout, which belong to the
+protocol alone: it takes them before anything else and points its own at `/dev/null` and
+stderr, where it logs. It answers only the requests in `remote/requests.rs`, through `Served`.
+Its data (a database of the app's schema, `avatars.json`, a random `machine-id`,
+`helper.lock`) lives in `data` next to the program, created readable by its owner only, or in
+`--data-dir` or `$GITOOL_DATA_DIR`; one helper at a time uses it. `gitool-helper version`
+prints its version, the protocols it serves and its platform. Do not run `serve` by hand:
+tests start it with an emptied environment, `GITOOL_SELFTEST` and a temporary data folder
+(`crates/gitool-core/tests/helper_process.rs`; `GITOOL_HELPER_BIN` points them at another
+build). The app does not use it yet, and releases do not ship it. To build it:
+`cargo build --release -p gitool-core --bin gitool-helper` for this Mac, and
+`cargo zigbuild --release -p gitool-core --bin gitool-helper --target x86_64-unknown-linux-musl`
+for a static Linux one (with zig and cargo-zigbuild installed).
 
 ## Requirements
 

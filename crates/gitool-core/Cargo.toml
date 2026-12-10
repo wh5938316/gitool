@@ -9,6 +9,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# The helper that serves this machine to gitool on another computer (see src/remote). Part
+# of this crate, so it has the crate's version and nothing more in Cargo.lock.
+[[bin]]
+name = "gitool-helper"
+path = "src/bin/gitool-helper.rs"
+
 [dependencies]
 # Finding line ends in multi-gigabyte session transcripts (see src/sessions/scan.rs). Already
 # in the build through serde_json.
@@ -24,8 +30,10 @@ process-wrap = { version = "11.0.0", default-features = false, features = [
   "process-session",
 ] }
 # Whether the app bundle can be replaced by an update (see src/update.rs): access(2) and
-# statvfs(2) without unsafe code. Already in the build through tempfile.
-rustix = { version = "1.1.6", features = ["fs"] }
+# statvfs(2) without unsafe code. Already in the build through tempfile. `stdio`: the helper
+# points its own stdin and stdout at /dev/null and stderr once the protocol has them
+# (src/remote/helper.rs), without unsafe code.
+rustix = { version = "1.1.6", features = ["fs", "stdio"] }
 # Bundled SQLite: the app does not depend on whatever libsqlite3 the system has.
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

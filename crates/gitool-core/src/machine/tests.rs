@@ -729,10 +729,11 @@ fn what_a_machine_serves_is_what_it_reads() {
         shape(&served.commit_avatars(id, &no_asks).unwrap()),
         shape(&reads.commit_avatars(id, &no_asks).unwrap())
     );
-    assert_eq!(
-        served.watch_status().repositories,
-        reads.watch_status().repositories
-    );
+    // The watcher takes up the list on a thread of its own: once it has, both read the same.
+    eventually("the repository is watched", || {
+        served.watch_status().repositories == 1
+    });
+    assert_eq!(reads.watch_status().repositories, 1);
     assert_eq!(shape(&served.tools_report()), shape(&reads.tools_report()));
 
     // The checkout, by its key; the reads are those of its folder.
@@ -1274,5 +1275,53 @@ fn every_answer_a_machine_serves_reads_back_as_it_was_written() {
         SessionSource::Codex,
     ] {
         reads_back(&source);
+    }
+}
+
+#[test]
+fn a_checkout_reads_only_the_working_tree_and_the_repository_folder_only_history() {
+    let scratch = scratch();
+    let repo = repo_with_commit(&scratch);
+    let machine = start(&scratch);
+    let served = Served::new(machine);
+    let id = served.add_repository(&repo).unwrap().repository.id;
+    let key = served.overview(id).unwrap().locations[0]
+        .location
+        .path
+        .clone();
+    let checkout = served.checkout(id, &key).unwrap();
+    let history = served.repository_folder(id).unwrap();
+    // The same folder here, and still each refuses the other kind of diff.
+    assert_eq!(checkout.folder(), history.folder());
+    let head = git(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    let between = [
+        DiffTarget::Commit { id: head.clone() },
+        DiffTarget::Branch {
+            base: head,
+            branch: "main".into(),
+        },
+    ];
+    let of_work_tree = [
+        DiffTarget::Unstaged,
+        DiffTarget::Staged,
+        DiffTarget::Uncommitted,
+    ];
+    let in_checkout = "a diff between commits is read in the repository's folder";
+    let in_folder = "a diff of the working tree is read in a checkout";
+    for target in &between {
+        assert!(history.patch(target, None, None).is_ok());
+        assert_eq!(checkout.patch(target, None, None).unwrap_err(), in_checkout);
+        assert_eq!(checkout.changed_files(target).unwrap_err(), in_checkout);
+        assert_eq!(checkout.diff_fingerprint(target).unwrap_err(), in_checkout);
+        let streamed = checkout.stream_patch(target, PatchStreamOptions::default(), |_| true);
+        assert_eq!(streamed.unwrap_err(), in_checkout);
+    }
+    for target in &of_work_tree {
+        assert!(checkout.patch(target, None, None).is_ok());
+        assert_eq!(history.patch(target, None, None).unwrap_err(), in_folder);
+        assert_eq!(history.changed_files(target).unwrap_err(), in_folder);
+        assert_eq!(history.diff_fingerprint(target).unwrap_err(), in_folder);
+        let streamed = history.stream_patch(target, PatchStreamOptions::default(), |_| true);
+        assert_eq!(streamed.unwrap_err(), in_folder);
     }
 }

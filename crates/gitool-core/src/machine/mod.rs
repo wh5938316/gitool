@@ -11,8 +11,11 @@
 //! the machine with the repositories, which stays with the app (the clipboard, opening Finder, a
 //! browser or a terminal, updating the app, windows). Two settings of that computer are kept in
 //! the database here, each behind a method of its own ([`Machine::terminal`],
-//! [`Machine::set_terminal`], [`Machine::set_auto_check`]); nothing else outside this module
-//! reaches the database.
+//! [`Machine::set_terminal`], [`Machine::set_auto_check`]). Besides the machine's own
+//! connections (its shared one, the session indexer's), the database is opened only by the
+//! app's update check at startup, read-only and on a connection of its own
+//! (`store::setting_in`), so as not to wait for the machine's lock, and by tests on databases
+//! of their own.
 //!
 //! Its methods come in three groups, each a type of its own: [`Reads`] change no repository and
 //! nothing a person chose or wrote; [`Bookkeeping`] changes what a person chose or wrote on the
@@ -58,7 +61,7 @@ pub use bookkeeping::Bookkeeping;
 pub use gate::OperationsHeld;
 pub use operations::Operations;
 pub use reads::Reads;
-pub use served::{Checkout, Served};
+pub use served::{Checkout, RepositoryFolder, Served};
 
 /// How a machine starts.
 #[derive(Debug, Clone)]

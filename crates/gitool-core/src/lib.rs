@@ -14,6 +14,7 @@ pub mod machine;
 pub mod opener;
 pub mod operations;
 mod process;
+pub mod remote;
 pub mod repository;
 pub mod sessions;
 pub mod staging;

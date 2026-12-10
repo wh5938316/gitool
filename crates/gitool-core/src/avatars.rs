@@ -97,7 +97,7 @@ const MOST_OFFERED: usize = 5;
 const MOST_ADDRESS_CHARS: usize = 200;
 
 /// A person the page wants a picture of.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CommitAvatarAsk {
