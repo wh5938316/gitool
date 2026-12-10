@@ -798,7 +798,7 @@ or a terminal staged shows ticked too.
 | `crates/gitool-core` | git, session index and storage logic. No Tauri dependency, so it is tested without a window.      |
 | `…/src/machine`      | One machine's core (`Machine`): reads, bookkeeping, operations; database, watcher, startup.       |
 | `…/src/remote`       | Serving a machine to another computer: the protocol, its server and client, the helper's startup. |
-| `…/src/bin`          | `gitool-helper`, the helper program another computer starts (`serve`, `version`).                 |
+| `…/src/bin`          | `gitool-helper`, the helper program another computer starts (`connect`, `serve`, `stop`, …).      |
 | `src-tauri`          | The Tauri 3 shell. Commands forward to the one `Machine`; it keeps this computer's own things.    |
 | `src`                | The page: React, TanStack Router (file routes in `src/routes`), Tailwind 4, shadcn/ui on Base UI. |
 | `src/lib/backend.ts` | The only place the page calls the Rust side: one typed function per command.                      |
@@ -835,23 +835,39 @@ lists it) instead of a folder, and some of the bookkeeping, with nothing that ch
 repository.
 
 The helper (`gitool-helper`, a program of the core crate, so it has the crate's version)
-serves one machine to gitool on another computer. `gitool-helper serve [--data-dir <dir>]`
-speaks the protocol of `crates/gitool-core/src/remote` on stdin and stdout, which belong to the
-protocol alone: it takes them before anything else and points its own at `/dev/null` and
-stderr, where it logs. It answers only the requests in `remote/requests.rs`, through `Served`.
-Its data (a database of the app's schema, `avatars.json`, a random `machine-id`,
-`helper.lock`) lives in `data` next to the program, or in `--data-dir` or `$GITOOL_DATA_DIR`;
-one helper at a time uses it. A missing data folder is created readable by its owner only (the
-folders above it as usual); an existing one must be the user's own and closed to others, and
-is refused otherwise, never changed (exit code 78); in offline mode it must lie under the
-temporary folder. A client may ask the helper to stop (`shutdown`); every connection then gets
-a goodbye with the reason as its last message. `remote/daemon.rs` keeps the connections of a
-helper that serves several at once over one machine (tested in process; no command starts it
-yet). `gitool-helper version`
-prints its version, the protocols it serves and its platform. Do not run `serve` by hand:
-tests start it with an emptied environment, `GITOOL_SELFTEST` and a temporary data folder
-(`crates/gitool-core/tests/helper_process.rs`; `GITOOL_HELPER_BIN` points them at another
-build). The app does not use it yet, and releases do not ship it. To build it:
+serves one machine to gitool on another computer. It answers only the requests in
+`remote/requests.rs`, through `Served`, in the protocol of `crates/gitool-core/src/remote`.
+Every command takes `[--data-dir <dir>]`; the data (a database of the app's schema,
+`avatars.json`, a random `machine-id`, `helper.lock`, and for the resident helper `helper.log`
+and the folder `run`) lives in `data` next to the program, or in `--data-dir` or
+`$GITOOL_DATA_DIR`. One helper at a time uses it. A missing data folder is created readable by
+its owner only (the folders above it as usual); an existing one must be the user's own and
+closed to others, and is refused otherwise, never changed (exit code 78); in offline mode it
+must lie under the temporary folder.
+
+- `gitool-helper connect` is what another computer runs (over ssh): it passes its stdin to the
+  resident helper's socket (`run/helper.sock`, its owner's only) and the answers to its stdout,
+  byte for byte, and starts the resident helper when none answers (exit code 69 when none could
+  be reached).
+- `gitool-helper daemon` is the resident helper: one machine for every connection, in a session
+  of its own with no terminal, its stdin on `/dev/null`, its stdout and stderr in `helper.log`
+  (its owner's only, times in UTC, turned over to `helper.log.1` past 1 MiB). It leaves when
+  asked (the request `shutdown`; every connection then gets a goodbye with the reason as its
+  last message), when its data folder is gone, and, in offline mode only, when nobody was
+  connected for 20 seconds. On Linux it closes a connection from another user.
+- `gitool-helper stop` asks it to stop, over the protocol only (no signal), and waits until it
+  is gone: 0 also when none runs, 75 when it does not answer or does not stop in time (nothing
+  is done to it then).
+- `gitool-helper serve` serves one client on its own stdin and stdout, which belong to the
+  protocol alone: it takes them before anything else and points its own at `/dev/null` and
+  stderr, where it logs. It and a resident helper never share a data folder.
+- `gitool-helper version` prints its version, the protocols it serves and its platform.
+
+Do not run any command but `version` by hand: tests start the helper with an emptied
+environment, `GITOOL_SELFTEST` and a temporary data folder (`crates/gitool-core/tests/common`;
+`helper_process.rs` for `serve`, `daemon_process.rs` for the resident helper;
+`GITOOL_HELPER_BIN` points them at another build), and put every resident helper they started
+away. The app does not use it yet, and releases do not ship it. To build it:
 `cargo build --release -p gitool-core --bin gitool-helper` for this Mac, and
 `cargo zigbuild --release -p gitool-core --bin gitool-helper --target x86_64-unknown-linux-musl`
 for a static Linux one (with zig and cargo-zigbuild installed).

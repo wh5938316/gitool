@@ -358,6 +358,7 @@ fn connection(inner: &Arc<Inner>, stream: UnixStream) {
         let _ = stream.shutdown(Shutdown::Both);
         return;
     };
+    let began = Instant::now();
     let ending = match stream.try_clone() {
         Ok(writer) => server::serve(&stream, writer, agreed, &inner.served, &inner.hub, &session),
         Err(_) => Ending::WriterGone,
@@ -374,7 +375,10 @@ fn connection(inner: &Arc<Inner>, stream: UnixStream) {
         Ending::Fatal(code) => format!("broke the protocol ({code})"),
         Ending::Farewell(reason) => format!("ended by the helper ({reason})"),
     };
-    super::log(&format!("connection {id}: {said}"));
+    super::log(&format!(
+        "connection {id}: {said}, after {} s",
+        began.elapsed().as_secs()
+    ));
 }
 
 /// Reads the hello and answers it; the connection's id, what was agreed and its session when
@@ -444,7 +448,10 @@ fn handshake(inner: &Arc<Inner>, stream: &UnixStream) -> Option<(u64, server::Ag
         inner.changed.notify_all();
         return None;
     }
-    super::log(&format!("connection {id} from {app}"));
+    super::log(&format!(
+        "connection {id} from {app}, protocol {}",
+        agreed.protocol
+    ));
     let session = session(inner, stream, farewell, heard);
     Some((id, agreed, session))
 }

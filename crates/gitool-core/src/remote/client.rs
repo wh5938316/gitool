@@ -10,6 +10,7 @@
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
@@ -198,6 +199,27 @@ pub struct Client {
     reader: Mutex<Option<JoinHandle<()>>>,
 }
 
+/// The writing half of a client's unix socket ([`Client::over_socket`]): dropped, it shuts
+/// writing down, so that the helper reads the end. Only dropping it would not: the client's
+/// reader holds a copy of the same socket.
+pub struct SocketWriter(pub UnixStream);
+
+impl Write for SocketWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Drop for SocketWriter {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Write);
+    }
+}
+
 /// One event of a subscription.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -223,6 +245,17 @@ impl Client {
         window: u64,
     ) -> Result<Self, ClientError> {
         Self::handshake(Shared::new(None), reader, writer, app, window)
+    }
+
+    /// Connects over a unix socket, as [`Client::connect`].
+    ///
+    /// # Errors
+    /// As [`Client::connect`], and a socket that cannot be copied.
+    pub fn over_socket(stream: UnixStream, app: &str, window: u64) -> Result<Self, ClientError> {
+        let reader = stream
+            .try_clone()
+            .map_err(|error| ClientError::Unsent(format!("the socket: {error}")))?;
+        Self::connect(reader, SocketWriter(stream), app, window)
     }
 
     /// Starts `command` (the helper, with its arguments and environment already set) with

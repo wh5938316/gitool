@@ -259,6 +259,12 @@ impl Raw {
         }
     }
 
+    /// Ends what the server reads, as a resident helper's farewell does (it shuts the socket's
+    /// reading side down); the client still reads.
+    fn stop_reading(&mut self) {
+        self.writer.take();
+    }
+
     /// Closes the client's side; how the server ended.
     fn end(mut self) -> Ending {
         self.writer.take();
@@ -1229,6 +1235,64 @@ fn a_request_waits_for_a_permit_and_one_waiting_for_credit_holds_none() {
     assert_eq!(raw.end(), Ending::Closed);
 }
 
+#[test]
+fn a_request_waiting_for_a_permit_stops_waiting_when_cancelled_or_its_connection_ends_or_is_ended()
+{
+    let setup = setup();
+    let permits = Permits::new(1);
+    let session = Session {
+        permits: Arc::clone(&permits),
+        ..Session::alone()
+    };
+    let held = permits.take();
+    let mut raw = by_hand_with(&setup, limits::WINDOW_DEFAULT, session);
+    raw.request(1, json!({"kind": "ping", "message": "waits"}));
+    assert!(raw.within(Duration::from_millis(200)).is_none());
+    // Cancelled while it waits: it says so at once, not once a permit comes.
+    raw.send(1, &json!({"t": "cancel"}));
+    assert_eq!(raw.message(), (1, json!({"t": "cancelled"})));
+    // Its connection ending: the worker leaves at once (the end waits for workers, a while).
+    raw.request(2, json!({"kind": "ping", "message": "waits too"}));
+    assert!(raw.within(Duration::from_millis(200)).is_none());
+    let ending = Instant::now();
+    assert_eq!(raw.end(), Ending::Closed);
+    assert!(
+        ending.elapsed() < limits::EXIT_GRACE / 2,
+        "the end waited {:?} for a worker waiting for a permit",
+        ending.elapsed()
+    );
+    // Its connection being ended (a goodbye): the goodbye does not wait for the worker either.
+    let session = Session {
+        permits: Arc::clone(&permits),
+        ..Session::alone()
+    };
+    let farewell = Arc::clone(&session.farewell);
+    let mut raw = by_hand_with(&setup, limits::WINDOW_DEFAULT, session);
+    raw.request(3, json!({"kind": "ping", "message": "waits as well"}));
+    assert!(raw.within(Duration::from_millis(200)).is_none());
+    let saying = Instant::now();
+    farewell.say(reasons::STOPPING);
+    raw.stop_reading();
+    let (answered, said) = raw.message();
+    assert_eq!(answered, 3);
+    assert!(
+        matches!(said["t"].as_str(), Some("cancelled" | "failed")),
+        "{said}"
+    );
+    assert_eq!(
+        raw.message(),
+        (0, json!({"t": "goodbye", "reason": "stopping"}))
+    );
+    assert!(
+        saying.elapsed() < limits::EXIT_GRACE / 2,
+        "the goodbye waited {:?} for a worker waiting for a permit",
+        saying.elapsed()
+    );
+    assert_eq!(raw.end(), Ending::Farewell(reasons::STOPPING));
+    drop(held);
+    assert_eq!(permits.in_use(), 0);
+}
+
 /// A client's writing side that fails once told to, as a socket does on Linux once the other
 /// side stopped reading.
 struct Failing {
@@ -1905,12 +1969,23 @@ fn the_helper_reads_its_arguments_and_says_its_version() {
             data_dir: Some("/d".into())
         })
     );
+    assert_eq!(parse(&["daemon"]), Ok(Command::Daemon { data_dir: None }));
+    assert_eq!(
+        parse(&["connect", "--data-dir", "/d"]),
+        Ok(Command::Connect {
+            data_dir: Some("/d".into())
+        })
+    );
+    assert_eq!(parse(&["stop"]), Ok(Command::Stop { data_dir: None }));
     for wrong in [
         &[][..],
         &["serve", "--data-dir"],
         &["serve", "--data-dir", ""],
         &["run"],
+        &["run", "--data-dir", "/d"],
         &["serve", "x"],
+        &["version", "--data-dir", "/d"],
+        &["stop", "now"],
     ] {
         assert_eq!(parse(wrong), Err(helper::USAGE.to_owned()), "{wrong:?}");
     }

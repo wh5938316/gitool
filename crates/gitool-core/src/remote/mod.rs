@@ -28,8 +28,11 @@ pub mod frame;
 pub mod helper;
 pub mod hub;
 pub mod limits;
+pub mod log;
 pub mod message;
+pub mod place;
 pub mod requests;
+pub mod resident;
 pub mod server;
 #[cfg(test)]
 mod tests;
@@ -64,6 +67,9 @@ pub fn platform() -> String {
 /// whose reader left, where `eprintln!` would panic.
 pub(crate) fn log(line: &str) {
     use std::io::Write as _;
+    if log::write(line) {
+        return;
+    }
     // The test harness captures only the print macros: unit tests would show every line.
     if cfg!(test) {
         return;

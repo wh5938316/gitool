@@ -1,6 +1,8 @@
 //! The helper program (`gitool-helper`, `src/bin`): parses its arguments and, for `serve`,
 //! takes the standard streams for the protocol, finds and locks its data folder, reads the
 //! hello, starts the machine and serves one client on stdin and stdout until it leaves.
+//! `daemon`, `connect` and `stop` (the resident helper and the ways to it) are in
+//! [`super::resident`].
 //!
 //! Only [`run`] takes over the standard streams and only the program's `main` ends the process;
 //! the steps in between are functions of their own, for tests.
@@ -35,10 +37,15 @@ pub mod exit {
     pub const REFUSED: i32 = 3;
     /// The client broke the protocol, or never spoke it.
     pub const PROTOCOL: i32 = 4;
+    /// `connect`: no helper could be reached, or the one started did not become ready.
+    pub const UNAVAILABLE: i32 = 69;
     /// Something failed outside any request (a panic, a thread, the machine).
     pub const SOFTWARE: i32 = 70;
+    /// `stop`: the helper did not answer, or answered and did not stop in time.
+    pub const STUCK: i32 = 75;
     /// The data folder is refused (another user's, open to others, or outside the temporary
-    /// folder in offline mode).
+    /// folder in offline mode), or the socket's place is (too long a path, something else in
+    /// it).
     pub const CONFIG: i32 = 78;
 }
 
@@ -47,14 +54,20 @@ pub const LOCK_FILE: &str = "helper.lock";
 /// The machine's random id, in the data folder.
 pub const MACHINE_ID_FILE: &str = "machine-id";
 
-pub const USAGE: &str =
-    "usage: gitool-helper serve [--data-dir <dir>]\n       gitool-helper version";
+pub const USAGE: &str = "usage: gitool-helper serve|daemon|connect|stop [--data-dir <dir>]\n       gitool-helper version";
 
 /// What the helper was asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Serve one client on stdin and stdout.
     Serve { data_dir: Option<PathBuf> },
+    /// Stay, serving every client that connects to the socket in the data folder.
+    Daemon { data_dir: Option<PathBuf> },
+    /// Pass stdin to the resident helper and its answers to stdout, starting it when it is not
+    /// there.
+    Connect { data_dir: Option<PathBuf> },
+    /// Ask the resident helper to stop, and wait for it.
+    Stop { data_dir: Option<PathBuf> },
     /// Print one line of JSON: its version, the protocols it serves, the platform.
     Version,
 }
@@ -66,12 +79,19 @@ pub enum Command {
 pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
     let arguments: Vec<OsString> = arguments.into_iter().collect();
     let words: Vec<Option<&str>> = arguments.iter().map(|word| word.to_str()).collect();
-    match words.as_slice() {
-        [Some("version")] => Ok(Command::Version),
-        [Some("serve")] => Ok(Command::Serve { data_dir: None }),
-        [Some("serve"), Some("--data-dir"), _] if !arguments[2].is_empty() => Ok(Command::Serve {
-            data_dir: Some(PathBuf::from(&arguments[2])),
-        }),
+    let data_dir = match words.as_slice() {
+        [Some("version")] => return Ok(Command::Version),
+        [Some(_)] => None,
+        [Some(_), Some("--data-dir"), _] if !arguments[2].is_empty() => {
+            Some(PathBuf::from(&arguments[2]))
+        }
+        _ => return Err(USAGE.to_owned()),
+    };
+    match words[0] {
+        Some("serve") => Ok(Command::Serve { data_dir }),
+        Some("daemon") => Ok(Command::Daemon { data_dir }),
+        Some("connect") => Ok(Command::Connect { data_dir }),
+        Some("stop") => Ok(Command::Stop { data_dir }),
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -264,12 +284,15 @@ pub fn run(command: Command) -> i32 {
             exit::OK
         }
         Command::Serve { data_dir } => serve(data_dir),
+        Command::Daemon { data_dir } => super::resident::daemon(data_dir),
+        Command::Connect { data_dir } => super::resident::connect(data_dir),
+        Command::Stop { data_dir } => super::resident::stop(data_dir),
     }
 }
 
 /// Keeps stdin and stdout for the protocol (close-on-exec, so no child inherits them), then
 /// points the process's own at `/dev/null` and at stderr.
-fn take_standard_streams() -> io::Result<(File, File)> {
+pub(super) fn take_standard_streams() -> io::Result<(File, File)> {
     let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
     let output = File::from(io::stdout().as_fd().try_clone_to_owned()?);
     rustix::stdio::dup2_stdin(File::open("/dev/null")?)?;

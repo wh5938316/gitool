@@ -61,6 +61,23 @@ pub const FOLDER_CHECK: Duration = Duration::from_secs(1);
 pub const IDLE_EXIT_OFFLINE: Duration = Duration::from_secs(20);
 /// How long a client waits for the welcome of a helper it started.
 pub const CLIENT_HANDSHAKE: Duration = Duration::from_secs(30);
+/// How long `connect` waits for a resident helper it started to take connections.
+pub const START_WAIT: Duration = Duration::from_secs(15);
+/// How many times `connect` starts a resident helper while it waits (another helper that was
+/// leaving may have held the data folder).
+pub const START_TRIES: u32 = 3;
+/// How long `connect` passes on what the resident helper sends after its own input ended.
+pub const PUMP_LINGER: Duration = Duration::from_secs(10);
+/// How long a resident helper that stops waits for its connections to end, at most; then it
+/// leaves anyway (a client that reads nothing is cut off with the process).
+pub const STOP_DRAIN: Duration = Duration::from_secs(6);
+/// How long `stop` waits for the resident helper's welcome and answer.
+pub const STOP_ANSWER: Duration = Duration::from_secs(5);
+/// How long `stop` waits, after the answer, for the resident helper to be gone (it drains for
+/// at most [`STOP_DRAIN`]).
+pub const STOP_WAIT: Duration = Duration::from_secs(10);
+/// A log file is turned over once it would pass this (one older file is kept).
+pub const LOG_BYTES: u64 = MIB as u64;
 
 /// The credit of raw bytes a request starts with is the client's `window`, kept between these.
 pub const WINDOW_MIN: u64 = 256 * KIB as u64;

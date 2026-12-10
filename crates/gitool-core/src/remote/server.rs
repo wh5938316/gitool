@@ -218,15 +218,27 @@ impl Permits {
     /// Waits for a permit; it is given back when the result is dropped.
     #[must_use]
     pub fn take(self: &Arc<Self>) -> Permit {
+        self.take_unless(|| false)
+            .expect("a wait that never gives up ends with a permit")
+    }
+
+    /// Waits for a permit until `give_up` says so (looked at every few milliseconds): a request
+    /// that was cancelled, or whose connection ended, stops waiting; `None` then.
+    #[must_use]
+    pub fn take_unless(self: &Arc<Self>, give_up: impl Fn() -> bool) -> Option<Permit> {
         let mut free = locked(&self.free);
         while *free == 0 {
+            if give_up() {
+                return None;
+            }
             free = self
                 .freed
-                .wait(free)
-                .unwrap_or_else(PoisonError::into_inner);
+                .wait_timeout(free, PERMIT_LOOK)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
         *free -= 1;
-        Permit(Arc::clone(self))
+        Some(Permit(Arc::clone(self)))
     }
 
     /// Permits taken now.
@@ -242,9 +254,13 @@ pub struct Permit(Arc<Permits>);
 impl Drop for Permit {
     fn drop(&mut self) {
         *locked(&self.0.free) += 1;
-        self.0.freed.notify_one();
+        // All of them: the one woken might be giving up.
+        self.0.freed.notify_all();
     }
 }
+
+/// How often a request waiting for a permit looks whether to give up.
+const PERMIT_LOOK: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// What one connection shares with whatever runs it ([`serve`]).
 #[derive(Clone)]
@@ -578,7 +594,20 @@ impl Conn {
     fn execute(&self, served: &Served, id: u32, ask: Ask, stop: &AtomicBool) {
         let (class, kind) = (ask.class(), ask.kind());
         // A patch stream waits for credit as long as its reader takes: it holds no permit.
-        let permit = (class != Class::Stream).then(|| self.session.permits.take());
+        let permit = if class == Class::Stream {
+            None
+        } else {
+            // Waiting stops with the request: cancelled, its connection ended or ending.
+            let given_up = || {
+                stop.load(Ordering::SeqCst)
+                    || self.out.is_gone()
+                    || self.session.farewell.said().is_some()
+            };
+            match self.session.permits.take_unless(given_up) {
+                Some(permit) => Some(permit),
+                None => return self.finish(id, class, &ToClient::Cancelled),
+            }
+        };
         let mut out = Bytes {
             conn: self,
             id,

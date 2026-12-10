@@ -33,7 +33,7 @@ process-wrap = { version = "11.0.0", default-features = false, features = [
 # statvfs(2) without unsafe code. Already in the build through tempfile. `stdio`: the helper
 # points its own stdin and stdout at /dev/null and stderr once the protocol has them
 # (src/remote/helper.rs), without unsafe code. `process`: the helper's data folder must be the
-# user's own (getuid).
+# user's own (getuid), and the resident helper leaves the session it was started in (setsid).
 rustix = { version = "1.1.6", features = ["fs", "stdio", "process"] }
 # Bundled SQLite: the app does not depend on whatever libsqlite3 the system has.
 rusqlite = { version = "0.43.0", features = ["bundled"] }
@@ -50,6 +50,11 @@ ts-rs = "12.0.1"
 # (often more than the file) is decoded, so it cannot stop early. Legacy formats and the
 # dictionary builder are not needed.
 zstd = { version = "0.14.5", default-features = false }
+
+# Linux only: the resident helper closes a connection from another user (SO_PEERCRED; macOS has
+# no such call in rustix, and the folder and socket only the user may enter keep others out).
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1.6", features = ["net"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

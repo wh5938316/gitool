@@ -1,124 +1,21 @@
-//! The helper program itself, started as a child process: what only a real process shows (its
-//! standard streams, its exit codes, its lock, being killed). `GITOOL_HELPER_BIN` runs another
-//! build of it (the static Linux one, a release build) instead of this one's.
-//!
-//! This process is in offline mode like the core's own tests ([`guard::enable`], first thing in
-//! every test), and every helper runs with an emptied environment plus only what is set here:
-//! a synthetic home and temporary folder, its data folder, and `GITOOL_SELFTEST`. Its welcome
-//! saying `offline` is the proof. Every sample lives in one temporary folder per test.
+//! The helper program itself, started as a child process, serving one client on its standard
+//! streams (`serve`): what only a real process shows (its standard streams, its exit codes, its
+//! lock, being killed). How the helper is started, and in what environment: `common`. The
+//! resident helper: `daemon_process.rs`.
+
+mod common;
 
 use std::io::{Cursor, Read, Write};
 use std::os::unix::process::ExitStatusExt as _;
-use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use gitool_core::guard;
-use gitool_core::remote::client::{Client, ClientError, Event};
+use common::{PATIENCE, Place, place, text};
+use gitool_core::remote::client::{ClientError, Event};
 use gitool_core::remote::frame::{self, Kind};
 use gitool_core::remote::message::{ToClient, codes};
 use gitool_core::remote::requests::{self, Topic};
 use gitool_core::remote::{CLIENT_MAGIC, HELPER_MAGIC, PROTOCOL, limits};
-
-const PATIENCE: Duration = Duration::from_secs(20);
-
-fn program() -> PathBuf {
-    std::env::var_os("GITOOL_HELPER_BIN").map_or_else(
-        || PathBuf::from(env!("CARGO_BIN_EXE_gitool-helper")),
-        PathBuf::from,
-    )
-}
-
-/// One test's temporary folder: a home, a temporary folder and data for its helpers, and its
-/// sample repositories.
-struct Place {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
-}
-
-fn place() -> Place {
-    guard::enable();
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    for folder in ["home", "tmp"] {
-        std::fs::create_dir_all(root.join(folder)).unwrap();
-    }
-    Place { _dir: dir, root }
-}
-
-impl Place {
-    fn data(&self) -> PathBuf {
-        self.root.join("install").join("data")
-    }
-
-    /// The helper with an emptied environment and only what offline mode needs.
-    fn helper(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::new(program());
-        command
-            .env_clear()
-            .args(arguments)
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.root.join("home"))
-            // The whole test folder: offline mode keeps a helper's data only under it.
-            .env("TMPDIR", &self.root)
-            .env("GITOOL_DATA_DIR", self.data())
-            .env("GITOOL_SELFTEST", "1");
-        command
-    }
-
-    fn client(&self, window: u64) -> Client {
-        let client = Client::spawn(self.helper(&["serve"]), "test", window).unwrap();
-        assert!(
-            client.welcome().offline,
-            "the helper is not in offline mode"
-        );
-        client
-    }
-
-    /// A repository with one commit, its own identity, and nothing git does on its own.
-    fn repository(&self, name: &str) -> PathBuf {
-        let repo = self.root.join(name);
-        std::fs::create_dir_all(&repo).unwrap();
-        self.git(&repo, &["init", "--quiet", "--initial-branch=main"]);
-        for (key, value) in [
-            ("user.name", "test"),
-            ("user.email", "test@example.invalid"),
-            ("commit.gpgsign", "false"),
-            ("maintenance.auto", "false"),
-            ("gc.auto", "0"),
-        ] {
-            self.git(&repo, &["config", key, value]);
-        }
-        std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
-        self.git(&repo, &["add", "--all"]);
-        self.git(&repo, &["commit", "--quiet", "--message", "first"]);
-        repo
-    }
-
-    /// git without any configuration but the repository's own.
-    fn git(&self, dir: &Path, arguments: &[&str]) {
-        let output = Command::new("git")
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.root.join("home"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .arg("-C")
-            .arg(dir)
-            .args(arguments)
-            .output()
-            .expect("git is needed to run these tests");
-        assert!(
-            output.status.success(),
-            "git {arguments:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-}
-
-fn text(path: &Path) -> String {
-    path.to_str().unwrap().to_owned()
-}
 
 /// A helper on raw pipes, killed if a test leaves it running.
 struct Raw(Child);
@@ -388,7 +285,7 @@ fn the_helper_keeps_its_own_standard_streams_away_from_the_protocol() {
     let client = place.client(limits::WINDOW_DEFAULT);
     let helper = client.helper_id().unwrap();
     let target = |fd: u32| std::fs::read_link(format!("/proc/{helper}/fd/{fd}")).unwrap();
-    assert_eq!(target(0), PathBuf::from("/dev/null"));
+    assert_eq!(target(0), std::path::Path::new("/dev/null"));
     assert_eq!(target(1), target(2));
     assert_eq!(client.close().and_then(|status| status.code()), Some(0));
 }

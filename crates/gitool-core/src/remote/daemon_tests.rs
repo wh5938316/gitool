@@ -63,12 +63,7 @@ impl Place {
     fn client(&self) -> Result<Client, ClientError> {
         let (ours, theirs) = UnixStream::pair().unwrap();
         self.daemon.admit(theirs);
-        Client::connect(
-            ours.try_clone().unwrap(),
-            Half(ours),
-            "test",
-            limits::WINDOW_DEFAULT,
-        )
+        Client::over_socket(ours, "test", limits::WINDOW_DEFAULT)
     }
 
     fn registered(&self) -> (i64, PathBuf) {
@@ -88,26 +83,6 @@ impl Place {
             .location
             .path
             .clone()
-    }
-}
-
-/// The writing half of a client's socket: dropped, it shuts writing down, so that the helper
-/// reads the end (the reader's copy of the socket keeps it open).
-struct Half(UnixStream);
-
-impl Write for Half {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.write(bytes)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
-    }
-}
-
-impl Drop for Half {
-    fn drop(&mut self) {
-        let _ = self.0.shutdown(std::net::Shutdown::Write);
     }
 }
 
