@@ -76,3 +76,36 @@ describe("what is served to another computer", () => {
     expect(reaches("//! nothing that changes a repository: no operations(")).toEqual([])
   })
 })
+
+// The helper writes to stderr only through its log (`remote::log`): `eprintln!` panics when
+// stderr is a pipe whose reader left, and stdout is the protocol's. The one print is the line
+// `gitool-helper version` answers with.
+const PRINT = /\be?print(?:ln)?!/
+const ALLOWED_PRINTS = ['crates/gitool-core/src/remote/helper.rs: println!("{}", version_line());']
+
+/** The lines of one Rust file that use a print macro, whole-line comments left out. */
+function prints(source: string): Array<string> {
+  return source
+    .split("\n")
+    .filter((line) => !/^\s*\/\//.test(line) && PRINT.test(line))
+    .map((line) => line.trim())
+}
+
+describe("the helper's output", () => {
+  it("goes through its log, but for the version line", () => {
+    const found = PLACES.flatMap(rustFiles).flatMap((path) =>
+      prints(readFileSync(resolve(root, path), "utf8")).map((line) => `${path}: ${line}`)
+    )
+    expect(found).toEqual(ALLOWED_PRINTS)
+  })
+
+  // The check itself.
+  it("catches each print macro and lets the rest through", () => {
+    expect(prints('            eprintln!("{usage}");')).toEqual(['eprintln!("{usage}");'])
+    expect(prints('println!("x"); eprint!("y")')).toEqual(['println!("x"); eprint!("y")'])
+    expect(prints('    print!("{}", line);')).toEqual(['print!("{}", line);'])
+    expect(prints('let _ = writeln!(std::io::stderr(), "{usage}");')).toEqual([])
+    expect(prints('let line = format!("x"); let y = sprintln(1);')).toEqual([])
+    expect(prints("    /// where `eprintln!` would panic.")).toEqual([])
+  })
+})

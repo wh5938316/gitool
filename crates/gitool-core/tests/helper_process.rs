@@ -59,7 +59,8 @@ impl Place {
             .args(arguments)
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.root.join("home"))
-            .env("TMPDIR", self.root.join("tmp"))
+            // The whole test folder: offline mode keeps a helper's data only under it.
+            .env("TMPDIR", &self.root)
             .env("GITOOL_DATA_DIR", self.data())
             .env("GITOOL_SELFTEST", "1");
         command

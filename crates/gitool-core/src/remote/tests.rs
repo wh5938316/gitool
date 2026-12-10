@@ -11,14 +11,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::client::{Client, ClientError, Event};
+use super::client::{Client, ClientError, Event, Gone};
 use super::frame::{self, Assembler, Frame, FrameError, Kind};
 use super::helper;
 use super::hub::{EventQueue, Hub, Queued, Subscriber};
 use super::limits;
-use super::message::{ToHelper, Versions, codes, negotiate};
+use super::message::{ToClient, ToHelper, Versions, codes, negotiate, reasons};
 use super::requests::{self, Ask, Topic};
-use super::server::{self, Ending};
+use super::server::{self, Ending, Permits, Session};
 use super::{CLIENT_MAGIC, HELPER_MAGIC, PROTOCOL};
 use crate::avatars::{self, CommitAvatar, CommitAvatarAnswer};
 use crate::commits::CommitRange;
@@ -28,9 +28,9 @@ use crate::machine::{EnvironmentStart, Machine, MachineConfig, Served};
 use crate::sessions::{ScanLimits, Schedule, SessionRoot, SessionSource};
 use crate::testing::{Scratch, git, path_text, repo_with_commit, scratch, write};
 
-const PATIENCE: Duration = Duration::from_secs(20);
+pub(super) const PATIENCE: Duration = Duration::from_secs(20);
 
-fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) fn eventually(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + PATIENCE;
     while !done() {
         assert!(Instant::now() < deadline, "{what} did not happen in time");
@@ -125,6 +125,11 @@ fn main_key(setup: &Setup, id: i64) -> String {
 /// A server on pipes, after the same handshake the helper does: the client's ends of the pipes
 /// and the server's thread.
 fn serving(setup: &Setup) -> (PipeReader, PipeWriter, JoinHandle<Ending>) {
+    serving_with(setup, Session::alone())
+}
+
+/// [`serving`], with `session`.
+fn serving_with(setup: &Setup, session: Session) -> (PipeReader, PipeWriter, JoinHandle<Ending>) {
     let (client_reads, server_writes) = pipe().unwrap();
     let (server_reads, client_writes) = pipe().unwrap();
     let (served, hub) = (setup.served.clone(), setup.hub.clone());
@@ -136,7 +141,7 @@ fn serving(setup: &Setup) -> (PipeReader, PipeWriter, JoinHandle<Ending>) {
         let agreed = server::agree(&hello).unwrap();
         let welcome = helper::welcome(agreed.protocol, "0".repeat(32), agreed.window);
         server::welcome(&mut writer, welcome).unwrap();
-        server::serve(reader, writer, agreed, &served, &hub)
+        server::serve(reader, writer, agreed, &served, &hub, &session)
     });
     (client_reads, client_writes, server)
 }
@@ -156,7 +161,12 @@ struct Raw {
 }
 
 fn by_hand(setup: &Setup, window: u64) -> Raw {
-    let (mut reader, mut writer, server) = serving(setup);
+    by_hand_with(setup, window, Session::alone())
+}
+
+/// [`by_hand`], with `session`.
+fn by_hand_with(setup: &Setup, window: u64, session: Session) -> Raw {
+    let (mut reader, mut writer, server) = serving_with(setup, session);
     writer.write_all(&CLIENT_MAGIC).unwrap();
     let hello = json!({"t": "hello", "protocol": {"min": 1, "max": PROTOCOL}, "app": "test",
         "window": window});
@@ -667,7 +677,7 @@ fn what_is_served_over_the_wire_is_what_the_machine_reads() {
     assert!(welcome.offline);
     assert_eq!(welcome.protocol, PROTOCOL);
     assert_eq!(welcome.requests, requests::KINDS);
-    assert_eq!(welcome.topics, ["changes", "scanStatus"]);
+    assert_eq!(welcome.topics, ["changes", "scanStatus", "records"]);
     assert_eq!(welcome.limits.window, limits::WINDOW_DEFAULT);
     macro_rules! same {
         ($request:expr, $direct:expr) => {
@@ -1037,7 +1047,7 @@ fn the_working_tree_is_read_only_by_its_key_and_history_only_by_the_repository()
 }
 
 /// Many files not yet tracked, so the patch of the working tree is far longer than a window.
-fn many_files(app: &Path) -> usize {
+pub(super) fn many_files(app: &Path) -> usize {
     for n in 0..48 {
         write(
             app,
@@ -1048,7 +1058,7 @@ fn many_files(app: &Path) -> usize {
     48 * (16 * 1024 + 1)
 }
 
-fn stream_ask(id: i64, key: &str) -> Value {
+pub(super) fn stream_ask(id: i64, key: &str) -> Value {
     json!({"kind": "patchStream", "repository": id, "checkout": key,
         "target": {"kind": "unstaged"}, "batchBytes": 65536, "maxFileBytes": null,
         "fingerprint": false})
@@ -1133,6 +1143,228 @@ fn streams_waiting_for_credit_keep_no_one_else_from_an_answer_and_requests_are_c
     raw.request(501, json!({"kind": "ping", "message": "x"}));
     assert_eq!(raw.message().0, 501);
     assert_eq!(raw.end(), Ending::Closed);
+}
+
+/// Bytes of one stream until `window` came, raw bytes only (a message first is a failure).
+fn a_window(raw: &mut Raw, id: u32, window: u64) {
+    let mut received = 0_u64;
+    while received < window {
+        let frame = raw.frame();
+        assert_eq!(
+            (frame.kind, frame.id),
+            (Kind::Bytes, id),
+            "a message before the window was used"
+        );
+        received += frame.payload.len() as u64;
+    }
+    assert_eq!(received, window, "beyond the window");
+}
+
+#[test]
+fn an_id_is_free_again_as_soon_as_its_last_message_came() {
+    let setup = setup();
+    let (id, app) = registered(&setup);
+    many_files(&app);
+    let key = main_key(&setup, id);
+    let mut raw = by_hand(&setup, limits::WINDOW_MIN);
+    // The same id at once after the last message, every time with a whole window of its own:
+    // the old request's credit was closed before that message went.
+    for _ in 0..50 {
+        raw.request(7, stream_ask(id, &key));
+        a_window(&mut raw, 7, limits::WINDOW_MIN);
+        raw.send(7, &json!({"t": "cancel"}));
+        assert_eq!(raw.message(), (7, json!({"t": "cancelled"})));
+    }
+    raw.request(8, json!({"kind": "ping", "message": "after"}));
+    assert_eq!(raw.message().0, 8);
+    assert_eq!(raw.end(), Ending::Closed);
+}
+
+#[test]
+fn a_request_waits_for_a_permit_and_one_waiting_for_credit_holds_none() {
+    let setup = setup();
+    let (id, app) = registered(&setup);
+    many_files(&app);
+    let key = main_key(&setup, id);
+    let permits = Permits::new(1);
+    let session = Session {
+        permits: Arc::clone(&permits),
+        ..Session::alone()
+    };
+    let mut raw = by_hand_with(&setup, limits::WINDOW_MIN, session);
+    // Its one permit held elsewhere, a request waits for it.
+    let held = permits.take();
+    raw.request(1, json!({"kind": "ping", "message": "waits"}));
+    assert!(
+        raw.within(Duration::from_millis(300)).is_none(),
+        "answered without a permit"
+    );
+    drop(held);
+    assert_eq!(
+        raw.message(),
+        (1, json!({"t": "answer", "value": "pong: waits"}))
+    );
+    // A patch stream takes none.
+    let held = permits.take();
+    raw.request(2, stream_ask(id, &key));
+    a_window(&mut raw, 2, limits::WINDOW_MIN);
+    raw.send(2, &json!({"t": "cancel"}));
+    assert_eq!(raw.message(), (2, json!({"t": "cancelled"})));
+    drop(held);
+    // A patch takes it to make its bytes, and gives it back to wait for credit.
+    raw.request(
+        3,
+        json!({"kind": "patch", "repository": id, "checkout": key,
+            "target": {"kind": "unstaged"}, "path": null, "previousPath": null}),
+    );
+    a_window(&mut raw, 3, limits::WINDOW_MIN);
+    raw.request(4, json!({"kind": "ping", "message": "meanwhile"}));
+    assert_eq!(
+        raw.message(),
+        (4, json!({"t": "answer", "value": "pong: meanwhile"}))
+    );
+    assert_eq!(permits.in_use(), 0);
+    raw.send(3, &json!({"t": "cancel"}));
+    assert_eq!(raw.message(), (3, json!({"t": "cancelled"})));
+    assert_eq!(raw.end(), Ending::Closed);
+}
+
+/// A client's writing side that fails once told to, as a socket does on Linux once the other
+/// side stopped reading.
+struct Failing {
+    writer: PipeWriter,
+    broken: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Write for Failing {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.broken.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        self.writer.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+#[test]
+fn a_goodbye_is_kept_when_writing_fails_before_it_is_read() {
+    let (client_reads, helper_writes) = pipe().unwrap();
+    let (helper_reads, client_writes) = pipe().unwrap();
+    let (broke, broken) = mpsc::channel::<()>();
+    let helper = std::thread::spawn(move || {
+        let (mut reader, mut writer) = (helper_reads, helper_writes);
+        server::read_hello(&mut reader).unwrap();
+        play_welcome(&mut writer);
+        // Writing to it fails first; then it says why and leaves.
+        broken.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let goodbye = br#"{"t":"goodbye","reason":"stopping"}"#;
+        frame::write_all(&mut writer, &frame::frames(Kind::Json, 0, goodbye)).unwrap();
+    });
+    let breaking = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = Failing {
+        writer: client_writes,
+        broken: Arc::clone(&breaking),
+    };
+    let client = Client::connect(client_reads, writer, "test", limits::WINDOW_MIN).unwrap();
+    breaking.store(true, std::sync::atomic::Ordering::SeqCst);
+    broke.send(()).unwrap();
+    match client.ask(&requests::Ping {
+        message: "x".into(),
+    }) {
+        Err(ClientError::Gone(gone)) => assert_eq!(gone.goodbye.as_deref(), Some("stopping")),
+        other => panic!("{other:?}"),
+    }
+    helper.join().unwrap();
+}
+
+#[test]
+fn a_connection_the_helper_ends_answers_stopping_and_says_goodbye_last() {
+    let setup = setup();
+    // Said before anything is read, as a farewell that comes while a request is on its way.
+    let session = Session::alone();
+    session.farewell.say(reasons::EVICTED);
+    let mut raw = by_hand_with(&setup, limits::WINDOW_DEFAULT, session);
+    raw.request(1, json!({"kind": "ping", "message": "late"}));
+    let (answered, said) = raw.message();
+    assert_eq!(
+        (answered, failure_code(&said)),
+        (1, ("failed", codes::STOPPING))
+    );
+    assert_eq!(
+        raw.message(),
+        (0, json!({"t": "goodbye", "reason": "evicted"}))
+    );
+    assert!(raw.within(Duration::from_millis(300)).is_none());
+    assert_eq!(raw.end(), Ending::Farewell(reasons::EVICTED));
+
+    // Asked to stop, the one connection of a process ends: the answer, then the goodbye.
+    let mut raw = by_hand(&setup, limits::WINDOW_DEFAULT);
+    raw.request(2, json!({"kind": "subscribe", "topic": "records"}));
+    raw.request(3, json!({"kind": "shutdown"}));
+    assert_eq!(raw.message(), (3, json!({"t": "answer", "value": null})));
+    assert_eq!(
+        raw.message(),
+        (0, json!({"t": "goodbye", "reason": "stopping"}))
+    );
+    assert!(raw.within(Duration::from_millis(300)).is_none());
+    assert_eq!(raw.end(), Ending::Farewell(reasons::STOPPING));
+
+    // A client sees why: whatever it waits for ends with the reason.
+    let (client, server) = connect(&setup);
+    let mut subscription = client.subscribe(Topic::Records).unwrap();
+    client.ask(&requests::Shutdown {}).unwrap();
+    let ended = loop {
+        match subscription.next(PATIENCE) {
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("no end in time"),
+            Err(error) => break error,
+        }
+    };
+    let ClientError::Gone(gone) = ended else {
+        panic!("{ended:?}");
+    };
+    assert_eq!(gone.goodbye.as_deref(), Some(reasons::STOPPING));
+    drop(subscription);
+    assert!(matches!(
+        client.ask(&requests::Ping {
+            message: "x".into()
+        }),
+        Err(ClientError::Gone(Gone {
+            goodbye: Some(_),
+            ..
+        }))
+    ));
+    assert_eq!(server.join().unwrap(), Ending::Farewell(reasons::STOPPING));
+}
+
+#[test]
+fn a_goodbye_with_a_reason_is_read_by_a_client_that_knew_it_without() {
+    // The shape of a client of the step before: a goodbye without fields, never sent then.
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    #[serde(tag = "t", rename_all = "camelCase")]
+    enum Before {
+        Goodbye,
+    }
+    let sent = serde_json::to_string(&ToClient::Goodbye {
+        reason: reasons::FOLDER_GONE.into(),
+    })
+    .unwrap();
+    assert_eq!(sent, r#"{"t":"goodbye","reason":"folderGone"}"#);
+    assert_eq!(
+        serde_json::from_str::<Before>(&sent).unwrap(),
+        Before::Goodbye
+    );
+    let later = r#"{"t":"goodbye","reason":"somethingNew"}"#;
+    assert_eq!(
+        serde_json::from_str::<ToClient>(later).unwrap(),
+        ToClient::Goodbye {
+            reason: "somethingNew".into()
+        }
+    );
 }
 
 #[test]
@@ -1434,6 +1666,7 @@ fn shapes_text() -> String {
         declared: BTreeMap::new(),
     };
     requests::visit_shapes(&mut visit);
+    requests::visit_event_shapes(&mut visit);
     // `stringify!` spaces tokens as the compiler sees fit: only the tokens count.
     let mut text = requests::SHAPES_TEXT
         .iter()
@@ -1476,13 +1709,16 @@ fn fingerprint(text: &str) -> String {
 /// answer), add a line with the next version and raise `PROTOCOL`; if it changed or took
 /// away something, or added a value to an enum in an answer, raise `MIN_SERVED` too (see
 /// `super::PROTOCOL`).
-const SHAPES: &[(u32, &str)] = &[(1, "c38285e5f1696549")];
+const SHAPES: &[(u32, &str)] = &[(1, "fc443d8358489ec8")];
 
 #[test]
 fn the_shapes_another_computer_reads_are_those_of_the_protocol_version() {
     let text = shapes_text();
     assert!(text.contains("RepositoryOverview: "), "{text}");
     assert!(text.contains("CommitAvatarAsk: "), "{text}");
+    assert!(text.contains("ChangeBatch: "), "{text}");
+    assert!(text.contains("RecordsChanged: "), "{text}");
+    assert!(text.contains("Topic: "), "{text}");
     let (version, expected) = SHAPES.last().unwrap();
     assert_eq!(*version, PROTOCOL);
     assert_eq!(

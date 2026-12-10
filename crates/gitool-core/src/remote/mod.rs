@@ -20,6 +20,9 @@
 //! stderr, so a stray print or a child that inherits them can only reach stderr.
 
 pub mod client;
+pub mod daemon;
+#[cfg(test)]
+mod daemon_tests;
 mod dispatch;
 pub mod frame;
 pub mod helper;
@@ -55,4 +58,15 @@ pub const HELPER_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[must_use]
 pub fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Writes one line of the helper's log to stderr, ignoring a failure: stderr may be a pipe
+/// whose reader left, where `eprintln!` would panic.
+pub(crate) fn log(line: &str) {
+    use std::io::Write as _;
+    // The test harness captures only the print macros: unit tests would show every line.
+    if cfg!(test) {
+        return;
+    }
+    let _ = writeln!(std::io::stderr().lock(), "gitool-helper: {line}");
 }

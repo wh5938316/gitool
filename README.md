@@ -840,8 +840,14 @@ speaks the protocol of `crates/gitool-core/src/remote` on stdin and stdout, whic
 protocol alone: it takes them before anything else and points its own at `/dev/null` and
 stderr, where it logs. It answers only the requests in `remote/requests.rs`, through `Served`.
 Its data (a database of the app's schema, `avatars.json`, a random `machine-id`,
-`helper.lock`) lives in `data` next to the program, created readable by its owner only, or in
-`--data-dir` or `$GITOOL_DATA_DIR`; one helper at a time uses it. `gitool-helper version`
+`helper.lock`) lives in `data` next to the program, or in `--data-dir` or `$GITOOL_DATA_DIR`;
+one helper at a time uses it. A missing data folder is created readable by its owner only (the
+folders above it as usual); an existing one must be the user's own and closed to others, and
+is refused otherwise, never changed (exit code 78); in offline mode it must lie under the
+temporary folder. A client may ask the helper to stop (`shutdown`); every connection then gets
+a goodbye with the reason as its last message. `remote/daemon.rs` keeps the connections of a
+helper that serves several at once over one machine (tested in process; no command starts it
+yet). `gitool-helper version`
 prints its version, the protocols it serves and its platform. Do not run `serve` by hand:
 tests start it with an emptied environment, `GITOOL_SELFTEST` and a temporary data folder
 (`crates/gitool-core/tests/helper_process.rs`; `GITOOL_HELPER_BIN` points them at another

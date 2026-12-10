@@ -1,6 +1,6 @@
-//! The machine's two listeners (the watcher's reports and the scan status), taken once and
-//! handed on to every subscriber: one per subscription of a connection now, several
-//! connections later. A subscriber is offered each event as JSON text and must not wait; one
+//! The machine's three listeners (the watcher's reports, the scan status, changes to the
+//! records), taken once and handed on to every subscriber: one per subscription of each
+//! connection. A subscriber is offered each event as JSON text and must not wait; one
 //! that does not keep up drops what it holds and says so ([`EventQueue`]).
 
 use std::collections::VecDeque;
@@ -52,7 +52,7 @@ pub struct Hub {
 }
 
 impl Hub {
-    /// Takes `served`'s two listeners (in place of any set before).
+    /// Takes `served`'s three listeners (in place of any set before).
     #[must_use]
     pub fn new(served: &Served) -> Self {
         let hub = Self::detached();
@@ -60,6 +60,8 @@ impl Hub {
         served.listen_changes(move |batch| inner.publish(Topic::Changes, &batch));
         let inner = Arc::clone(&hub.inner);
         served.listen_scan_status(move |status| inner.publish(Topic::ScanStatus, status));
+        let inner = Arc::clone(&hub.inner);
+        served.listen_records(move |change| inner.publish(Topic::Records, &change));
         hub
     }
 

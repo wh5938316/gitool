@@ -72,9 +72,12 @@ fn under_temporary(path: &Path) -> bool {
     let Ok(canonical) = path.canonicalize() else {
         return false;
     };
-    temporary_roots()
-        .iter()
-        .any(|root| canonical.starts_with(root))
+    under_temporary_resolved(&canonical)
+}
+
+/// Whether `path`, already resolved, lies under a temporary folder.
+fn under_temporary_resolved(path: &Path) -> bool {
+    temporary_roots().iter().any(|root| path.starts_with(root))
 }
 
 /// Refuses, in offline mode, a gh that does not live under a temporary folder: there it can
@@ -90,6 +93,43 @@ pub(crate) fn check_gh(program: &Path) -> Result<(), String> {
         "offline mode (a test or self-test) runs no gh outside the temporary folder, and {} is not in it",
         program.display()
     ))
+}
+
+/// Refuses, in offline mode, a helper's data folder outside a temporary folder: a test never
+/// touches real data. The folder need not exist yet (its nearest existing parent is checked).
+///
+/// # Errors
+/// The folder is not under a temporary folder.
+pub fn check_data_dir(dir: &Path) -> Result<(), String> {
+    if !active() {
+        return Ok(());
+    }
+    let refused = || {
+        format!(
+            "offline mode (a test or self-test) keeps a helper's data only under the temporary folder, and {} is not in it",
+            dir.display()
+        )
+    };
+    let absolute = std::path::absolute(dir).map_err(|_| refused())?;
+    // The part that exists is resolved; the rest must be plain names (a `..` has none).
+    let mut existing = absolute.as_path();
+    let mut rest = Vec::new();
+    while !existing.exists() {
+        let (Some(parent), Some(name)) = (existing.parent(), existing.file_name()) else {
+            return Err(refused());
+        };
+        rest.push(name);
+        existing = parent;
+    }
+    let mut whole = existing.canonicalize().map_err(|_| refused())?;
+    for name in rest.iter().rev() {
+        whole.push(name);
+    }
+    if under_temporary_resolved(&whole) {
+        Ok(())
+    } else {
+        Err(refused())
+    }
 }
 
 /// Refuses, in offline mode, to change a repository outside a temporary folder.

@@ -11,7 +11,7 @@ use std::any::Any;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufReader, Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -25,6 +25,7 @@ use super::requests::{BytesRequest, Request, StreamRequest, Topic};
 use super::{CLIENT_MAGIC, HELPER_MAGIC, MIN_SPOKEN, PROTOCOL};
 use crate::avatars::{self, CommitAvatar, CommitAvatarAnswer};
 use crate::guard;
+use crate::machine::RecordsChanged;
 use crate::sessions::ScanStatus;
 use crate::watch::ChangeBatch;
 
@@ -44,6 +45,9 @@ pub struct Gone {
     pub status: Option<ExitStatus>,
     /// The end of its stderr (untrusted text), when this client started it.
     pub stderr: String,
+    /// Why the helper ended the connection, when it said so first ([`ToClient::Goodbye`];
+    /// untrusted text, one of [`super::message::reasons`] from a helper of this build).
+    pub goodbye: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -108,6 +112,19 @@ struct Shared {
     stderr: Mutex<Tail>,
     child: Mutex<Option<Child>>,
     status: Mutex<Option<ExitStatus>>,
+    goodbye: Mutex<Option<String>>,
+}
+
+impl Shared {
+    fn new(child: Option<Child>) -> Arc<Self> {
+        Arc::new(Self {
+            routes: Mutex::new(Routes::default()),
+            stderr: Mutex::new(Tail::default()),
+            child: Mutex::new(child),
+            status: Mutex::new(None),
+            goodbye: Mutex::new(None),
+        })
+    }
 }
 
 impl Shared {
@@ -116,7 +133,26 @@ impl Shared {
         ClientError::Gone(Gone {
             status,
             stderr: locked(&self.stderr).text(),
+            goodbye: locked(&self.goodbye).clone(),
         })
+    }
+
+    /// Writing failed: how the connection ended, as the reader saw it once it read to the end
+    /// (waiting at most `within`), so that a goodbye the helper sent first is not lost (on Linux
+    /// a helper that stops reading makes writing fail at once).
+    fn ending(&self, within: Duration) -> ClientError {
+        let deadline = Instant::now() + within;
+        loop {
+            if let Some(ended) = locked(&self.routes).ended.clone() {
+                return ended;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.reap(within);
+        self.gone()
     }
 
     /// Waits a little for the helper this client started, for how it ended.
@@ -167,6 +203,9 @@ pub struct Client {
 pub enum Event {
     Changes(ChangeBatch),
     ScanStatus(ScanStatus),
+    /// Which kind of record changed; [`crate::machine::RecordKind::Other`] (a kind this build
+    /// does not know): read everything again.
+    Records(RecordsChanged),
     /// Events were dropped: read everything again.
     Lost,
 }
@@ -183,13 +222,7 @@ impl Client {
         app: &str,
         window: u64,
     ) -> Result<Self, ClientError> {
-        let shared = Arc::new(Shared {
-            routes: Mutex::new(Routes::default()),
-            stderr: Mutex::new(Tail::default()),
-            child: Mutex::new(None),
-            status: Mutex::new(None),
-        });
-        Self::handshake(shared, reader, writer, app, window)
+        Self::handshake(Shared::new(None), reader, writer, app, window)
     }
 
     /// Starts `command` (the helper, with its arguments and environment already set) with
@@ -198,7 +231,20 @@ impl Client {
     ///
     /// # Errors
     /// As [`Client::connect`], and a helper that cannot be started.
-    pub fn spawn(mut command: Command, app: &str, window: u64) -> Result<Self, ClientError> {
+    pub fn spawn(command: Command, app: &str, window: u64) -> Result<Self, ClientError> {
+        Self::spawn_within(command, app, window, limits::CLIENT_HANDSHAKE)
+    }
+
+    /// [`Client::spawn`], killing the helper when no welcome came within `patience`.
+    ///
+    /// # Errors
+    /// As [`Client::spawn`].
+    pub fn spawn_within(
+        mut command: Command,
+        app: &str,
+        window: u64,
+        patience: Duration,
+    ) -> Result<Self, ClientError> {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -212,12 +258,26 @@ impl Client {
             let _ = child.wait();
             return Err(ClientError::Unsent("the helper's streams".into()));
         };
-        let shared = Arc::new(Shared {
-            routes: Mutex::new(Routes::default()),
-            stderr: Mutex::new(Tail::default()),
-            child: Mutex::new(Some(child)),
-            status: Mutex::new(None),
-        });
+        let shared = Shared::new(Some(child));
+        let shaken = Arc::new(AtomicBool::new(false));
+        let (watching, waiting) = (Arc::downgrade(&shared), Arc::clone(&shaken));
+        let _ = std::thread::Builder::new()
+            .name("gitool helper handshake".into())
+            .spawn(move || {
+                let deadline = Instant::now() + patience;
+                while Instant::now() < deadline {
+                    if waiting.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                if !waiting.load(Ordering::SeqCst)
+                    && let Some(shared) = watching.upgrade()
+                    && let Some(process) = locked(&shared.child).as_mut()
+                {
+                    let _ = process.kill();
+                }
+            });
         let draining = Arc::clone(&shared);
         let _ = std::thread::Builder::new()
             .name("gitool helper stderr".into())
@@ -231,6 +291,7 @@ impl Client {
                 }
             });
         let result = Self::handshake(Arc::clone(&shared), output, input, app, window);
+        shaken.store(true, Ordering::SeqCst);
         if let Err(error) = &result {
             shared.reap(EXIT_WAIT);
             let mut child = locked(&shared.child);
@@ -366,10 +427,8 @@ impl Client {
         let Some(writer) = writer.as_mut() else {
             return Err(ClientError::Unsent("the connection is closed".into()));
         };
-        frame::write_all(writer, &frame::frames(Kind::Json, id, &bytes)).map_err(|_| {
-            self.shared.reap(EXIT_WAIT);
-            self.shared.gone()
-        })
+        frame::write_all(writer, &frame::frames(Kind::Json, id, &bytes))
+            .map_err(|_| self.shared.ending(EXIT_WAIT))
     }
 
     fn start(
@@ -598,6 +657,7 @@ impl Subscription<'_> {
                     Topic::ScanStatus => {
                         Event::ScanStatus(serde_json::from_value(value).map_err(bad)?)
                     }
+                    Topic::Records => Event::Records(serde_json::from_value(value).map_err(bad)?),
                 }))
             }
             other => {
@@ -698,7 +758,10 @@ fn read_loop(shared: &Arc<Shared>, mut reader: BufReader<impl Read>) {
         if id == 0 {
             match message {
                 ToClient::Fatal(failure) => break Some(failure.code),
-                ToClient::Goodbye => continue,
+                ToClient::Goodbye { reason } => {
+                    *locked(&shared.goodbye) = Some(reason);
+                    continue;
+                }
                 _ => break Some(codes::BAD_MESSAGE.to_owned()),
             }
         }

@@ -102,6 +102,46 @@ pub struct Machine {
 }
 
 type ChangeSink = Box<dyn Fn(ChangeBatch) + Send + Sync>;
+type RecordSink = Box<dyn Fn(RecordsChanged) + Send + Sync>;
+
+/// Which kind of record a change touched (see [`Machine::listen_records`]): whoever shows them
+/// reads that kind again. Not exported to the page (only another computer reads it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RecordKind {
+    /// Registered, archived, restored or deleted repositories.
+    Repositories,
+    /// Notes on branches.
+    Notes,
+    /// Sessions placed on a branch by hand, or let go.
+    Bindings,
+    /// The folders scanned for session records.
+    SessionRoots,
+    /// A kind this build does not know (one added later): read everything again. Never sent.
+    #[ts(skip)]
+    Other,
+}
+
+// By hand, not `#[serde(other)]`: ts-rs does not read that attribute.
+impl<'de> serde::Deserialize<'de> for RecordKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        Ok(match name.as_str() {
+            "repositories" => Self::Repositories,
+            "notes" => Self::Notes,
+            "bindings" => Self::Bindings,
+            "sessionRoots" => Self::SessionRoots,
+            _ => Self::Other,
+        })
+    }
+}
+
+/// A change to what a person chose or wrote, as [`Machine::listen_records`] reports it: only
+/// which kind, never what changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+pub struct RecordsChanged {
+    pub kind: RecordKind,
+}
 
 /// Where the watcher's reports go: the one listener (a second one replaces the first), and
 /// whether the environment changed after startup, so that a listener set after that change
@@ -135,6 +175,8 @@ struct Inner {
     runs: Mutex<HashMap<u32, Cancel>>,
     /// The operations running now, which a restart waits for.
     gate: gate::Gate,
+    /// The one listener of changes to the records (see [`Machine::listen_records`]).
+    records: Mutex<Option<RecordSink>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -182,6 +224,7 @@ impl Machine {
                 pull_requests: PullRequestCache::default(),
                 runs: Mutex::new(HashMap::new()),
                 gate: gate::Gate::default(),
+                records: Mutex::new(None),
             }),
         };
         match config.environment {
@@ -253,6 +296,14 @@ impl Machine {
         self.inner.sessions.set_listener(sink);
     }
 
+    /// Reports each change made through [`Machine::bookkeeping`] (repositories, notes, sessions
+    /// placed by hand, scan roots; not the paths of git and gh) to `sink`, from now on, in place
+    /// of the listener set before: for another computer that shows the same records. `sink` is
+    /// called on the thread that made the change and must not wait. The app sets none.
+    pub fn listen_records(&self, sink: impl Fn(RecordsChanged) + Send + Sync + 'static) {
+        *locked(&self.inner.records) = Some(Box::new(sink));
+    }
+
     /// Holds the operations that change repositories, for a restart: none may be running (they
     /// are named otherwise), and none starts until the result is dropped (one asked for
     /// meanwhile waits). Watching can only be stopped through the result.
@@ -298,6 +349,13 @@ impl Machine {
 }
 
 impl Inner {
+    /// Tells the listener of the records, if any, that `kind` changed.
+    fn records_changed(&self, kind: RecordKind) {
+        if let Some(sink) = locked(&self.records).as_ref() {
+            sink(RecordsChanged { kind });
+        }
+    }
+
     fn store(&self) -> Result<Arc<Mutex<Store>>, String> {
         self.store
             .get_or_init(|| {

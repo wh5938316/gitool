@@ -57,6 +57,9 @@ pub enum Topic {
     Changes,
     /// The session indexer's state whenever it changes ([`crate::sessions::ScanStatus`]).
     ScanStatus,
+    /// Which kind of record a change through any connection touched
+    /// ([`crate::machine::RecordsChanged`]): read that kind again.
+    Records,
 }
 
 impl Topic {
@@ -65,12 +68,22 @@ impl Topic {
         match self {
             Self::Changes => "changes",
             Self::ScanStatus => "scanStatus",
+            Self::Records => "records",
         }
     }
 }
 
 /// Every topic, as the welcome lists them.
-pub const TOPICS: [Topic; 2] = [Topic::Changes, Topic::ScanStatus];
+pub const TOPICS: [Topic; 3] = [Topic::Changes, Topic::ScanStatus, Topic::Records];
+
+/// Hands the type of each topic's events to `visitor`, for the shape test.
+#[cfg(test)]
+pub(super) fn visit_event_shapes(visitor: &mut impl ts_rs::TypeVisitor) {
+    visitor.visit::<Topic>();
+    visitor.visit::<crate::watch::ChangeBatch>();
+    visitor.visit::<crate::sessions::ScanStatus>();
+    visitor.visit::<crate::machine::RecordsChanged>();
+}
 
 macro_rules! class_of {
     (json) => {
@@ -194,6 +207,9 @@ asks! {
     ToolsReport = "toolsReport", since 1, json {} -> crate::tools::ToolsReport;
     /// Someone looks: sessions are scanned when the schedule says so.
     Focused = "focused", since 1, json {} -> ();
+    /// Stops the helper, after this answer: every connection is told why and closed. Any
+    /// connection may ask (they are all the same user's); an app's page must never reach it.
+    Shutdown = "shutdown", since 1, json {} -> ();
 
     /// Read in the repository's registered folder, never in a checkout.
     CommitPage = "commitPage", since 1, json {
@@ -380,6 +396,7 @@ impl Ask {
             | Self::SessionRoots(_)
             | Self::ToolsReport(_)
             | Self::Focused(_)
+            | Self::Shutdown(_)
             | Self::Subscribe(_)
             | Self::ArchiveRepository(_)
             | Self::RestoreRepository(_)

@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak, mpsc};
 use std::time::Instant;
 
@@ -23,7 +23,9 @@ use super::dispatch::{self, Out};
 use super::frame::{self, Assembler, FrameError, Kind};
 use super::hub::{EventQueue, Hub, Queued, Subscriber, Subscription};
 use super::limits;
-use super::message::{Failure, Hello, Refusal, ToClient, ToHelper, Versions, Welcome, codes};
+use super::message::{
+    Failure, Hello, Refusal, ToClient, ToHelper, Versions, Welcome, codes, reasons,
+};
 use super::requests::{self, Ask, Class};
 use super::{CLIENT_MAGIC, HELPER_MAGIC, HELPER_VERSION, MIN_SERVED, PROTOCOL};
 use crate::machine::Served;
@@ -151,15 +153,154 @@ pub enum Ending {
     WriterGone,
     /// The client broke the protocol: the fatal error's code (it was sent).
     Fatal(&'static str),
+    /// The helper ended the connection on its own account ([`Farewell`]): the goodbye's reason
+    /// (it was sent, unless the client had left).
+    Farewell(&'static str),
+}
+
+/// Ends one connection on the helper's own account: no request is taken any more, those under
+/// way are stopped, and a goodbye with the reason is the last message.
+#[derive(Default)]
+pub struct Farewell {
+    reason: Mutex<Option<&'static str>>,
+    wake: Mutex<Option<Box<dyn Fn() + Send>>>,
+}
+
+impl Farewell {
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// What makes the connection's reader stop waiting (shutting down the reading side of its
+    /// socket); called at once when the farewell was said already.
+    pub fn on_say(&self, wake: impl Fn() + Send + 'static) {
+        // Kept before looking, so that a farewell said meanwhile wakes it (perhaps twice).
+        *locked(&self.wake) = Some(Box::new(wake));
+        if self.said().is_some()
+            && let Some(wake) = locked(&self.wake).as_ref()
+        {
+            wake();
+        }
+    }
+
+    /// Ends the connection with `reason` (one of [`reasons`]); the first reason stands.
+    pub fn say(&self, reason: &'static str) {
+        locked(&self.reason).get_or_insert(reason);
+        if let Some(wake) = locked(&self.wake).as_ref() {
+            wake();
+        }
+    }
+
+    #[must_use]
+    pub fn said(&self) -> Option<&'static str> {
+        *locked(&self.reason)
+    }
+}
+
+/// How many requests may be answered at once; shared by every connection of a process.
+pub struct Permits {
+    free: Mutex<usize>,
+    freed: Condvar,
+    size: usize,
+}
+
+impl Permits {
+    #[must_use]
+    pub fn new(size: usize) -> Arc<Self> {
+        Arc::new(Self {
+            free: Mutex::new(size),
+            freed: Condvar::new(),
+            size,
+        })
+    }
+
+    /// Waits for a permit; it is given back when the result is dropped.
+    #[must_use]
+    pub fn take(self: &Arc<Self>) -> Permit {
+        let mut free = locked(&self.free);
+        while *free == 0 {
+            free = self
+                .freed
+                .wait(free)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *free -= 1;
+        Permit(Arc::clone(self))
+    }
+
+    /// Permits taken now.
+    #[must_use]
+    pub fn in_use(&self) -> usize {
+        self.size - *locked(&self.free)
+    }
+}
+
+/// See [`Permits::take`].
+pub struct Permit(Arc<Permits>);
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        *locked(&self.0.free) += 1;
+        self.0.freed.notify_one();
+    }
+}
+
+/// What one connection shares with whatever runs it ([`serve`]).
+#[derive(Clone)]
+pub struct Session {
+    /// Ends this connection on the helper's own account.
+    pub farewell: Arc<Farewell>,
+    /// When a frame last came from the client: milliseconds since `epoch`.
+    pub heard: Arc<AtomicU64>,
+    pub epoch: Instant,
+    /// Requests answered at once, by all the process's connections together.
+    pub permits: Arc<Permits>,
+    /// Called once writing to the client failed (it left, or took nothing for too long), so
+    /// that reading stops too: a resident helper shuts the socket down here.
+    pub writer_gone: Arc<dyn Fn() + Send + Sync>,
+    /// Called when a client asked the helper to stop ([`requests::Shutdown`]), once that
+    /// request was answered.
+    pub shutdown: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Session {
+    /// The one connection of its process (`gitool-helper serve`): asked to stop, it ends.
+    #[must_use]
+    pub fn alone() -> Self {
+        let farewell = Farewell::new();
+        let ending = Arc::clone(&farewell);
+        Self {
+            farewell,
+            heard: Arc::new(AtomicU64::new(0)),
+            epoch: Instant::now(),
+            permits: Permits::new(limits::MACHINE_WORKERS),
+            writer_gone: Arc::new(|| {}),
+            shutdown: Arc::new(move || ending.say(reasons::STOPPING)),
+        }
+    }
+
+    fn hear(&self) {
+        let now = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.heard.store(now, Ordering::Relaxed);
+    }
 }
 
 /// What waits to be written.
 struct OutState {
     control: VecDeque<Vec<Vec<u8>>>,
+    /// Bytes in `control`, held to [`limits::QUEUED_BYTES`].
+    control_bytes: usize,
     events: BTreeMap<u32, EventQueue>,
     data: VecDeque<Vec<Vec<u8>>>,
+    /// Written after everything else, once closed: the goodbye.
+    last: Option<Vec<Vec<u8>>>,
     closed: bool,
     gone: bool,
+}
+
+fn size(frames: &[Vec<u8>]) -> usize {
+    frames.iter().map(Vec::len).sum()
 }
 
 struct Outbox {
@@ -172,8 +313,10 @@ impl Outbox {
         Self {
             state: Mutex::new(OutState {
                 control: VecDeque::new(),
+                control_bytes: 0,
                 events: BTreeMap::new(),
                 data: VecDeque::new(),
+                last: None,
                 closed: false,
                 gone: false,
             }),
@@ -188,14 +331,27 @@ impl Outbox {
     }
 
     fn control(&self, frames: Vec<Vec<u8>>) {
+        let bytes = size(&frames);
         let mut state = locked(&self.state);
-        while state.control.len() >= limits::WRITE_QUEUE && !state.gone {
+        // One message always fits, however large (it is within the message limit).
+        while !state.gone
+            && !state.control.is_empty()
+            && (state.control.len() >= limits::WRITE_QUEUE
+                || state.control_bytes + bytes > limits::QUEUED_BYTES)
+        {
             state = self.wait(state);
         }
         if !state.gone {
             state.control.push_back(frames);
+            state.control_bytes += bytes;
             self.changed.notify_all();
         }
+    }
+
+    /// Sets what is written last, once everything else was and the box is closed.
+    fn last(&self, frames: Vec<Vec<u8>>) {
+        locked(&self.state).last = Some(frames);
+        self.changed.notify_all();
     }
 
     fn data(&self, frames: Vec<Vec<u8>>) {
@@ -241,6 +397,8 @@ impl Outbox {
         let mut state = locked(&self.state);
         state.gone = true;
         state.control.clear();
+        state.control_bytes = 0;
+        state.last = None;
         state.events.clear();
         state.data.clear();
         self.changed.notify_all();
@@ -254,6 +412,7 @@ impl Outbox {
                 return None;
             }
             if let Some(frames) = state.control.pop_front() {
+                state.control_bytes -= size(&frames);
                 self.changed.notify_all();
                 return Some(frames);
             }
@@ -276,7 +435,7 @@ impl Outbox {
                 return Some(frames);
             }
             if state.closed {
-                return None;
+                return state.last.take();
             }
             state = self.wait(state);
         }
@@ -381,6 +540,7 @@ struct Conn {
     jobs: Mutex<Jobs>,
     jobs_changed: Condvar,
     agreed: Agreed,
+    session: Session,
 }
 
 impl Conn {
@@ -393,6 +553,8 @@ impl Conn {
     /// Sends a request's last message (after its raw bytes, when it has any) and forgets it.
     fn finish(&self, id: u32, class: Class, message: &ToClient) {
         locked(&self.flights).remove(&id);
+        // Before the last message goes: a client may use the id again as soon as it has it.
+        self.credits.close(id);
         let frames = message_frames(id, message).unwrap_or_else(|| {
             frame::frames(
                 Kind::Json,
@@ -411,23 +573,27 @@ impl Conn {
             Class::Bytes | Class::Stream => self.out.data(frames),
             Class::Json | Class::Subscribe => self.out.control(frames),
         }
-        self.credits.close(id);
     }
 
     fn execute(&self, served: &Served, id: u32, ask: Ask, stop: &AtomicBool) {
         let (class, kind) = (ask.class(), ask.kind());
+        // A patch stream waits for credit as long as its reader takes: it holds no permit.
+        let permit = (class != Class::Stream).then(|| self.session.permits.take());
         let mut out = Bytes {
             conn: self,
             id,
             stop,
+            permit,
         };
         let result = catch_unwind(AssertUnwindSafe(|| dispatch::run(served, ask, &mut out)));
+        // Given back before the answer is queued, which waits when the client reads nothing.
+        drop(out);
         let message = match result {
             _ if stop.load(Ordering::SeqCst) => ToClient::Cancelled,
             Ok(Ok(value)) => ToClient::Answer { value },
             Ok(Err(failure)) => ToClient::Failed(failure),
             Err(_) => {
-                eprintln!("gitool-helper: answering a request ({kind}) panicked");
+                super::log(&format!("answering a request ({kind}) panicked"));
                 ToClient::Failed(Failure::new(
                     codes::INTERNAL,
                     "the helper failed while answering",
@@ -471,6 +637,9 @@ impl Conn {
         if id == 0 {
             return self.fail(0, codes::BAD_REQUEST, "a request needs an id other than 0");
         }
+        if self.session.farewell.said().is_some() {
+            return self.fail(id, codes::STOPPING, "the helper is ending this connection");
+        }
         {
             let flights = locked(&self.flights);
             if flights.contains_key(&id) {
@@ -496,6 +665,12 @@ impl Conn {
         };
         let stop = Arc::new(AtomicBool::new(false));
         match ask {
+            Ask::Shutdown(_) => {
+                if let Some(frames) = message_frames(id, &ToClient::Answer { value: Value::Null }) {
+                    self.out.control(frames);
+                }
+                (self.session.shutdown)();
+            }
             Ask::Subscribe(subscribe) => {
                 self.out.open_events(id);
                 let subscriber: Arc<dyn Subscriber> = Arc::new(Sink {
@@ -622,10 +797,13 @@ struct Bytes<'a> {
     conn: &'a Conn,
     id: u32,
     stop: &'a AtomicBool,
+    /// Held while the bytes are made, given back before waiting for credit.
+    permit: Option<Permit>,
 }
 
 impl Out for Bytes<'_> {
     fn block(&mut self, bytes: &[u8]) -> bool {
+        self.permit = None;
         if bytes.is_empty() {
             if self.stop.load(Ordering::SeqCst) {
                 return false;
@@ -678,7 +856,14 @@ impl Subscriber for Sink {
 /// [`read_hello`], [`agree`], [`welcome`]). Returns once everything under way was stopped and
 /// waited for (at most [`limits::EXIT_GRACE`]) and what was queued was written (as long again
 /// at most); threads that still run then are left to the caller, which ends the process.
-pub fn serve<R, W>(reader: R, writer: W, agreed: Agreed, served: &Served, hub: &Hub) -> Ending
+pub fn serve<R, W>(
+    reader: R,
+    writer: W,
+    agreed: Agreed,
+    served: &Served,
+    hub: &Hub,
+    session: &Session,
+) -> Ending
 where
     R: Read,
     W: Write + Send + 'static,
@@ -693,6 +878,7 @@ where
         jobs: Mutex::new(Jobs::default()),
         jobs_changed: Condvar::new(),
         agreed,
+        session: session.clone(),
     });
     let (written, done) = mpsc::channel::<()>();
     let writing = Arc::clone(&conn);
@@ -704,6 +890,7 @@ where
                 if frame::write_all(&mut writer, &frames).is_err() {
                     writing.out.gone();
                     writing.credits.stop_all();
+                    (writing.session.writer_gone)();
                     break;
                 }
             }
@@ -720,14 +907,25 @@ where
             .spawn(move || conn.work(&served));
     }
 
-    let ending = read_loop(&conn, reader, served, hub);
+    let mut ending = read_loop(&conn, reader, served, hub);
     if let Ending::Fatal(code) = &ending {
-        eprintln!("gitool-helper: the connection broke the protocol ({code})");
+        super::log(&format!("the connection broke the protocol ({code})"));
     }
     conn.wind_down();
+    if let Some(reason) = session.farewell.said()
+        && !matches!(ending, Ending::Fatal(_))
+    {
+        let goodbye = ToClient::Goodbye {
+            reason: reason.to_owned(),
+        };
+        if let Some(frames) = message_frames(0, &goodbye) {
+            conn.out.last(frames);
+        }
+        ending = Ending::Farewell(reason);
+    }
     conn.out.close();
     let _ = done.recv_timeout(limits::EXIT_GRACE);
-    if conn.out.is_gone() && ending == Ending::Closed {
+    if conn.out.is_gone() && matches!(ending, Ending::Closed) {
         return Ending::WriterGone;
     }
     ending
@@ -748,6 +946,7 @@ fn read_loop(conn: &Arc<Conn>, reader: impl Read, served: &Served, hub: &Hub) ->
             Ok(None) | Err(FrameError::Io(_)) => return Ending::Closed,
             Err(error) => return fatal(codes::BAD_FRAME, &error.to_string()),
         };
+        conn.session.hear();
         if conn.out.is_gone() {
             return Ending::WriterGone;
         }
@@ -766,6 +965,9 @@ fn read_loop(conn: &Arc<Conn>, reader: impl Read, served: &Served, hub: &Hub) ->
             Ok(ToHelper::Credit { bytes }) => conn.credits.add(id, bytes),
             Ok(ToHelper::Hello(_)) => return fatal(codes::BAD_MESSAGE, "a second hello"),
             Err(_) => return fatal(codes::BAD_MESSAGE, "not a message of the protocol"),
+        }
+        if conn.session.farewell.said().is_some() {
+            return Ending::Closed;
         }
     }
 }

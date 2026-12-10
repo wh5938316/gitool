@@ -41,6 +41,27 @@ pub const PREAMBLE_NOISE: usize = 64 * KIB;
 /// How long the helper waits for the requests under way when the connection ends.
 pub const EXIT_GRACE: Duration = Duration::from_secs(3);
 
+/// Connections a resident helper serves at once.
+pub const CONNECTIONS: usize = 8;
+/// Handshakes under way at once in a resident helper (not yet counted as connections).
+pub const HANDSHAKES: usize = 16;
+/// Requests being answered at once by all of a process's connections together (patch streams,
+/// which wait for credit as long as their reader takes, are not counted).
+pub const MACHINE_WORKERS: usize = 16;
+/// Bytes of messages queued for one connection before those answering wait.
+pub const QUEUED_BYTES: usize = 64 * MIB;
+/// A connection that takes no byte for this long is closed.
+pub const WRITE_STALL: Duration = Duration::from_secs(60);
+/// How long a connection must have sent nothing to make room for a new one.
+pub const QUIET_BEFORE_EVICT: Duration = Duration::from_secs(120);
+/// How often a resident helper looks whether its data folder is still there.
+pub const FOLDER_CHECK: Duration = Duration::from_secs(1);
+/// Offline only (tests and self-tests): a resident helper with no connection for this long
+/// leaves. Never applies otherwise.
+pub const IDLE_EXIT_OFFLINE: Duration = Duration::from_secs(20);
+/// How long a client waits for the welcome of a helper it started.
+pub const CLIENT_HANDSHAKE: Duration = Duration::from_secs(30);
+
 /// The credit of raw bytes a request starts with is the client's `window`, kept between these.
 pub const WINDOW_MIN: u64 = 256 * KIB as u64;
 pub const WINDOW_MAX: u64 = 64 * MIB as u64;

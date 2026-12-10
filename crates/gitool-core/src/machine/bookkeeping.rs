@@ -10,7 +10,7 @@ use crate::store::BranchNote;
 use crate::tools::{self, Tool, ToolsReport};
 
 use super::reads::describe_roots;
-use super::{Inner, locked};
+use super::{Inner, RecordKind, locked};
 
 /// See the module comment. Holds no way to the machine's other methods.
 #[derive(Clone, Copy)]
@@ -33,6 +33,7 @@ impl<'a> Bookkeeping<'a> {
             .inner
             .with_store(|store| repository::add(store, path).map_err(|error| error.to_string()))?;
         self.inner.sync_watcher();
+        self.inner.records_changed(RecordKind::Repositories);
         Ok(added)
     }
 
@@ -48,6 +49,7 @@ impl<'a> Bookkeeping<'a> {
                 .map_err(|error| error.to_string())
         })?;
         self.inner.sync_watcher();
+        self.inner.records_changed(RecordKind::Repositories);
         Ok(archived)
     }
 
@@ -63,6 +65,7 @@ impl<'a> Bookkeeping<'a> {
                 .map_err(|error| error.to_string())
         })?;
         self.inner.sync_watcher();
+        self.inner.records_changed(RecordKind::Repositories);
         Ok(restored)
     }
 
@@ -78,6 +81,7 @@ impl<'a> Bookkeeping<'a> {
                 .map_err(|error| error.to_string())
         })?;
         self.inner.sync_watcher();
+        self.inner.records_changed(RecordKind::Repositories);
         Ok(())
     }
 
@@ -114,11 +118,13 @@ impl<'a> Bookkeeping<'a> {
         branch: &str,
         description: &str,
     ) -> Result<Option<BranchNote>, String> {
-        self.inner.with_store(|store| {
+        let note = self.inner.with_store(|store| {
             store
                 .set_branch_note(repository_id, branch, description)
                 .map_err(|error| error.to_string())
-        })
+        })?;
+        self.inner.records_changed(RecordKind::Notes);
+        Ok(note)
     }
 
     /// Assigns a session to a branch by hand; it then appears there and nowhere else.
@@ -134,7 +140,9 @@ impl<'a> Bookkeeping<'a> {
     ) -> Result<(), String> {
         self.inner.with_store(|store| {
             sessions::bind(store, session, repository_id, branch).map_err(|error| error.to_string())
-        })
+        })?;
+        self.inner.records_changed(RecordKind::Bindings);
+        Ok(())
     }
 
     /// Lets a session be placed by its directories and branches again.
@@ -142,8 +150,11 @@ impl<'a> Bookkeeping<'a> {
     /// # Errors
     /// Fails when the database cannot be written.
     pub fn unbind_session(self, session: i64) -> Result<(), String> {
-        self.inner
-            .with_store(|store| sessions::unbind(store, session).map_err(|error| error.to_string()))
+        self.inner.with_store(|store| {
+            sessions::unbind(store, session).map_err(|error| error.to_string())
+        })?;
+        self.inner.records_changed(RecordKind::Bindings);
+        Ok(())
     }
 
     /// Chooses the folders scanned for session records; `None` goes back to the defaults.
@@ -157,9 +168,11 @@ impl<'a> Bookkeeping<'a> {
         self,
         roots: Option<Vec<SessionRoot>>,
     ) -> Result<SessionRoots, String> {
-        self.inner.with_store(|store| {
+        let described = self.inner.with_store(|store| {
             sessions::set_roots(store, roots).map_err(|error| error.to_string())?;
             describe_roots(store, &self.inner.home)
-        })
+        })?;
+        self.inner.records_changed(RecordKind::SessionRoots);
+        Ok(described)
     }
 }

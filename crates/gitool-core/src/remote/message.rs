@@ -62,8 +62,10 @@ pub enum ToClient {
     },
     /// The connection breaks the protocol, on id 0; the helper leaves.
     Fatal(Failure),
-    /// Kept for a helper that leaves on its own (a later step); never sent yet.
-    Goodbye,
+    /// The helper ends this connection on its own account, on id 0: the last message, before
+    /// the connection closes. `reason` is one of [`reasons`] (a string, so that one added later
+    /// does not break an older client's reading).
+    Goodbye { reason: String },
 }
 
 fn is_false(value: &bool) -> bool {
@@ -93,7 +95,8 @@ pub struct Welcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Refusal {
-    /// One of [`codes::HELPER_TOO_OLD`], [`codes::APP_TOO_OLD`], [`codes::BUSY_ELSEWHERE`].
+    /// One of [`codes::HELPER_TOO_OLD`], [`codes::APP_TOO_OLD`], [`codes::BUSY_ELSEWHERE`],
+    /// [`codes::TOO_MANY_CONNECTIONS`], [`codes::STOPPING`].
     pub code: String,
     pub helper: String,
     /// The protocol versions the helper serves.
@@ -139,6 +142,11 @@ pub mod codes {
     pub const HELPER_TOO_OLD: &str = "helperTooOld";
     pub const APP_TOO_OLD: &str = "appTooOld";
     pub const BUSY_ELSEWHERE: &str = "busyElsewhere";
+    /// A resident helper serves as many connections as it may, none of them quiet long enough
+    /// to make room.
+    pub const TOO_MANY_CONNECTIONS: &str = "tooManyConnections";
+    /// The helper is ending this connection or stopping: a refusal, or a request's failure.
+    pub const STOPPING: &str = "stopping";
     // The end of a connection.
     pub const BAD_PREAMBLE: &str = "badPreamble";
     pub const BAD_FRAME: &str = "badFrame";
@@ -161,4 +169,16 @@ pub fn negotiate(client: Versions, helper: Versions) -> Result<u32, &'static str
         return Err(codes::HELPER_TOO_OLD);
     }
     Ok(client.max.min(helper.max))
+}
+
+/// Why the helper ended a connection on its own account ([`ToClient::Goodbye`]).
+pub mod reasons {
+    /// The helper stops (a client asked it to).
+    pub const STOPPING: &str = "stopping";
+    /// The connection was quiet for long and made room for a new one.
+    pub const EVICTED: &str = "evicted";
+    /// Offline only (tests): the helper had no connection for a while and leaves.
+    pub const IDLE: &str = "idle";
+    /// The helper's data folder is gone.
+    pub const FOLDER_GONE: &str = "folderGone";
 }

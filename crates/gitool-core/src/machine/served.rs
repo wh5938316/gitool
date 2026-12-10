@@ -21,7 +21,7 @@ use crate::tools::ToolsReport;
 use crate::watch::{ChangeBatch, WatchStatus};
 use crate::worktree::{self, Location};
 
-use super::Machine;
+use super::{Machine, RecordsChanged};
 
 /// See the module comment.
 #[derive(Clone)]
@@ -177,6 +177,11 @@ impl Served {
     /// See [`Machine::listen_scan_status`]: the one listener of the machine.
     pub fn listen_scan_status(&self, sink: impl Fn(&ScanStatus) + Send + Sync + 'static) {
         self.machine.listen_scan_status(sink);
+    }
+
+    /// See [`Machine::listen_records`]: the one listener of the machine.
+    pub fn listen_records(&self, sink: impl Fn(RecordsChanged) + Send + Sync + 'static) {
+        self.machine.listen_records(sink);
     }
 
     /// A checkout of a registered repository, named by its key: its path exactly as git lists

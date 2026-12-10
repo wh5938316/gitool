@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::fd::AsFd;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +18,7 @@ use super::hub::Hub;
 use super::limits::{self, Limits};
 use super::message::{Welcome, codes};
 use super::requests::{KINDS, TOPICS};
-use super::server::{self, Ending, HelloError};
+use super::server::{self, Ending, HelloError, Session};
 use super::{HELPER_VERSION, MIN_SERVED, PROTOCOL, platform};
 use crate::guard;
 use crate::machine::{EnvironmentStart, Machine, MachineConfig, Served};
@@ -35,8 +35,11 @@ pub mod exit {
     pub const REFUSED: i32 = 3;
     /// The client broke the protocol, or never spoke it.
     pub const PROTOCOL: i32 = 4;
-    /// Something failed outside any request (a panic, a thread, the data folder).
+    /// Something failed outside any request (a panic, a thread, the machine).
     pub const SOFTWARE: i32 = 70;
+    /// The data folder is refused (another user's, open to others, or outside the temporary
+    /// folder in offline mode).
+    pub const CONFIG: i32 = 78;
 }
 
 /// The file only one helper at a time holds a lock on, in the data folder.
@@ -106,17 +109,54 @@ pub fn data_dir(
         .ok_or_else(|| "where the helper is installed is not known".to_owned())
 }
 
-/// Creates the data folder, readable by its owner only (a shared machine's other users must not
-/// read the list of repositories, notes and session titles), with any folder above it that is
-/// missing.
+/// Creates the data folder when it is missing, readable by its owner only (a shared machine's
+/// other users must not read the list of repositories, notes and session titles); a folder
+/// above it that is missing is created as the user's folders are, not closed. One that exists
+/// must be the user's own and closed to others ([`private_folder`]): it is refused otherwise,
+/// never changed. In offline mode it must lie under the temporary folder.
 ///
 /// # Errors
-/// As creating it.
-pub fn prepare_data_dir(dir: &Path) -> io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
+/// The words to say, for the folder refused or not created.
+pub fn prepare_data_dir(dir: &Path) -> Result<(), String> {
+    guard::check_data_dir(dir)?;
+    if let Some(parent) = dir.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create the folder above the data folder: {error}"))?;
+    }
+    match fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(format!("cannot create the data folder: {error}")),
+    }
+    private_folder(dir)
+}
+
+/// Refuses a folder that is not the user's own, or that others may enter: the helper keeps its
+/// data, its lock and (when resident) its socket there. Follows links, checking the folder they
+/// lead to (a data folder on another disk is a fair choice).
+///
+/// # Errors
+/// The words to say.
+pub fn private_folder(dir: &Path) -> Result<(), String> {
+    let metadata = fs::metadata(dir)
+        .map_err(|error| format!("cannot read the data folder {}: {error}", dir.display()))?;
+    if !metadata.is_dir() {
+        return Err(format!("{} is not a folder", dir.display()));
+    }
+    if metadata.uid() != rustix::process::getuid().as_raw() {
+        return Err(format!(
+            "the data folder {} belongs to another user; choose another with --data-dir",
+            dir.display()
+        ));
+    }
+    let mode = metadata.mode() & 0o777;
+    if mode & 0o077 != 0 {
+        return Err(format!(
+            "others may enter the data folder {} (mode {mode:04o}); make it 0700, or choose another with --data-dir",
+            dir.display()
+        ));
+    }
+    Ok(())
 }
 
 /// Locks the data folder for this helper; `None` when another one holds it. The lock lasts as
@@ -212,7 +252,7 @@ pub fn welcome(protocol: u32, machine: String, window: u64) -> Welcome {
 }
 
 fn log(line: &str) {
-    eprintln!("gitool-helper: {line}");
+    super::log(line);
 }
 
 /// Runs `command`; the process's exit code. `serve` takes over the standard streams.
@@ -258,8 +298,8 @@ fn serve(argument: Option<PathBuf>) -> i32 {
         }
     };
     if let Err(error) = prepare_data_dir(&dir) {
-        log(&format!("cannot create the data folder: {error}"));
-        return exit::SOFTWARE;
+        log(&error);
+        return exit::CONFIG;
     }
     let lock = match lock(&dir) {
         Ok(lock) => lock,
@@ -324,11 +364,15 @@ fn serve(argument: Option<PathBuf>) -> i32 {
     }
     shaken.store(true, Ordering::SeqCst);
 
-    let ending = server::serve(input, output, agreed, &served, &hub);
+    let ending = server::serve(input, output, agreed, &served, &hub, &Session::alone());
     drop(lock);
     match ending {
         Ending::Closed | Ending::WriterGone => {
             log("the client left");
+            exit::OK
+        }
+        Ending::Farewell(reason) => {
+            log(&format!("ended the connection ({reason})"));
             exit::OK
         }
         Ending::Fatal(_) => exit::PROTOCOL,
