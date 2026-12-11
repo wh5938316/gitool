@@ -4,6 +4,7 @@ import type { AnyRouter } from "@tanstack/react-router"
 import type { CommitsArgs } from "@/bench/commits-check"
 import { judgeRun, trackedChecks } from "@/bench/frames"
 import { holdMachineAsks, holdPreviews, watchCommitReads } from "@/bench/hold-still"
+import { playHover } from "@/bench/hover-play"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import { playPress, pressRules } from "@/bench/press-check"
 import {
@@ -241,6 +242,45 @@ function walkedToTheEnd() {
   }
 }
 
+/**
+ * `inside`'s page scrolled to its top, as the reader's own scroll (a wheel first): the page puts
+ * back any other.
+ */
+async function scrolledToTop(inside: HTMLElement) {
+  const view = inside.closest<HTMLElement>("[data-page-view]")
+  view?.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
+  view?.scrollTo({ top: 0 })
+  await waitFor("the page at its top", () => (view?.scrollTop ?? 0) === 0)
+}
+
+/**
+ * Takes `picture` with the pointer in `row`'s left padding, played from the stylesheets
+ * (hover-play.ts: the page cannot hover). What the hover gives the row is noted beside the
+ * pictures, and whether the real pointer was on it. (The picture's names stay at the call:
+ * tests/shots-states.test.ts reads them there.)
+ */
+async function whileHovered(row: HTMLElement, picture: () => Promise<void>) {
+  const next = walk.listed.shots[counters[scheme]]
+  const name = next === undefined ? "?" : `${next.page}-${next.state}`
+  const box = row.getBoundingClientRect()
+  const under = document.elementFromPoint(box.left + 4, box.top + box.height / 2)
+  if (under === null || !row.contains(under))
+    throw new Error(
+      `${name}: the row's padding is under ${under === null ? "nothing" : under.tagName}, not the row`
+    )
+  const reallyHovered = row.matches(":hover")
+  const stop = playHover(under)
+  try {
+    findings[`${scheme}RowHover:${name}`] = {
+      ground: getComputedStyle(row).backgroundColor,
+      reallyHovered,
+    }
+    await picture()
+  } finally {
+    stop()
+  }
+}
+
 /** Closes whatever popup is open, by Escape, and waits for it to go. */
 async function closePopups() {
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -300,6 +340,17 @@ async function mainPhase(router: AnyRouter, queryClient: QueryClient, args: Shot
     await branchesPages(router, args, sample)
     await detailPages(router, args, sample)
     await otherPages(router, args, sample)
+    // Last, so that the numbers of the others stay as they were.
+    log(`${scheme}: a branch's row under the pointer`)
+    await go(router, "/repos/$repoId", { repoId: String(sample) })
+    await element("the branch list", branchRow("feat/login"))
+    // The list's first row, at the top: the ground meets the card's top corners.
+    const firstRow = await element("the first row", "[data-branch-row]")
+    await scrolledToTop(firstRow)
+    await whileHovered(firstRow, () => snap("branches", "row-hover"))
+    // Each pass ends where it always did: the next one arrives at the list from elsewhere.
+    await go(router, "/archive")
+    await element("the empty archive", '[data-state="empty"]')
   }
 }
 
@@ -1319,6 +1370,34 @@ async function sessionsPhase(router: AnyRouter, queryClient: QueryClient, args: 
     await backend.sessionRootsSet(sample.roots)
     await queryClient.invalidateQueries({ queryKey: queryKeys.sessionRoots(HERE) })
     if (!(await inUse())) throw new Error("the sample's folders are not in use again")
+
+    // Last, so that the numbers of the others stay as they were. S9 opens (in a terminal): its
+    // row lights. In the drawer no card is around it: the ground fills the band between its lines.
+    // On the page, by checkout, a row in a card.
+    log(`${scheme}: a session's row under the pointer, in the drawer and on the page`)
+    await go(router, "/repos/$repoId", { repoId: app })
+    press(await element("feat/login's count", `${branchRow("feat/login")} [data-session-count]`))
+    const inTheDrawer = await element("S9 in the drawer", drawerRow(id(9)))
+    // The drawer slides in: the row is pictured where it comes to rest.
+    await animationsEnded()
+    await whileHovered(inTheDrawer, () => snap("sessions", "drawer-row-hover"))
+    await closePopups()
+    await waitFor("the drawer to close", () => one("[data-drawer]") === null, 5000)
+    await go(router, "/repos/$repoId/sessions", { repoId: app }, { view: "locations" })
+    await element(
+      "the locations view",
+      '[data-page="sessions"][data-view="locations"][data-state="ready"] [data-session-row]'
+    )
+    // The first row there whose name opens it (a long list draws only the rows near the window).
+    const onThePage = await element(
+      "a row that opens, on the page",
+      '[data-page="sessions"] [data-session-row]:has([data-row-primary])'
+    )
+    // In view, by the reader's own scroll (a wheel first) if it is not: the page puts back any
+    // other.
+    onThePage.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))
+    onThePage.scrollIntoView({ block: "nearest" })
+    await whileHovered(onThePage, () => snap("sessions-page", "row-hover"))
   }
 }
 
@@ -1701,6 +1780,28 @@ async function commitsPhase(router: AnyRouter, queryClient: QueryClient, args: S
     press(await element("the message's fold", '[data-fold-toggle="commit-message"]'))
     await element("the message read", '[data-commit-message] [data-message-markdown="read"]')
     await snapCommits("markdown-message")
+
+    // Last, so that the numbers of the others stay as they were.
+    log(`${scheme}: a commit's row under the pointer`)
+    await commitsOf(router, repo, ledger.branch, "own")
+    // The ledger's own list, not the one before it (its part is "own" and read too).
+    await element(
+      "the ledger's own commits",
+      `[data-commit-part="own"] ${commitLink(ledger.paragraphs)}`
+    )
+    await waitFor("the commit's view to leave", () => one("[data-commit-view]") === null)
+    await waitFor("the faces' pictures", () => one("[data-face-waiting]") === null)
+    // The list's first row, at the top: the ground meets the card's top corners.
+    const firstRow = await element(
+      "the first commit's row",
+      '[data-commit-part="own"] [data-commit-row]'
+    )
+    await scrolledToTop(firstRow)
+    await whileHovered(firstRow, () => snapCommits("row-hover"))
+    // Each pass ends where it always did, on another branch's commit: the next one's first
+    // list is read afresh, not found already there.
+    await commitsOf(router, repo, shapes.branch, "own", shapes.feat)
+    await commitDiff(shapes.feat)
   }
 }
 

@@ -79,8 +79,10 @@ list (a branch's, or a checkout's on no branch), of the Commits tab and of a lis
 press anywhere that is not one of the row's own controls (its padding, the room between its
 parts, words and marks that only have a tooltip) is a press on its name, which opens
 the branch, the checkout, the commit or the session (`src/components/row-press.ts`, in
-`MenuRow`); the row has no hover ground, cursor or tab stop of its own, and the keyboard goes to
-the name as before. Not passed on: a press on a control (a link, a button, the path, the "…"),
+`MenuRow`); the row has no cursor or tab stop of its own, and the keyboard goes to
+the name as before. Such a row, and only such a row (one with a name to press), takes a faint
+ground under the pointer, the file rows' own, as wide as the row and cut by its card's corners;
+it is not kept while the row's menu is open. Not passed on: a press on a control (a link, a button, the path, the "…"),
 one that began on a control and was let go beside it, the second click of a double click, a
 click with a modifier key, and a click inside what the row opened (its menu, a hover card); a
 session whose name cannot open it takes no press. Motion is short

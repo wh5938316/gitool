@@ -90,6 +90,21 @@ export function RowMenuButton({
   )
 }
 
+/**
+ * A faint ground under the pointer, on a row that a press anywhere opens: one with a primary
+ * (row-press.ts), read from the marker itself, so a row whose name cannot open (a session that
+ * only copies, or one on another machine) and a row with no primary (the sidebar's, the
+ * archive's) keep theirs as it was. The file rows' ground (file-rows.tsx's `ROW_HOVER`), weaker
+ * than a current row's `bg-pill`. As wide as the row: a card cuts it to its corners (`ROW` rounds
+ * a card's first and last row; a card of sessions clips), and in a drawer it fills the band
+ * between the row's lines. It fades as the sidebar's rows do, the ground alone, and only on such
+ * a row (a `transition` here would compete with the sidebar row's own). Not kept while the row's
+ * menu is open, as on the sidebar's rows and Magpie's: the right-click menu's backdrop takes the
+ * hover at once, the "…" menu's once the pointer leaves the button.
+ */
+const PRIMARY_ROW_HOVER =
+  "has-data-[row-primary]:transition-[background-color] has-data-[row-primary]:duration-200 has-data-[row-primary]:ease-mp has-data-[row-primary]:hover:bg-pill/70"
+
 /** The element an event came from, when it is one. */
 const elementOf = (target: EventTarget | null) => (target instanceof Element ? target : null)
 
@@ -98,7 +113,7 @@ const elementOf = (target: EventTarget | null) => (target instanceof Element ? t
  * right-click anywhere on the row. `render` is the row's element (an <li>, say), which
  * gets the row's classes and data attributes from the caller. A press on the row where
  * nothing of its own is goes to the control marked `data-row-primary` in it, if any
- * (row-press.ts).
+ * (row-press.ts), and such a row lights under the pointer (`PRIMARY_ROW_HOVER`).
  */
 export function MenuRow({
   label,
@@ -122,6 +137,7 @@ export function MenuRow({
     <ContextMenu>
       <ContextMenuTrigger
         render={render}
+        className={PRIMARY_ROW_HOVER}
         data-row-menu-row
         onPointerDown={(event) => {
           began.current = event.button === 0 ? elementOf(event.target) : null

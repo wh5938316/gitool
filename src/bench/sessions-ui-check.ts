@@ -2,19 +2,21 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { AnyRouter } from "@tanstack/react-router"
 
 import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
+import { playHover } from "@/bench/hover-play"
 import { leftInContent, nextFrame } from "@/bench/measure"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
 import {
   everyPressHappened,
   fromLeft,
   fromRight,
+  hitAt,
   holdsFor,
   middleOf,
   named,
   pressAt,
   pressSpots,
 } from "@/bench/row-press-probe"
-import { pollUntil, seconds, sleep, within } from "@/bench/wait"
+import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { HERE } from "@/features/machines/where"
 import { replaceClipboard } from "@/features/paths/clipboard"
 import { replaceOpener } from "@/features/sessions/open-folder"
@@ -569,6 +571,7 @@ async function appChecks(
   }
   await closePopups()
   await rowPressChecks(router, byId, args, checks, report)
+  await rowHoverChecks(byId, checks, report)
   await openChecks(router, byId, args, checks, report, otherFolderKeys)
   terminalSession = await terminalChecks(router, byId, args, checks, report)
 
@@ -1057,6 +1060,96 @@ async function rowPressChecks(
     replaceSessionOpener(undefined)
     replaceClipboard(undefined)
   }
+  await closePopups()
+}
+
+/** How a row is drawn, as far as a hover could change it, and what of it should not move. */
+function rowLook(row: HTMLElement) {
+  const style = getComputedStyle(row)
+  const box = row.getBoundingClientRect()
+  const title = row.querySelector("[data-session-title]")?.getBoundingClientRect()
+  const menu = row.querySelector("[data-row-menu]")
+  return {
+    ground: style.backgroundColor,
+    cursor: style.cursor,
+    menu: menu === null ? null : getComputedStyle(menu).opacity,
+    box: [box.x, box.y, box.width, box.height],
+    title: title === undefined ? null : [title.x, title.y, title.width, title.height],
+  }
+}
+
+/** A row at rest, under the pointer in its left padding (played: hover-play.ts), and after. */
+async function hoverLook(row: HTMLElement) {
+  // The drawer slides in: at rest is once it has come.
+  await frames(2)
+  await animationsEnded()
+  const spot = fromLeft(row, 4)
+  const hit = spot === undefined ? null : hitAt(spot)
+  // The real pointer, when it is over the window, can light a row by itself.
+  const reallyHovered = row.matches(":hover")
+  const rest = rowLook(row)
+  const stop = playHover(hit !== null && row.contains(hit) ? hit : row)
+  let hovered: ReturnType<typeof rowLook>
+  try {
+    await frames(2)
+    await animationsEnded()
+    hovered = rowLook(row)
+  } finally {
+    stop()
+  }
+  await frames(2)
+  await animationsEnded()
+  const after = rowLook(row)
+  const style = getComputedStyle(row)
+  return {
+    spot: named(hit),
+    onTheRow: hit !== null && row.contains(hit),
+    reallyHovered,
+    transition: `${style.transitionProperty} ${style.transitionDuration}`,
+    rest,
+    hovered,
+    after,
+  }
+}
+
+/** Nothing of the row moved under the hover, its cursor included: only its ground may change. */
+const still = (look: Awaited<ReturnType<typeof hoverLook>>) =>
+  equal(look.hovered.box, look.rest.box) &&
+  equal(look.hovered.title, look.rest.title) &&
+  look.hovered.cursor === look.rest.cursor
+
+/**
+ * A row that a press opens (S9, in feat/login's drawer) takes a faint ground under the pointer
+ * (row-menu.tsx's `PRIMARY_ROW_HOVER`), and gives it back; nothing else of it moves, its cursor
+ * included. The control is C1, whose name cannot open it: under the same hover it keeps no
+ * ground, while its "…" shows, which says the hover reached it. The page cannot hover: the
+ * hover is played from the stylesheets (hover-play.ts), the pointer in the row's left padding.
+ */
+async function rowHoverChecks(byId: Map<string, string>, checks: Checks, report: Report) {
+  log("app: a row that opens lights under the pointer, one that cannot does not")
+  await waitFor("app's branch list", () => countOf("feat/login") === "3")
+  press(await element("feat/login's count", `[data-branch-row="feat/login"] [data-session-count]`))
+  await element("the sessions drawer", '[data-drawer="sessions"] [data-session-row]')
+  const s9 = await hoverLook(await waitForRow(byId, "S9", sessionsDrawer))
+  const c1 = await hoverLook(await waitForRow(byId, "C1", sessionsDrawer))
+  report["rowHover"] = { S9: s9, C1: c1 }
+  checks[
+    "row: under the pointer a row that opens takes a ground, gives it back, and moves nothing"
+  ] =
+    s9.onTheRow &&
+    s9.rest.ground === "rgba(0, 0, 0, 0)" &&
+    s9.hovered.ground !== s9.rest.ground &&
+    equal(s9.after, s9.rest) &&
+    still(s9)
+  checks[
+    "row: the control, a row whose name cannot open (C1), keeps no ground under the same hover, which reached it (its … shows)"
+  ] =
+    c1.onTheRow &&
+    c1.hovered.ground === c1.rest.ground &&
+    c1.rest.menu === "0" &&
+    c1.hovered.menu === "1" &&
+    equal(c1.after, c1.rest) &&
+    still(c1)
   await closePopups()
 }
 

@@ -9,7 +9,7 @@
  * reads the check's `snap(…)` calls and compares them with this list. A picture is named
  * `<scheme>-<number>-<page>-<state>.png`: the number is the phase's `first` plus its place in
  * the phase, the same in both schemes. The first numbers keep a picture's number when another
- * phase gains one (main has grown past 40, so 41 to 43 are in both main and states: the
+ * phase gains one (main has grown past 40, so 41 to 44 are in both main and states: the
  * page and state, not the number, tell a picture apart).
  *
  * `varies`: why the picture differs from one run to the next with nothing changed (a clock, a
@@ -100,6 +100,8 @@ export const SHOT_LIST: ReadonlyArray<ListedPhase> = [
       shot("update", "dialog"),
       shot("settings", "about-local-build"),
       shot("archive", "empty"),
+      // Last, so that the numbers of the others stay as they were.
+      shot("branches", "row-hover"),
     ],
   },
   {
@@ -163,6 +165,9 @@ export const SHOT_LIST: ReadonlyArray<ListedPhase> = [
       shot("settings", "sessions-add-folder"),
       shot("settings", "sessions-folder-menu"),
       shot("settings", "sessions-defaults"),
+      // Last, so that the numbers of the others stay as they were.
+      shot("sessions", "drawer-row-hover"),
+      shot("sessions-page", "row-hover"),
     ],
   },
   {
@@ -215,6 +220,8 @@ export const SHOT_LIST: ReadonlyArray<ListedPhase> = [
       shot("commits", "conventional-list", COMMIT_HASHES),
       shot("commits", "people-card", COMMIT_HASHES),
       shot("commits", "markdown-message", COMMIT_HASHES),
+      // Last, so that the numbers of the others stay as they were.
+      shot("commits", "row-hover", COMMIT_HASHES),
     ],
   },
   {

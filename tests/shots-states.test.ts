@@ -139,19 +139,28 @@ describe("the list of the shots pictures", () => {
   it("numbers the pictures as they always were", () => {
     // The pictures per launch of a full run (both schemes), as bench/shots.mjs prints them.
     expect(SHOT_LIST.map((phase) => [phase.phase, phase.shots.length * 2])).toEqual([
-      ["main", 86],
+      ["main", 88],
       ["states", 12],
       ["git-missing", 6],
-      ["sessions", 64],
+      ["sessions", 68],
       ["operations", 52],
-      ["commits", 28],
+      ["commits", 30],
       ["staging", 32],
       ["machines", 28],
     ])
     expect(fileOf("main", "home-empty", "dark")).toBe("dark-01-home-empty.png")
     expect(fileOf("main", "archive-empty")).toBe("light-43-archive-empty.png")
-    // main has grown past states' first number: 41 to 43 are in both.
+    // main has grown past states' first number: 41 to 44 are in both.
     expect(fileOf("states", "branches-missing")).toBe("light-41-branches-missing.png")
+    // Rows under the pointer, each last in its phase: the numbers before them stay.
+    expect(fileOf("main", "branches-row-hover")).toBe("light-44-branches-row-hover.png")
+    expect(fileOf("sessions", "sessions-drawer-row-hover")).toBe(
+      "light-113-sessions-drawer-row-hover.png"
+    )
+    expect(fileOf("sessions", "sessions-page-row-hover", "dark")).toBe(
+      "dark-114-sessions-page-row-hover.png"
+    )
+    expect(fileOf("commits", "commits-row-hover")).toBe("light-175-commits-row-hover.png")
     expect(fileOf("git-missing", "git-missing-default")).toBe("light-61-git-missing-default.png")
     expect(fileOf("sessions", "sessions-page-branches")).toBe(
       "light-102-sessions-page-branches.png"
@@ -176,8 +185,8 @@ describe("the list of the shots pictures", () => {
     // Found by comparing whole runs of one build with each other (2026-12-09): clocks, hashes
     // made at the moment, and two groups made in the same millisecond.
     expect(varying).toEqual([
-      82, 84, 102, 106, 122, 161, 162, 163, 164, 165, 166, 167, 168, 172, 173, 174, 213, 214, 215,
-      216, 230,
+      82, 84, 102, 106, 122, 161, 162, 163, 164, 165, 166, 167, 168, 172, 173, 174, 175, 213, 214,
+      215, 216, 230,
     ])
     const reasons = SHOT_LIST.flatMap((phase) => phase.shots.flatMap((shot) => shot.varies ?? []))
     expect(reasons.filter((reason) => reason.trim().length < 10)).toEqual([])

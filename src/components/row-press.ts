@@ -3,7 +3,8 @@
  * and marks that only show a tooltip) is a press on the row's primary control: the link or the
  * button its name is, marked `data-row-primary`. It is a second way in for the mouse only: the
  * keyboard and screen readers use the primary itself, so the row has no role, no tab stop and no
- * look of its own (no hover ground, no pointer cursor). A row with no primary takes no press.
+ * pointer cursor; only a faint ground under the pointer (row-menu.tsx's `PRIMARY_ROW_HOVER`). A
+ * row with no primary takes no press and keeps no ground.
  *
  * The decision is here, apart from React and the DOM, so that it can be tested without either;
  * `MenuRow` (row-menu.tsx) gathers what it reads and clicks the primary.
