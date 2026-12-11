@@ -221,7 +221,10 @@ function Byline({ commit, now }: { commit: CommitSummary; now: number }) {
   )
 }
 
-/** One commit in a card of the Commits tab. */
+/**
+ * One commit in a card of the Commits tab. Its subject opens it, and so does a press anywhere
+ * on the row but its controls (row-press.ts).
+ */
 export function CommitRow({
   repo,
   folder,
@@ -265,6 +268,7 @@ export function CommitRow({
                 <button
                   type="button"
                   data-commit-link={commit.id}
+                  data-row-primary
                   aria-label={t("commits.row.showLabel", {
                     hash: shortHash(commit.id),
                     subject: commit.subject,

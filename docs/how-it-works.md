@@ -74,7 +74,16 @@ a right-click on the row opens the same menu; a menu or a select opens and close
 mouse button comes up, as Magpie's do, and pressing one shrinks what is inside it, never the
 box its popup is placed against; a fold's toggle, as wide as its line, does the same), a branch's details in a card on hovering its
 name and in its drawer, an error as one line with git's own words under "Details". What a
-menu item did (a copy, say) is said in a pill at the foot of the window. Motion is short
+menu item did (a copy, say) is said in a pill at the foot of the window. On a row of the branch
+list (a branch's, or a checkout's on no branch), of the Commits tab and of a list of sessions, a
+press anywhere that is not one of the row's own controls (its padding, the room between its
+parts, words and marks that only have a tooltip) is a press on its name, which opens
+the branch, the checkout, the commit or the session (`src/components/row-press.ts`, in
+`MenuRow`); the row has no hover ground, cursor or tab stop of its own, and the keyboard goes to
+the name as before. Not passed on: a press on a control (a link, a button, the path, the "…"),
+one that began on a control and was let go beside it, the second click of a double click, a
+click with a modifier key, and a click inside what the row opened (its menu, a hover card); a
+session whose name cannot open it takes no press. Motion is short
 and eased, and off when macOS asks for reduced motion. In a diff, the name of the file the top of the view is
 in stays in a bar fixed over the top (`src/features/diff/TopFileBar.tsx`): the viewer's own
 header of that file, drawn by the viewer's single-file component with no lines, in the viewer's
@@ -318,7 +327,9 @@ name for a checkout; whole on hover, copied on click; struck through and marked 
 it is not there), when it was last active there ("3 h ago", the exact time on hover) and any
 flags (moved by hand, deleted in Desktop, archived, record gone). A click on its name opens
 the session where it was started, as "Open session" below does, when it can be opened now (its
-record still there, and for a terminal its folder); otherwise it copies the resume command. The name's tooltip shows the
+record still there, and for a terminal its folder); otherwise it copies the resume command. A
+press anywhere else on the row but its folder and its "…" opens it too, where the name opens
+it; where the name copies (and on another machine's rows) it does nothing. The name's tooltip shows the
 title and the resume command whole and says what a click does. Its menu ("…" or a
 right-click): "Open session" (first, and only for the sessions that can be opened; the row's
 mark already says which tool a session is from, so the item does not name the app or the
@@ -549,7 +560,8 @@ would go to: its upstream when that has the branch's own name, else the remote i
 to, else any remote; the same rule as the push preview) and "merge". The rest of the message,
 the address and the exact times are in the hover card on the subject; the "…" menu (and a
 right-click) copies the hash or the whole message and never changes anything. A click on a
-commit shows it over the list (in the URL as `commit`): its subject, its people and time, the
+commit (its subject, or anywhere on its row but its hash, its people and its "…") shows it over
+the list (in the URL as `commit`): its subject, its people and time, the
 message folded under them, and its changes in the diff view, a merge against its first parent
 and a first commit against nothing; the way back (or Escape) finds the list where it was.
 Everything is read-only (`git log -z`, `rev-list`, `for-each-ref`, `merge-base`). A list is read
@@ -677,7 +689,9 @@ or a terminal staged shows ticked too.
   (`untracked::COUNTED_BYTES`), none for a binary or empty one or one over the diff's 1 MB
   limit, whose patch is its header alone until it is opened. The list has one row per file and
   does not open: runs and
-  lines are ticked in the diff.
+  lines are ticked in the diff. A press anywhere else on a file's row (its icon, its name, its
+  counts, the room around them, above and below its box) brings the file to the top of the diff;
+  the rows of the staged changes the files no longer show have nowhere to go and take no press.
 - The diff's gutter is drawn as GitHub Desktop draws it (the owner's reference). Each changed
   line's number is a switch: the accent with a tick (Nucleo micro `check`) when the line is
   staged, grey when not (grey, not the diff's green or red, as the owner asked; the code beside

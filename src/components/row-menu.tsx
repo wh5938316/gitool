@@ -2,6 +2,7 @@ import type * as React from "react"
 import { useRef } from "react"
 
 import { DotsIcon } from "@/components/icons"
+import { PRIMARY, goesToPrimary } from "@/components/row-press"
 import { Button } from "@/components/ui/button"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu"
 import {
@@ -89,10 +90,15 @@ export function RowMenuButton({
   )
 }
 
+/** The element an event came from, when it is one. */
+const elementOf = (target: EventTarget | null) => (target instanceof Element ? target : null)
+
 /**
  * A row whose actions are in a menu: the "…" button at its end, and the same menu on a
  * right-click anywhere on the row. `render` is the row's element (an <li>, say), which
- * gets the row's classes and data attributes from the caller.
+ * gets the row's classes and data attributes from the caller. A press on the row where
+ * nothing of its own is goes to the control marked `data-row-primary` in it, if any
+ * (row-press.ts).
  */
 export function MenuRow({
   label,
@@ -107,9 +113,37 @@ export function MenuRow({
   children: React.ReactNode
   menuClassName?: string
 }) {
+  // Where the main button last went down on the row (or on what the row opened); read once, by
+  // the click that ends that press. Any other button clears it: the right-click that opens the
+  // row's menu leaves nothing for the press that closes it, which goes down on the menu's
+  // backdrop, where the row does not hear it.
+  const began = useRef<Element | null>(null)
   return (
     <ContextMenu>
-      <ContextMenuTrigger render={render} data-row-menu-row>
+      <ContextMenuTrigger
+        render={render}
+        data-row-menu-row
+        onPointerDown={(event) => {
+          began.current = event.button === 0 ? elementOf(event.target) : null
+        }}
+        onClick={(event) => {
+          const press = {
+            button: event.button,
+            detail: event.detail,
+            metaKey: event.metaKey,
+            ctrlKey: event.ctrlKey,
+            shiftKey: event.shiftKey,
+            altKey: event.altKey,
+            defaultPrevented: event.defaultPrevented,
+            target: elementOf(event.target),
+            began: began.current,
+          }
+          // Cleared first: the click given to the primary below comes back through here.
+          began.current = null
+          if (!goesToPrimary(press, event.currentTarget)) return
+          event.currentTarget.querySelector<HTMLElement>(`[${PRIMARY}]`)?.click()
+        }}
+      >
         {children}
         <RowMenuButton label={label} items={items} className={menuClassName} />
       </ContextMenuTrigger>

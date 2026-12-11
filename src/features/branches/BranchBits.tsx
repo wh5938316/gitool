@@ -302,7 +302,8 @@ export function BranchFacts({
 
 /**
  * The branch's name, opening its changes on click, with everything the row does not show in
- * a card on hover or keyboard focus.
+ * a card on hover or keyboard focus. Its row's primary: a press elsewhere on the row is a press
+ * on it (row-press.ts).
  */
 export function BranchLink({
   row,
@@ -329,6 +330,7 @@ export function BranchLink({
           <Link
             {...branchLink(repo, { branch: branch.name })}
             data-branch-link={branch.name}
+            data-row-primary
             className={cn(
               "min-w-0 truncate rounded-xs font-medium tracking-[-0.005em] text-fg decoration-faint underline-offset-[3px] hover:underline",
               className

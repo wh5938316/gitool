@@ -5,6 +5,7 @@ import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
 import { nextFrame, recordFrames } from "@/bench/measure"
 import { hover, key, leave, press } from "@/bench/pointer"
 import { checkPress, checkSelectPress, foldPress, pressRules } from "@/bench/press-check"
+import { withoutPrimary } from "@/bench/row-press-probe"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
 import { detailDiffView } from "@/features/branches/detail-probe"
@@ -407,10 +408,15 @@ async function run(
   // A click on a row, then a row comes in above it while the click holds it.
   const held = rowAt(scroller)
   const heldRow = one(`[data-branch-row="${attr(held.branch ?? "")}"]`)
-  // Its middle part, not a control in it.
+  // Its middle part, not a control in it. Such a press opens the branch now (row-press.ts), so the
+  // row's name is not its primary for the moment: the press only holds the row, as it did before.
   const heldPart = heldRow?.querySelector<HTMLElement>(":scope > div") ?? heldRow
   if (heldPart === null) throw new Error("no row to click")
-  press(heldPart)
+  const pressedAlone = await withoutPrimary(heldRow, async () => {
+    press(heldPart)
+    return true
+  })
+  if (pressedAlone === undefined) press(heldPart)
   const heldCount = rows().length
   await cue("new-branch")
   await waitFor("the new branch's row", () => rows().length === heldCount + 1, 20_000)

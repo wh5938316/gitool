@@ -4,6 +4,16 @@ import type { AnyRouter } from "@tanstack/react-router"
 import { judgeRun, mustBeDrawn, trackedChecks } from "@/bench/frames"
 import { leftInContent, nextFrame } from "@/bench/measure"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
+import {
+  everyPressHappened,
+  fromLeft,
+  fromRight,
+  holdsFor,
+  middleOf,
+  named,
+  pressAt,
+  pressSpots,
+} from "@/bench/row-press-probe"
 import { pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { HERE } from "@/features/machines/where"
 import { replaceClipboard } from "@/features/paths/clipboard"
@@ -558,6 +568,7 @@ async function appChecks(
     replaceOpener(undefined)
   }
   await closePopups()
+  await rowPressChecks(router, byId, args, checks, report)
   await openChecks(router, byId, args, checks, report, otherFolderKeys)
   terminalSession = await terminalChecks(router, byId, args, checks, report)
 
@@ -633,6 +644,7 @@ async function appChecks(
     byBranch,
     expectGroups("branch", args.first.branches)
   )
+  await pagePressChecks(byId, checks, report)
   press(await element("No branch", '[data-session-view] [data-value="none"]'))
   await element(
     "the no-branch view",
@@ -920,6 +932,182 @@ async function openChecks(
   await closePopups()
 }
 
+/**
+ * A session row's spots where nothing of its own is: its padding at both ends, its source mark,
+ * the room on its second line (after where it ran and its flags), its time and the room between
+ * that and its "…". The time and the mark only have tooltips.
+ */
+function sessionSpots(row: HTMLElement) {
+  const time = row.querySelector("[data-time]")
+  return {
+    leftPadding: fromLeft(row, 4),
+    rightPadding: fromRight(row, 4),
+    sourceMark: middleOf(row.querySelector("[data-source-mark]")),
+    secondLineRoom: fromRight(
+      row.querySelector("[data-session-title]")?.parentElement?.lastElementChild,
+      4
+    ),
+    time: middleOf(time),
+    // 6px to the right of the time: in the 12px between it and the "…".
+    afterTheTime: fromRight(time, -6),
+  }
+}
+
+/**
+ * A press anywhere on a session's row but its controls is a press on its name where the name
+ * opens the session (row-press.ts). In feat/login's drawer: each spot of S9's row resumes S9 in a
+ * terminal (the request is taken here; the backend writes and opens nothing in a self-test
+ * either), copying nothing. Its controls do their own thing and open nothing: its folder copies
+ * the path, its "…" opens the menu, whose "Copy session ID" copies the id; and the count on
+ * feat/login's row opened the drawer, not the branch. The control is C1, whose name copies (it
+ * cannot be opened): the same presses on its row do nothing at all.
+ */
+async function rowPressChecks(
+  router: AnyRouter,
+  byId: Map<string, string>,
+  args: SessionsUiArgs,
+  checks: Checks,
+  report: Report
+) {
+  log("app: a press on a session's row, beside its controls, opens it")
+  await waitFor("app's branch list", () => countOf("feat/login") === "3")
+  const listPath = router.state.location.pathname
+  const onTheList = () => router.state.location.pathname === listPath
+  press(await element("feat/login's count", `[data-branch-row="feat/login"] [data-session-count]`))
+  await element("the sessions drawer", '[data-drawer="sessions"] [data-session-row]')
+  const countOpensTheDrawer = await holdsFor(onTheList)
+  const rowOf = (label: string) =>
+    rowsInView(byId, sessionsDrawer()).find((row) => row.label === label)?.row ?? null
+  const s9Key = keyOf(await waitForRow(byId, "S9", sessionsDrawer))
+  const opened: Array<number> = []
+  const copied: Array<string> = []
+  replaceSessionOpener(async (session) => {
+    opened.push(session)
+    return backend.sessionOpen(session)
+  })
+  replaceClipboard(async (text) => {
+    copied.push(text)
+  })
+  try {
+    let seen = 0
+    const presses = await pressSpots({
+      row: () => rowOf("S9"),
+      spots: sessionSpots,
+      happened: () => opened.length > seen && opened.at(-1) === s9Key,
+      restore: async () => {
+        seen = opened.length
+        await sleep(300)
+      },
+    })
+    report["rowPresses"] = { presses, opened: opened.length, copied: copied.length }
+    checks["row: a press anywhere on a session's row but its controls opens it, copying nothing"] =
+      everyPressHappened(presses) && opened.length === presses.length && copied.length === 0
+
+    // The control before the folder's press: its "Copied" tooltip stays up after it, and could be
+    // what a press on C1's row meets.
+    log("app: the control, C1, whose name cannot open: a press on its row does nothing")
+    const quiet = { opened: opened.length, copied: copied.length }
+    const c1 = rowOf("C1")
+    const spots = c1 === null ? [] : Object.values(sessionSpots(c1))
+    const hits = spots.map((spot) => (spot === undefined ? null : pressAt(spot)))
+    const stillQuiet = await holdsFor(
+      () => opened.length === quiet.opened && copied.length === quiet.copied
+    )
+    report["rowPressControl"] = {
+      hits: hits.map(named),
+      primary: c1 === null ? null : c1.querySelector("[data-row-primary]") !== null,
+    }
+    checks[
+      "row: the control, a row whose name cannot open (C1), does nothing on the same presses"
+    ] =
+      c1 !== null &&
+      hits.length > 0 &&
+      hits.every((hit) => hit !== null && c1.contains(hit)) &&
+      stillQuiet
+
+    log("app: a session row's controls do their own thing, and do not open it")
+    const before = opened.length
+    const folder = rowOf("S9")?.querySelector<HTMLElement>("[data-path-label]") ?? null
+    if (folder !== null) press(folder)
+    const folderCopies = await pollUntil(() => copied.at(-1) === args.repos.app, 3000)
+    const folderStays = await holdsFor(() => opened.length === before)
+    const menuButton = rowOf("S9")?.querySelector<HTMLElement>("[data-row-menu]") ?? null
+    if (menuButton !== null) press(menuButton)
+    const menuOpens = await pollUntil(
+      () => one('[role=menu][data-open] [data-action="copy-session-id"]') !== null,
+      3000
+    )
+    const menuStays = await holdsFor(() => opened.length === before)
+    const item = one('[role=menu][data-open] [data-action="copy-session-id"]')
+    if (item !== null) press(item)
+    const itemCopies = await pollUntil(() => copied.at(-1) === args.ids["S9"], 3000)
+    const itemStays = await holdsFor(() => opened.length === before)
+    await closeMenu()
+    report["rowOwnControls"] = {
+      countOpensTheDrawer,
+      folder: { folderCopies, folderStays },
+      menu: { menuOpens, menuStays, itemCopies, itemStays },
+    }
+    checks["branchList: a session count opens the drawer, not the branch"] = countOpensTheDrawer
+    checks["row: a session's folder copies its path and does not open the session"] =
+      folderCopies && folderStays
+    checks["row: a session's menu and its item do their own thing, not the row's"] =
+      menuOpens && menuStays && itemCopies && itemStays
+  } finally {
+    replaceSessionOpener(undefined)
+    replaceClipboard(undefined)
+  }
+  await closePopups()
+}
+
+/**
+ * On the repository's sessions page, by branch, a press beside S9's name opens it too, as in the
+ * drawer (one row for both): its padding, the source's name on its second line, the room in its
+ * column of where it ran.
+ */
+async function pagePressChecks(byId: Map<string, string>, checks: Checks, report: Report) {
+  log("app: a press beside a session's name on the page opens it, as in the drawer")
+  const s9 = () =>
+    rowsInView(byId).find((row) => row.label === "S9" && row.group === "branch:feat/login")?.row ??
+    null
+  const found = await pollUntil(() => s9() !== null, 5000)
+  const s9Key = keyOf(s9())
+  const opened: Array<number> = []
+  replaceSessionOpener(async (session) => {
+    opened.push(session)
+    return backend.sessionOpen(session)
+  })
+  try {
+    let seen = 0
+    const presses = found
+      ? await pressSpots({
+          row: s9,
+          spots: (row) => ({
+            leftPadding: fromLeft(row, 4),
+            sourceName: middleOf(
+              row.querySelector("[data-session-title]")?.parentElement?.lastElementChild
+                ?.firstElementChild
+            ),
+            besideWhereItRan: fromRight(
+              row.querySelector("[data-time]")?.previousElementSibling,
+              4
+            ),
+          }),
+          happened: () => opened.length > seen && opened.at(-1) === s9Key,
+          restore: async () => {
+            seen = opened.length
+            await sleep(300)
+          },
+        })
+      : []
+    report["pageRowPresses"] = { found, presses }
+    checks["page: a press beside a session's name opens it, as in the drawer"] =
+      everyPressHappened(presses)
+  } finally {
+    replaceSessionOpener(undefined)
+  }
+}
+
 /** The status pill's failure, as shown, and whether it is shown whole (the pill cuts it). */
 function failurePill() {
   const text = one('[data-status-pill="failed"] .truncate')
@@ -1183,6 +1371,14 @@ async function sessionsTabChecks(
   // Control for the quiet branch's check below: the same judgement here, on a branch with sessions.
   checks["sessionsTab: the 'none' judgement sees feat/login's sessions"] = !saysNone(tab)
 
+  // A press beside a name in the tab is the drawer's too (one row for both).
+  const tabPress = await tabRowPresses(byId, tab)
+  await sleep(300)
+  report["sessionsTabRowPresses"] = tabPress
+  checks[
+    "sessionsTab: a press beside a session's name opens it, as in the drawer; beside a name that copies, nothing"
+  ] = tabPress.opens && tabPress.otherStays
+
   log("app: feat/login's Info tab, with no sessions line")
   press(await element("the Info tab", '[data-tab="info"]'))
   await element("its details", '[data-branch-info="feat/login"] [data-info-part="facts"] dt')
@@ -1213,6 +1409,29 @@ async function sessionsTabChecks(
     rows: all(`${quiet} [data-session-row]`).length,
   }
   checks["sessionsTab: a branch with none says so, and counts 0"] = counted && saysNone(quiet)
+}
+
+/** In a branch page's Sessions tab (`tab`): a press on S9's padding opens it; on C1's, nothing. */
+async function tabRowPresses(byId: Map<string, string>, tab: string) {
+  const inTheTab = (label: string) =>
+    rowsInView(byId, one(tab) ?? document.body).find((row) => row.label === label)?.row ?? null
+  const opened: Array<number> = []
+  replaceSessionOpener(async (session) => {
+    opened.push(session)
+    return backend.sessionOpen(session)
+  })
+  try {
+    const s9 = inTheTab("S9")
+    const at = fromLeft(s9, 4)
+    const hit = at === undefined ? null : pressAt(at)
+    const opens = await pollUntil(() => opened.length === 1 && opened[0] === keyOf(s9), 3000)
+    const otherAt = fromLeft(inTheTab("C1"), 4)
+    const otherHit = otherAt === undefined ? null : pressAt(otherAt)
+    const otherStays = otherHit !== null && (await holdsFor(() => opened.length === 1))
+    return { hit: named(hit), opens, otherHit: named(otherHit), otherStays }
+  } finally {
+    replaceSessionOpener(undefined)
+  }
 }
 
 async function liveChecks(router: AnyRouter, args: SessionsUiArgs, checks: Checks, report: Report) {

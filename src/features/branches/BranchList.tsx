@@ -292,13 +292,14 @@ function OtherLocationRow({
     >
       {/* No leading icon, as a branch row has none: the names of both lists start on one line. */}
       <div className="min-w-0 flex-1">
-        {/* The link opens the checkout's changes; its whole path shows on hover, and
-            "Copy path" is in the row's menu. */}
+        {/* The link opens the checkout's changes (a press elsewhere on the row too); its whole
+            path shows on hover, and "Copy path" is in the row's menu. */}
         <PathTooltip
           path={location.path}
           render={
             <Link
               {...branchLink(repo, { location: location.path })}
+              data-row-primary
               className="block max-w-full truncate rounded-xs font-medium text-fg decoration-faint underline-offset-[3px] hover:underline"
             />
           }

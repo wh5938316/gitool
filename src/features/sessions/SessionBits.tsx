@@ -296,6 +296,9 @@ function LocalSessionTitle({ where, info, now }: { where: Here; info: SessionInf
           closeOnClick={false}
           data-session-title
           data-click={opensWith === null ? "copy" : "open"}
+          // Its row's primary only when it opens the session: a stray press beside a name that
+          // copies is not a copy.
+          data-row-primary={opensWith === null ? undefined : ""}
           data-copied={copy ?? ""}
           className={cn(
             "block max-w-full min-w-0 truncate rounded-xs text-left font-medium tracking-[-0.005em] decoration-faint decoration-dotted underline-offset-[3px] hover:underline",
@@ -514,8 +517,10 @@ export function SessionMenuItems({
 }
 
 /**
- * One session: its source, its name (a click copies the resume command), when it was last
- * active, where it ran, and its flags; the rest in its menu ("…", or a right-click).
+ * One session: its source, its name (a click opens it, or copies the resume command when it
+ * cannot be opened now), when it was last active, where it ran, and its flags; the rest in its
+ * menu ("…", or a right-click). A press anywhere on the row but its controls is a press on a
+ * name that opens (row-press.ts); beside one that copies, or another machine's, it does nothing.
  * `aside` is a wide row's extra column (where it ran, or the branches it worked on).
  */
 export function SessionRow({

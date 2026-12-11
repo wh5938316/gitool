@@ -14,9 +14,13 @@ import {
   LIST_ROW,
   LineCounts,
   OVERSCAN_ROWS,
+  ROW_BUTTON,
   ROW_HEIGHT,
   ROW_HOVER,
+  ROW_PLACE,
   StatusLetter,
+  TICK_OVER,
+  TickRoom,
   ViewSwitch,
   rowHeight,
   useFolded,
@@ -50,23 +54,11 @@ function rowKey(row: Row): string {
   return `f:${row.key}`
 }
 
-function Name({ path, tree, onClick }: { path: string; tree: boolean; onClick?: () => void }) {
-  const shown = <FileName path={path} tree={tree} />
-  if (onClick === undefined)
-    return (
-      <span className="flex min-w-0 flex-1" title={path}>
-        {shown}
-      </span>
-    )
+function Name({ path, tree }: { path: string; tree: boolean }) {
   return (
-    <button
-      type="button"
-      title={path}
-      onClick={onClick}
-      className="flex min-w-0 flex-1 rounded-xs text-left"
-    >
-      {shown}
-    </button>
+    <span className="flex min-w-0 flex-1" title={path} data-file-name>
+      <FileName path={path} tree={tree} />
+    </span>
   )
 }
 
@@ -104,51 +96,64 @@ const FileRow = memo(function FileRow({
       data-whole-only={file.whole?.reason}
       data-scroll-key={`file:${key}`}
       aria-current={current ? "true" : undefined}
-      className={cn(LIST_ROW, ROW_HOVER, current && CURRENT_ROW)}
+      className={cn(ROW_PLACE, ROW_HOVER, current && CURRENT_ROW)}
       style={{ height: ROW_HEIGHT, transform: `translateY(${top}px)` }}
     >
-      {file.whole?.reason === "conflicted" ? (
-        // Unresolved conflicts: nothing to tick until they are resolved, so the conflict's mark
-        // in the tick's place, not a tick that would read as partly staged.
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span
-                data-stage-conflict={key}
-                aria-label={t("staging.list.conflicted", { path: file.path })}
-                className="grid size-3.5 shrink-0 place-items-center text-err [&_svg]:size-3.5"
-              />
+      {/* The tick over its room in the button, as a folder's is (a press above or below it, in
+          its column, is the row's). */}
+      <span className={TICK_OVER}>
+        {file.whole?.reason === "conflicted" ? (
+          // Unresolved conflicts: nothing to tick until they are resolved, so the conflict's
+          // mark in the tick's place, not a tick that would read as partly staged.
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  data-stage-conflict={key}
+                  aria-label={t("staging.list.conflicted", { path: file.path })}
+                  className="grid size-3.5 shrink-0 place-items-center text-err [&_svg]:size-3.5"
+                />
+              }
+            >
+              <TriangleWarningIcon />
+            </TooltipTrigger>
+            <TooltipContent>{t("staging.list.conflictedHelp")}</TooltipContent>
+          </Tooltip>
+        ) : (
+          <StageBox
+            state={box}
+            pending={pending}
+            disabled={blocked}
+            label={
+              file.staged === "all"
+                ? t("staging.list.unstageFile", { path: file.path })
+                : t("staging.list.stageFile", { path: file.path })
             }
-          >
-            <TriangleWarningIcon />
-          </TooltipTrigger>
-          <TooltipContent>{t("staging.list.conflictedHelp")}</TooltipContent>
-        </Tooltip>
-      ) : (
-        <StageBox
-          state={box}
-          pending={pending}
-          disabled={blocked}
-          label={
-            file.staged === "all"
-              ? t("staging.list.unstageFile", { path: file.path })
-              : t("staging.list.stageFile", { path: file.path })
-          }
-          onTick={(shift) => {
-            controller.clickFile(key, shift, order)
-          }}
-        />
-      )}
-      <FileLead path={file.path} depth={depth} />
-      <Name
-        path={file.path}
-        tree={depth !== undefined}
+            onTick={(shift) => {
+              controller.clickFile(key, shift, order)
+            }}
+          />
+        )}
+      </span>
+      {/* A press anywhere else on the row (its icon, name, counts, the room around them) brings
+          the file's diff to the top, as a press on its name did alone (the owner: only the text
+          took it, not the row's padding). */}
+      <button
+        type="button"
+        title={file.path}
         onClick={() => {
           controller.revealKey(key)
         }}
-      />
-      {file.lines !== null && <LineCounts added={file.lines.added} removed={file.lines.removed} />}
-      <StatusLetter status={file.status} />
+        className={ROW_BUTTON}
+      >
+        <TickRoom />
+        <FileLead path={file.path} depth={depth} />
+        <Name path={file.path} tree={depth !== undefined} />
+        {file.lines !== null && (
+          <LineCounts added={file.lines.added} removed={file.lines.removed} />
+        )}
+        <StatusLetter status={file.status} />
+      </button>
     </div>
   )
 })

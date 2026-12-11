@@ -5,6 +5,19 @@ import { judgeRun, trackedChecks } from "@/bench/frames"
 import { type CommitCalls, watchCommitReads } from "@/bench/hold-still"
 import { inkLeftInContent, leftInContent } from "@/bench/measure"
 import { hover, key, leave, press, rightClick } from "@/bench/pointer"
+import {
+  everyPressHappened,
+  fromLeft,
+  fromRight,
+  holdsFor,
+  intoView,
+  middleOf,
+  named,
+  onTheRowWithin,
+  pressAt,
+  pressSpots,
+  pressedWithoutPrimary,
+} from "@/bench/row-press-probe"
 import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { detailDiffView } from "@/features/branches/detail-probe"
 import { READ_LIMIT_MS } from "@/features/commits/message-reader"
@@ -16,7 +29,8 @@ import { backend } from "@/lib/backend"
 
 /**
  * The `commits` self-test: a branch's Commits tab on bench/make-commits-sample.mjs. The order,
- * the marks, copying, the hover card and the menu; the cards and a commit's top starting where
+ * the marks, copying, the hover card and the menu; a press anywhere on a row but its controls
+ * opening the commit; the cards and a commit's top starting where
  * the tabs above them do; the history shared with the base a page at
  * a time without rows moving; a commit's own view (a merge against its first parent, the first
  * commit against nothing) and the way back to the same place; the base's own list; the shape
@@ -323,6 +337,126 @@ async function ledgerList(
     card.textContent.includes(ledger.paragraphs)
   leave(link)
   await closePopups()
+}
+
+/** "Copy hash" in the menu open now. */
+const copyHashItem = () => one('[role="menu"][data-open] [data-action="copy-commit-hash"]')
+/**
+ * No commit's view over the list. The list stays under an opened commit (inert), so its rows are
+ * always found: back from one, the router says so a render before the view, its diff and all,
+ * leaves the list.
+ */
+const listShown = () => one("[data-commit-view]") === null
+
+/**
+ * A press anywhere on a commit's row but its controls opens the commit, as its subject does
+ * (row-press.ts): the merge's padding at both ends, the room after its subject and between its
+ * hash and "…", its time and the dot before it, its "merge" and "not pushed" marks (they only
+ * have tooltips). Its controls do their own thing and open nothing: the hash copies, the people
+ * (only a hover card), the "…" (its menu, whose "Copy hash" copies), a press in the subject's
+ * hover card. The control: the same presses with the subject not marked as the row's primary
+ * open nothing.
+ */
+async function rowPresses(
+  router: AnyRouter,
+  args: CommitsArgs,
+  checks: Checks,
+  report: Report,
+  copied: Array<string>
+) {
+  const merge = args.ledger.merge
+  const mergeRow = () => row(merge)
+  const stays = () => searchOf(router).commit === undefined
+  log("a press on a commit's row, beside its controls, opens it")
+  const presses = await pressSpots({
+    ready: listShown,
+    row: mergeRow,
+    spots: (found) => ({
+      leftPadding: fromLeft(found, 4),
+      rightPadding: fromRight(found, 4),
+      afterTheSubject: fromRight(found.querySelector("[data-commit-link]")?.parentElement, 4),
+      // 6px to the right of the hash: in the 12px between it and the "…".
+      afterTheHash: fromRight(found.querySelector("[data-commit-hash]"), -6),
+      time: middleOf(found.querySelector("[data-time]")),
+      dot: middleOf(found.querySelector("[data-commit-people]")?.nextElementSibling),
+      mergeMark: middleOf(found.querySelector('[data-commit-mark="merge"]')),
+      unpushedMark: middleOf(found.querySelector('[data-commit-mark="unpushed"]')),
+    }),
+    happened: () =>
+      searchOf(router).commit === merge && one(`[data-commit-subject="${attr(merge)}"]`) !== null,
+    restore: () => back(router),
+  })
+  report["rowPresses"] = presses
+  checks["aPressOnACommitRowBesideItsControlsOpensIt"] = everyPressHappened(presses)
+
+  log("a commit row's controls do their own thing, and do not open it")
+  await eventually("the last commit opened to go", listShown, 5000)
+  await intoView(mergeRow())
+  let before = copied.length
+  const hash = mergeRow()?.querySelector<HTMLElement>("[data-commit-hash]") ?? null
+  if (hash !== null) press(hash)
+  const hashCopies = await eventually(
+    "the hash copied",
+    () => copied.length > before && copied.at(-1) === merge,
+    3000
+  )
+  const hashStays = await holdsFor(stays)
+  const facesSeen = await onTheRowWithin({
+    row: mergeRow,
+    points: (found) => [middleOf(found.querySelector("[data-faces]"))],
+    ready: listShown,
+  })
+  const facesAt = facesSeen.points[0]
+  const faces = facesSeen.onTheRow && facesAt !== undefined ? pressAt(facesAt) : null
+  const peopleStay = faces?.closest("[data-commit-people]") != null && (await holdsFor(stays))
+  await closePopups()
+  const menuButton = mergeRow()?.querySelector<HTMLElement>("[data-row-menu]") ?? null
+  if (menuButton !== null) press(menuButton)
+  const menuOpens = await eventually("the merge's menu", () => copyHashItem() !== null, 3000)
+  const menuStays = await holdsFor(stays)
+  before = copied.length
+  const item = copyHashItem()
+  if (item !== null) press(item)
+  const itemCopies = await eventually(
+    "the hash copied from the menu",
+    () => copied.length > before && copied.at(-1) === merge,
+    3000
+  )
+  const itemStays = await holdsFor(stays)
+  await closePopups()
+  const link = mergeRow()?.querySelector<HTMLElement>("[data-commit-link]") ?? null
+  const card = () => one(`[data-commit-card="${attr(merge)}"]`)
+  if (link !== null) hover(link)
+  const cardShown = await eventually("the merge's hover card", () => card() !== null)
+  const inCard = card()?.querySelector<HTMLElement>("[data-commit-card-message]") ?? null
+  if (inCard !== null) press(inCard)
+  const cardStays = inCard !== null && (await holdsFor(stays))
+  if (link !== null) leave(link)
+  await closePopups()
+  report["rowOwnControls"] = {
+    hash: { hashCopies, hashStays },
+    people: { hit: named(faces), peopleStay },
+    menu: { menuOpens, menuStays, itemCopies, itemStays },
+    card: { cardShown, cardStays },
+  }
+  checks["aCommitRowsHashCopiesAndDoesNotOpenIt"] = hashCopies && hashStays
+  checks["aCommitRowsPeopleDoNotOpenIt"] = peopleStay
+  checks["aCommitRowsMenuAndItsItemDoTheirOwnThingNotTheRows"] =
+    menuOpens && menuStays && itemCopies && itemStays
+  checks["aPressInACommitsHoverCardDoesNotOpenIt"] = cardShown && cardStays
+
+  log("the control: the same presses on a row with no primary open nothing")
+  // The hover card just closed may still be leaving over the row: its spots are waited for.
+  const control = await pressedWithoutPrimary({
+    row: mergeRow,
+    points: (found) => [fromLeft(found, 4), middleOf(found.querySelector("[data-time]"))],
+    stays,
+    ready: listShown,
+  })
+  report["rowPressControl"] = control ?? "no primary to unmark"
+  checks["rowPressControlWithoutAPrimaryOpensNothing"] =
+    control !== undefined && control.onTheRow && control.stays
+  if (!stays()) await back(router)
 }
 
 /**
@@ -1001,6 +1135,7 @@ export async function runCommitsCheck(
     const id = (await within("adding the sample", backend.repoAdd(args.app), WAIT_MS)).repository.id
     await messageShapes(router, id, args, checks, report, copied)
     await ledgerList(router, id, args, checks, report, copied)
+    await rowPresses(router, args, checks, report, copied)
     await sharedHistory(router, args, checks, report)
     await oneCommit(router, args, checks, report)
     // Everything above only read: the runner compares the repository with how it was built.

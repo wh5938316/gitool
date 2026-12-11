@@ -38,9 +38,31 @@ export const rowHeight = () => ROW_HEIGHT
  * owner: the column is narrow as it is), its contents kept in from the edges as before.
  */
 const ROW_LAYOUT = "flex items-center gap-1.5 px-3 text-xs"
-export const LIST_ROW = `absolute inset-x-0 top-0 ${ROW_LAYOUT}`
+/** Where a row stands in its list; its contents laid out by the row itself or by its button. */
+export const ROW_PLACE = "absolute inset-x-0 top-0"
+export const LIST_ROW = `${ROW_PLACE} ${ROW_LAYOUT}`
+/**
+ * A row's button across the whole row (`ROW_PLACE`, which carries the ground): a press anywhere
+ * on the row but its tick is the button's. Its focus ring drawn inside it, as the row has no room
+ * around it.
+ */
+export const ROW_BUTTON = `${ROW_LAYOUT} size-full text-left focus-visible:outline-offset-[-2px]`
+/**
+ * A tick laid over the room `TickRoom` keeps for it at the start of a row's button: beside the
+ * button, not in it (no control inside another), and above it, as a positioned element. At the
+ * row's own inset, so the tick is where it would be in the row's flow. As high as the row, to
+ * centre the tick, but only the tick itself (its direct child) takes the pointer: the rest of
+ * its column, above and below the tick, is the row's button's.
+ */
+export const TICK_OVER =
+  "pointer-events-none absolute inset-y-0 left-3 flex items-center [&>*]:pointer-events-auto"
 export const ROW_HOVER = "hover:bg-pill/70"
 export const CURRENT_ROW = "bg-pill text-fg hover:bg-pill"
+
+/** The room of a tick at the start of a row's button, where `TICK_OVER` lays the tick. */
+export function TickRoom() {
+  return <span aria-hidden className="size-3.5 shrink-0" />
+}
 
 /** How far each level of the tree is in, and how wide a folder's arrow is. */
 const INDENT = 10
@@ -156,9 +178,10 @@ export function FileName({ path, tree }: { path: string; tree: boolean }) {
  * A folder of the tree: its arrow, its icon and its name (the folders it stands for, when it
  * holds nothing but one of them); a press anywhere on it but its tick folds or unfolds it. With
  * `tickRoom` (the Uncommitted list) it starts with the room of a tick, in the column of the files'
- * ticks, and `tick`, the folder's box, is laid over that room: beside the button that folds, not
- * in it (no control inside another), and above it, so the button still takes a press anywhere
- * else on the row.
+ * ticks, and `tick`, the folder's box, is laid over that room (`TICK_OVER`): beside the button
+ * that folds, not in it (no control inside another), and above it; only the box takes the
+ * pointer there, so the button takes a press anywhere else on the row, above and below the box
+ * too.
  */
 export function FolderRow({
   row,
@@ -176,12 +199,10 @@ export function FolderRow({
   return (
     <div
       data-scroll-key={`folder:${row.path}`}
-      className={cn("absolute inset-x-0 top-0", ROW_HOVER)}
+      className={cn(ROW_PLACE, ROW_HOVER)}
       style={{ height: ROW_HEIGHT, transform: `translateY(${top}px)` }}
     >
-      {tickRoom && tick !== undefined && (
-        <span className="absolute inset-y-0 left-3 flex items-center">{tick}</span>
-      )}
+      {tickRoom && tick !== undefined && <span className={TICK_OVER}>{tick}</span>}
       <button
         type="button"
         data-folder-row={row.path}
@@ -190,9 +211,9 @@ export function FolderRow({
         onClick={() => {
           onToggle(row.path)
         }}
-        className={cn(ROW_LAYOUT, "size-full text-left focus-visible:outline-offset-[-2px]")}
+        className={ROW_BUTTON}
       >
-        {tickRoom && <span aria-hidden className="size-3.5 shrink-0" />}
+        {tickRoom && <TickRoom />}
         <span className="flex h-full shrink-0 items-center">
           <Indent depth={row.depth} />
           <ArrowRoom>

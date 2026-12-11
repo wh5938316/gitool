@@ -7,7 +7,21 @@ import { judgeRun, trackedChecks } from "@/bench/frames"
 import { waitUntilHighlighted } from "@/bench/measure"
 import { checkPathLabel, hoveredPath, pathsShownWhole } from "@/bench/paths-check"
 import { hover, key as pressKey, leave, press, rightClick } from "@/bench/pointer"
-import { pollUntil, seconds, sleep, within } from "@/bench/wait"
+import {
+  everyPressHappened,
+  fromLeft,
+  fromRight,
+  hitAt,
+  holdsFor,
+  intoView,
+  middleOf,
+  named,
+  pressAt,
+  pressSpots,
+  pressedWithoutPrimary,
+  type Spot,
+} from "@/bench/row-press-probe"
+import { animationsEnded, pollUntil, seconds, sleep, within } from "@/bench/wait"
 import { setPreference } from "@/features/appearance/preferences"
 import { detailDiffView } from "@/features/branches/detail-probe"
 import type { DiffViewHandle } from "@/features/diff/session"
@@ -593,6 +607,8 @@ async function mainPhase(
   if (loginLink !== null) leave(loginLink)
   await eventually("the hover card to close", () => card() === null, 5000)
 
+  await rowPresses(router, repository.id, manifest, checks, report)
+
   log("focus refetch")
   const key = queryKeys.overview(localRepo(repository.id))
   const before = queryClient.getQueryState(key)?.dataUpdatedAt ?? 0
@@ -734,6 +750,249 @@ async function mainPhase(
         one("[data-branch-info] [data-note-description]") === null
     )
   }
+}
+
+/** The router's search, as plain fields. */
+function searchOf(router: AnyRouter): Record<string, unknown> {
+  const search: unknown = router.state.location.search
+  return typeof search === "object" && search !== null
+    ? Object.fromEntries(Object.entries(search))
+    : {}
+}
+
+/** A branch's row, found again each time it is wanted. */
+const branchRow = (name: string) => () => one(`[data-branch-row="${attr(name)}"]`)
+/** A row's column of changes: the one just before its "…" (where it is checked out is before it). */
+const changesColumn = (row: HTMLElement | null) =>
+  row?.querySelector("[data-row-menu]")?.previousElementSibling
+const agentCard = () => one('[data-branch-card="agent/a"]')
+/** A dialog of any kind (an operation's, a confirmation). */
+const DIALOG = '[role="dialog"], [role="alertdialog"]'
+
+/**
+ * Whether a menu's box is beside the pointer that opened it: a right-click menu opens to the
+ * pointer's right (or, without the room, to its left), so one edge is where the pointer was.
+ */
+function besidePointer(box: DOMRect | undefined, pointer: Spot | undefined) {
+  if (box === undefined || pointer === undefined) return false
+  return Math.abs(box.left - pointer.x) <= 3 || Math.abs(box.right - pointer.x) <= 3
+}
+
+/** Whether `spot` is at least 8px off `box` (its shadow included). */
+const offBox = (spot: Spot, box: DOMRect) =>
+  spot.x < box.left - 8 || spot.x > box.right + 8 || spot.y < box.top - 8 || spot.y > box.bottom + 8
+
+/** A box for the report, in whole px. */
+const boxOf = (box: DOMRect | undefined) =>
+  box === undefined
+    ? null
+    : [box.left, box.top, box.right, box.bottom].map((edge) => Math.round(edge))
+
+/**
+ * A press anywhere on a branch's row but its controls opens the branch, as its name does
+ * (row-press.ts): agent/a's padding at both ends, the room after its name and before its count of
+ * changes, its folder icon and that count (it only has a tooltip); chore/merged's "merged" mark and
+ * its "not checked out"; and the detached checkout's own row, its second line too. The controls
+ * on agent/a's row do their own thing and open nothing: its path copies, its "…" opens the menu
+ * (whose "Copy branch name" copies), a press in its name's hover card, and the press that closes
+ * its right-click menu (on the menu's backdrop, over the row). The control: the same presses with
+ * the name not marked as the row's primary open nothing. This sample has no pull request and no
+ * session, so neither mark is pressed here (sessions-ui presses a count).
+ */
+async function rowPresses(
+  router: AnyRouter,
+  repoId: number,
+  manifest: Manifest,
+  checks: Checks,
+  report: Report
+) {
+  log("a press on a branch's row, beside its controls, opens the branch")
+  const listPath = router.state.location.pathname
+  const rowCount = all("[data-branch-row]").length
+  const onTheList = () => router.state.location.pathname === listPath
+  const backToTheList = async () => {
+    await go(router, "/repos/$repoId", { repoId: String(repoId) })
+    await required("the branch list again", () => all("[data-branch-row]").length === rowCount)
+  }
+  const opened = (search: Record<string, string>) => () =>
+    router.state.location.pathname.endsWith("/branch") &&
+    Object.entries(search).every(([field, value]) => searchOf(router)[field] === value)
+  // The branch page the last press opened gone, not only the router back on the list.
+  const listShown = () => onTheList() && one("[data-branch-tabs]") === null
+  const agent = await pressSpots({
+    ready: listShown,
+    row: branchRow("agent/a"),
+    spots: (row) => ({
+      leftPadding: fromLeft(row, 4),
+      rightPadding: fromRight(row, 4),
+      afterTheName: fromRight(row.querySelector("[data-branch-link]")?.parentElement, 4),
+      folderIcon: middleOf(row.querySelector("[data-path-label]")?.previousElementSibling),
+      changesRoom: fromLeft(changesColumn(row), 4),
+      changes: middleOf(changesColumn(row)?.firstElementChild),
+    }),
+    happened: opened({ branch: "agent/a" }),
+    restore: backToTheList,
+  })
+  const merged = await pressSpots({
+    ready: listShown,
+    row: branchRow("chore/merged"),
+    spots: (row) => ({
+      mergedMark: middleOf(row.querySelector("[data-against-base]")),
+      notCheckedOut: fromLeft(changesColumn(row)?.previousElementSibling, 8),
+    }),
+    happened: opened({ branch: "chore/merged" }),
+    restore: backToTheList,
+  })
+  const detachedPath = manifest.locations.find((location) => location.branch === null)?.path ?? ""
+  const detached = await pressSpots({
+    ready: listShown,
+    row: () => one(`[data-location-row="${attr(detachedPath)}"]`),
+    spots: (row) => ({
+      leftPadding: fromLeft(row, 4),
+      rightPadding: fromRight(row, 4),
+      secondLine: fromLeft(row.querySelector("a[data-row-primary]")?.nextElementSibling, 8),
+      changesRoom: fromLeft(changesColumn(row), 4),
+    }),
+    happened: opened({ location: detachedPath }),
+    restore: backToTheList,
+  })
+  report["rowPresses"] = { agent, merged, detached }
+  checks["aPressOnABranchRowBesideItsControlsOpensTheBranch"] =
+    everyPressHappened(agent) && everyPressHappened(merged)
+  checks["aPressOnACheckoutsOwnRowBesideItsLinkOpensIt"] = everyPressHappened(detached)
+
+  log("a branch row's controls do their own thing, and do not open the branch")
+  await eventually("the last branch opened to go", listShown, 5000)
+  const agentRow = branchRow("agent/a")
+  await intoView(agentRow())
+  const agentPath = manifest.branches["agent/a"]?.location ?? ""
+  const copied: Array<string> = []
+  replaceClipboard(async (text) => {
+    copied.push(text)
+  })
+  let pathCopies = false
+  let pathStays = false
+  let menuOpens = false
+  let menuStays = false
+  let itemCopies = false
+  let itemStays = false
+  try {
+    const path = agentRow()?.querySelector<HTMLElement>("[data-path-label]") ?? null
+    if (path !== null) press(path)
+    pathCopies = await eventually("the path copied", () => copied.at(-1) === agentPath, 3000)
+    pathStays = await holdsFor(onTheList)
+    // Its "Copied" tooltip stays until the pointer leaves; gone, it covers no spot pressed below.
+    if (path !== null) leave(path)
+    const tipGone = () => one("[data-slot=tooltip-content]") === null
+    if (!(await pollUntil(tipGone, 2000)) && path !== null) pressKey("Escape", path)
+    await eventually("the path's tooltip to close", tipGone, 3000)
+    await noMenuOpen()
+    const menuButton = agentRow()?.querySelector<HTMLElement>("[data-row-menu]") ?? null
+    if (menuButton !== null) press(menuButton)
+    menuOpens = await eventually("agent/a's menu", () => openMenuItem("copy-branch") !== null)
+    menuStays = await holdsFor(onTheList)
+    const item = openMenuItem("copy-branch")
+    if (item !== null) press(item)
+    itemCopies = await eventually("the name copied", () => copied.at(-1) === "agent/a", 3000)
+    itemStays = await holdsFor(onTheList)
+    await noMenuOpen()
+  } finally {
+    replaceClipboard(undefined)
+  }
+  const link = agentRow()?.querySelector<HTMLElement>("[data-branch-link]") ?? null
+  if (link !== null) hover(link)
+  const cardShown = await eventually("agent/a's hover card", () => agentCard() !== null, 5000)
+  const inCard = agentCard()?.querySelector<HTMLElement>("p") ?? null
+  if (inCard !== null) press(inCard)
+  const cardStays = inCard !== null && (await holdsFor(onTheList))
+  if (link !== null) leave(link)
+  await eventually("the hover card to close", () => agentCard() === null, 5000)
+  // A right-click menu is modal: a press anywhere else first meets its backdrop (Base UI's), which
+  // closes it on the button going down; the click that follows is not the row's. The menu can be
+  // in the page before it is in its place (a run found it over the row's left end, where only the
+  // window's corner, before it is placed, would put it), so its place, beside the pointer, is
+  // waited for, and the point pressed is one of the row's off the menu: a press on the menu picks
+  // an item (that run's opened an operation's preview).
+  await noMenuOpen()
+  const menuRow = agentRow()
+  const pointer = middleOf(menuRow)
+  if (menuRow !== null) rightClick(menuRow)
+  const rightClickMenu = await eventually(
+    "agent/a's right-click menu",
+    () => openMenuActions().length > 0
+  )
+  const menuBox = () => one('[role="menu"][data-open]')?.getBoundingClientRect()
+  const placed = await eventually(
+    "the right-click menu in its place",
+    () => besidePointer(menuBox(), pointer),
+    3000
+  )
+  await animationsEnded(1000)
+  const shownBox = menuBox()
+  const nameEnd = menuRow?.querySelector("[data-branch-link]")?.parentElement
+  const offTheMenu = Object.entries({
+    leftPadding: fromLeft(menuRow, 4),
+    afterTheName: fromRight(nameEnd, 4),
+    rightPadding: fromRight(menuRow, 4),
+  }).find(([, spot]) => spot !== undefined && shownBox !== undefined && offBox(spot, shownBox))
+  const closeAt = offTheMenu?.[1]
+  const closeHit = closeAt === undefined ? null : hitAt(closeAt)
+  const inMenu = closeHit?.closest('[role="menu"]') != null
+  if (closeAt !== undefined && !inMenu) pressAt(closeAt)
+  const menuCloses =
+    rightClickMenu &&
+    closeAt !== undefined &&
+    !inMenu &&
+    (await eventually(
+      "the right-click menu to close",
+      () => one('[role="menu"][data-open]') === null,
+      3000
+    ))
+  const nothingOpens = await holdsFor(() => onTheList() && one(DIALOG) === null)
+  await noMenuOpen()
+  const closing = {
+    placed,
+    menuBox: boxOf(shownBox),
+    spot: offTheMenu?.[0] ?? null,
+    hit: named(closeHit),
+    onTheRow: closeHit !== null && menuRow?.contains(closeHit) === true,
+    inMenu,
+    menuCloses,
+    nothingOpens,
+  }
+  report["rowOwnControls"] = {
+    path: { pathCopies, pathStays },
+    menu: { menuOpens, menuStays, itemCopies, itemStays },
+    card: { cardShown, cardStays },
+    closing,
+  }
+  checks["aBranchRowsPathCopiesAndDoesNotOpenTheBranch"] = pathCopies && pathStays
+  checks["aBranchRowsMenuAndItsItemDoTheirOwnThingNotTheRows"] =
+    menuOpens && menuStays && itemCopies && itemStays
+  checks["aPressInABranchsHoverCardDoesNotOpenIt"] = cardShown && cardStays
+  checks["thePressThatClosesARowsMenuMeetsItsBackdropAndOpensNothing"] =
+    closeAt !== undefined && !closing.onTheRow && !inMenu && menuCloses && nothingOpens
+
+  log("the control: the same presses on a row with no primary open nothing")
+  // Started once nothing the steps above opened is in the page (a closed menu can stay in it a
+  // while) and both spots are the row's: a spot something else covers is not pressed.
+  const control = await pressedWithoutPrimary({
+    row: agentRow,
+    points: (shown) => [fromLeft(shown, 4), fromLeft(changesColumn(shown), 4)],
+    stays: () => onTheList() && one(DIALOG) === null,
+    ready: () => one(`[role="menu"], ${DIALOG}`) === null,
+  })
+  report["rowPressControl"] = control ?? "no primary to unmark"
+  checks["rowPressControlWithoutAPrimaryOpensNothing"] =
+    control !== undefined && control.onTheRow && control.stays
+  // A dialog a press above opened by mistake would stay over every step after this one.
+  const leftOpen = one(DIALOG)
+  report["rowPressLeftOpen"] = named(leftOpen)
+  if (leftOpen !== null) {
+    pressKey("Escape", leftOpen)
+    await eventually("the dialog left open to close", () => one(DIALOG) === null, 3000)
+  }
+  if (!onTheList()) await backToTheList()
 }
 
 /**

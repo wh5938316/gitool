@@ -6,7 +6,7 @@
  * while its menu is open, and that is what the checks can use.
  */
 
-const middleOf = (element: HTMLElement) => {
+const middleOf = (element: Element) => {
   const rect = element.getBoundingClientRect()
   return { clientX: rect.x + rect.width / 2, clientY: rect.y + rect.height / 2 }
 }
@@ -36,28 +36,31 @@ export function leave(element: HTMLElement) {
   element.dispatchEvent(new MouseEvent("mouseleave", { ...options, bubbles: false }))
 }
 
-const mainButton = (element: HTMLElement) => {
+const mainButton = (element: Element) => {
   const at = { bubbles: true, cancelable: true, composed: true, button: 0, ...middleOf(element) }
   return { at, pointer: { ...at, pointerId: 1, pointerType: "mouse", isPrimary: true } }
 }
 
 /** The main mouse button goes down on `element` and stays down: the first half of `press`. */
-export function pressDown(element: HTMLElement) {
+export function pressDown(element: Element) {
   const { at, pointer } = mainButton(element)
   element.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, buttons: 1 }))
   element.dispatchEvent(new MouseEvent("mousedown", { ...at, buttons: 1 }))
 }
 
 /** The main mouse button comes up over `element`, which makes a click: the second half. */
-export function release(element: HTMLElement) {
+export function release(element: Element) {
   const { at, pointer } = mainButton(element)
   element.dispatchEvent(new PointerEvent("pointerup", pointer))
   element.dispatchEvent(new MouseEvent("mouseup", at))
   element.dispatchEvent(new MouseEvent("click", { ...at, detail: 1 }))
 }
 
-/** Presses `element` with the main mouse button: the events a real click sends, in order. */
-export function press(element: HTMLElement) {
+/**
+ * Presses `element` with the main mouse button: the events a real click sends, in order. An
+ * icon's drawing (SVG) too, where a press on the icon lands.
+ */
+export function press(element: HTMLElement | SVGElement) {
   pressDown(element)
   element.focus()
   release(element)

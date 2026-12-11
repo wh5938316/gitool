@@ -26,9 +26,9 @@ import { backend } from "@/lib/backend"
  * as the core read it (every record with its own key, the whole-only files with their reason,
  * the staged change the files no longer show), its rows (type icons, the kind of change last, no
  * fraction of lines staged, edge to edge) and heading, and the tree view from the switch in the
- * heading and back; in the diff's gutter a run by its strip, lines
- * dragged over (drawn as they will be while the button is down; the click after a drag not a
- * second tick), lines between by Shift on a number, drags let go elsewhere or cut short by the
+ * heading and back; a press anywhere on a file's row but its box showing the file; in the diff's
+ * gutter a run by its strip, lines dragged over (drawn as they will be while the button is down;
+ * the click after a drag not a second tick), lines between by Shift on a number, drags let go elsewhere or cut short by the
  * window losing focus (nothing sent), runs between across files by Shift on a strip; two ticks
  * at once; lines read apart; a whole untracked file and a range of files from the list; a
  * permission change from its file's header; the hidden change put back; files read only whole
@@ -235,8 +235,11 @@ function listRows(checks: Checks, report: Report) {
       shown.querySelector<HTMLElement>("img[data-file-icon]")?.dataset["fileIcon"] ?? null,
     ])
   )
+  // The row's contents are in its button (the tick laid over it beside it: `pressAnywhereOnARow`).
   const lastIsLetter = rows.every(
-    (shown) => shown.lastElementChild?.matches("[data-status-letter]") === true
+    (shown) =>
+      shown.querySelector(":scope > button")?.lastElementChild?.matches("[data-status-letter]") ===
+      true
   )
   const countsBeforeLetter = rows.every((shown) => {
     const counts = shown.querySelector("[data-line-counts]")
@@ -377,6 +380,146 @@ async function treeView(checks: Checks, report: Report) {
   // The room of a folder's arrow (14px) and the step from it to the icon (4px).
   checks["treeFilesKeepRoomForAnArrow"] = Math.abs(treeIconLeft - listIconLeft - 18) < 0.5
   checks["switchingTheViewTicksNothing"] = ticks() === ticksBefore
+}
+
+/** The middle of an element's box; undefined when there is no such element. */
+function middleOf(part: Element | null | undefined) {
+  if (part === null || part === undefined) return undefined
+  const box = part.getBoundingClientRect()
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+}
+
+/** An element as the report names it: its tag and the names of its data attributes. */
+const named = (found: Element | null) =>
+  found === null
+    ? null
+    : found.tagName.toLowerCase() +
+      [...found.attributes]
+        .filter((attribute) => attribute.name.startsWith("data-"))
+        .map((attribute) => `[${attribute.name}]`)
+        .join("")
+
+type RowPoint = {
+  x: number
+  y: number
+  hit: string | null
+  /** What was hit is this row or in it: the point did land on the row. */
+  onRow: boolean
+  /** In the row's own button (`:scope > button`): a press there is the row's. */
+  inRowsButton: boolean
+  inAButton: boolean
+}
+
+/**
+ * What a pointer meets at points of a row of the Uncommitted list (`elementFromPoint`): the
+ * middles of its type icon, its name and its line counts and kind of change; the gap after the
+ * icon; 4px in from each edge; and 2px under the row's top in the column of its box (above the
+ * box). Null for a part the row does not have.
+ */
+function pointsOn(listRow: HTMLElement): Record<string, RowPoint | null> {
+  const box = listRow.getBoundingClientRect()
+  const across = box.top + box.height / 2
+  const icon = listRow.querySelector("img[data-file-icon]")
+  const iconBox = icon?.getBoundingClientRect()
+  const boxMiddle = middleOf(listRow.querySelector('input[type="checkbox"]'))
+  const points = {
+    icon: middleOf(icon),
+    // In the 6px between the icon and the name.
+    gap: iconBox === undefined ? undefined : { x: iconBox.right + 3, y: across },
+    // The name itself (the last of its parts), not the room its part takes after it.
+    name: middleOf(listRow.querySelector("[data-file-name]")?.lastElementChild),
+    counts: middleOf(listRow.querySelector("[data-line-counts]")),
+    letter: middleOf(listRow.querySelector("[data-status-letter]")),
+    left: { x: box.left + 4, y: across },
+    right: { x: box.right - 4, y: across },
+    aboveTheBox: boxMiddle === undefined ? undefined : { x: boxMiddle.x, y: box.top + 2 },
+  }
+  const button = listRow.querySelector(":scope > button")
+  return Object.fromEntries(
+    Object.entries(points).map(([part, point]): [string, RowPoint | null] => {
+      if (point === undefined) return [part, null]
+      const hit = document.elementFromPoint(point.x, point.y)
+      const inButton = hit?.closest("button") ?? null
+      return [
+        part,
+        {
+          x: Math.round(point.x),
+          y: Math.round(point.y),
+          hit: named(hit),
+          onRow: hit !== null && listRow.contains(hit),
+          inRowsButton: button !== null && inButton === button,
+          inAButton: inButton !== null,
+        },
+      ]
+    })
+  )
+}
+
+/**
+ * A press anywhere on a file's row but its box shows the file (the owner, 2026-12-11: only a
+ * press on the name's text did, not one on the row's padding). On big-run.txt's row (not the
+ * file at the top of the diff, which nothing has scrolled yet, and one the diff can bring to the
+ * top): every point `pointsOn` takes is in the row's button; the box's middle is the box, in no
+ * button; a press on the icon makes the row the current one and ticks nothing. The control: the
+ * same points on the row of the staged change the files no longer show (it has no file to go
+ * to; no line counts, so one point fewer) land on that row and in no button, as they would have
+ * on a file's row when only its name was a button. Before the bar's check, which scrolls the
+ * diff to where it wants it; only read, as the runner's look after that check expects. A
+ * folder's row lays its box the same way (`TICK_OVER`), but the sample has no folders: not
+ * probed here.
+ */
+async function pressAnywhereOnARow(checks: Checks, report: Report) {
+  log("a press anywhere on a file's row but its box")
+  await frames()
+  const target = "big-run.txt"
+  const shown = row(target)
+  if (shown === null) throw new Error(`${target}'s row is not drawn`)
+  const points = pointsOn(shown)
+  const box = shown.querySelector('input[type="checkbox"]')
+  const boxMiddle = middleOf(box)
+  const boxHit =
+    boxMiddle === undefined ? null : document.elementFromPoint(boxMiddle.x, boxMiddle.y)
+  const hidden = one('[data-stage-hidden="hidden.txt"]')
+  const control = hidden === null ? undefined : pointsOn(hidden)
+
+  const ticksBefore = ticks()
+  const currentBefore = one("[data-stage-row][aria-current]")?.dataset["stageRow"]
+  const iconMiddle = middleOf(shown.querySelector("img[data-file-icon]"))
+  const iconHit =
+    iconMiddle === undefined ? null : document.elementFromPoint(iconMiddle.x, iconMiddle.y)
+  if (iconHit instanceof HTMLElement) pressWith(iconHit, {})
+  const current = await eventually(
+    `${target}'s row to be the current one after a press on its icon`,
+    () => row(target)?.getAttribute("aria-current") === "true"
+  )
+  await frames()
+  report["pressAnywhereOnARow"] = {
+    target,
+    points,
+    box: { hit: named(boxHit), isTheBox: box !== null && boxHit === box },
+    pressed: named(iconHit),
+    current: [currentBefore, one("[data-stage-row][aria-current]")?.dataset["stageRow"]],
+    ticks: ticks() - ticksBefore,
+    control: control ?? null,
+  }
+  const probed = Object.values(points)
+  checks["everyPointOfAFileRowButItsBoxIsTheRowsButton"] =
+    probed.length === 8 &&
+    probed.every((point) => point !== null && point.onRow && point.inRowsButton)
+  checks["aFileRowsBoxIsItsOwnControlInNoButton"] =
+    box !== null && boxHit === box && box.closest("button") === null
+  checks["aPressOnAFileRowsIconShowsTheFile"] =
+    iconHit instanceof HTMLElement &&
+    currentBefore !== target &&
+    current &&
+    ticks() === ticksBefore &&
+    staging().pending.get().size === 0
+  const controlProbed =
+    control === undefined ? [] : Object.values(control).filter((point) => point !== null)
+  checks["rowPressControlFindsNoButtonOnAHiddenChange"] =
+    control?.["counts"] === null &&
+    controlProbed.length === 7 &&
+    controlProbed.every((point) => point.onRow && !point.inAButton)
 }
 
 /**
@@ -1787,6 +1930,7 @@ export async function runStagingCheck(
     await theList(checks, report)
     await rowsLineUp(checks, report)
     await treeView(checks, report)
+    await pressAnywhereOnARow(checks, report)
     await topBarFollowsTheTop(checks, report)
     // Everything so far only read: the runner checks that the index was not written.
     await cue("read-only")
