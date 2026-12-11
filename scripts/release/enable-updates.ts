@@ -1,5 +1,5 @@
 // Turns in-app updates on for the releases: writes the public key of the update signing key into
-// src-tauri/tauri.release.conf.json (see "Releases" in README.md for the whole procedure: the key
+// src-tauri/tauri.release.conf.json (see "Releases" in docs/development.md for the whole procedure: the key
 // pair, the two repository secrets, backing the private key up).
 //
 //   node scripts/release/enable-updates.ts <public key>

@@ -6,7 +6,7 @@
 //
 // --root <folder> works on another copy of the repository's files (the tests use one). Run from
 // anywhere; without --root the paths are the repository's. Committing the change is up to you:
-// pushing it to main releases that version (see "Releases" in README.md).
+// pushing it to main releases that version (see "Releases" in docs/development.md).
 import { resolve } from "node:path"
 import { parseArgs } from "node:util"
 
